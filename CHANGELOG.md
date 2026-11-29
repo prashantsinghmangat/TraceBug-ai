@@ -4,6 +4,15 @@ All notable changes to TraceBug are documented here.
 
 ## [Unreleased]
 
+### Changed
+
+- **One look across the extension.** The popup, Settings, the welcome page, the sign-in window, the bug ticket on
+  the page, the exported .html report, the Create panel, the send-confirmation window and Firefox's recording
+  window now share one set of colours, type and corners.
+  Coral marks the main action on each screen (**Capture Bug** in the popup, **Create issue**, filled buttons and
+  switches); other icons are grey and keyboard focus shows a blue ring. The send-confirmation window now follows
+  light mode and the ticket's theme instead of always being dark.
+
 ## [1.14.0] - 2026-11-27
 
 **Send bugs straight to GitHub.** Connect GitHub once with a short code on GitHub's own page (no token to create), choose the repositories TraceBug may use, and file issues from a **GitHub** tab inside the ticket: repository, labels and assignee, then **Create issue**. Your picks are remembered per site, so the next bug is two clicks. Sign-in is Chrome-only for now; Firefox (and anyone who prefers it) uses a GitHub personal access token. Linear and Slack work as before. GitHub Enterprise Server isn't supported.

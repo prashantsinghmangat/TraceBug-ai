@@ -365,62 +365,65 @@ const REPLAY_CSS = `
 /* ── Theme tokens ─────────────────────────────────── */
 /* Light is the unconditional default. Dark requires an explicit
  * data-theme="dark" attribute, set by the in-header toggle. The previous
- * prefers-color-scheme auto-switch was removed in favor of this. */
+ * prefers-color-scheme auto-switch was removed in favor of this.
+ * Values mirror tracebug-extension/tb-theme.css (Settings) with the coral
+ * accent — the exported file can't link it (no external loads, ADR 002), so
+ * change a colour there, change it here too. */
 :root {
   --tb-bg: #ffffff;
-  --tb-bg-2: #F8F9FB;
-  --tb-bg-3: #F4F5F8;
-  --tb-text: #0B0D14;
-  --tb-text-2: #4B5565;
-  --tb-text-3: #677082;
+  --tb-bg-2: #F7F8FA;
+  --tb-bg-3: #F3F4F6;
+  --tb-text: #111827;
+  --tb-text-2: #6B7280;
+  --tb-text-3: #6B7280;
   --tb-accent: #C81E3C;
   --tb-accent-2: #A3162F;
   --tb-accent-soft: #C81E3C14;
   --tb-on-accent: #ffffff;
-  --tb-ring: rgba(200, 30, 60, 0.5);
-  --tb-border: #E2E4EA;
-  --tb-border-sub: #ECEEF2;
-  --tb-border-hover: #D0D4DC;
-  --tb-error: #DC2626;
+  --tb-ring: #2563EB;
+  --tb-border: #E5E7EB;
+  --tb-border-sub: #F1F2F4;
+  --tb-border-hover: #D1D5DB;
+  --tb-error: #B91C1C;
   --tb-error-bg: #fef2f2;
-  --tb-warning: #D97706;
+  --tb-warning: #B45309;
   --tb-warning-bg: #fffbeb;
   --tb-success: #16A34A;
   --tb-success-bg: #ecfdf5;
   --tb-info: #2563eb;
   --tb-info-bg: #eff6ff;
-  --tb-code-bg: #F4F5F8;
+  --tb-code-bg: #F3F4F6;
   --tb-code-text: #252A38;
   --tb-code-tag: #be185d;
   --tb-code-attr-name: #a16207;
   --tb-code-attr-val: #15803d;
-  --tb-radius-sm: 10px;
-  --tb-radius-md: 12px;
+  --tb-radius-sm: 8px;
+  --tb-radius-md: 10px;
   --tb-shadow-md: 0 4px 16px rgba(16,24,40,0.08), 0 2px 4px rgba(16,24,40,0.04);
-  --tb-font: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --tb-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Consolas, monospace;
+  --tb-font: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --tb-mono: ui-monospace, Menlo, Consolas, monospace;
 }
 :root[data-theme="dark"], html[data-theme="dark"] body {
   --tb-bg: #0B0D14;
   --tb-bg-2: #141823;
-  --tb-bg-3: #1B202E;
+  --tb-bg-3: #1F2430;
   --tb-text: #EEF0F5;
   --tb-text-2: #A8AEBE;
-  --tb-text-3: #8A91A5;
+  --tb-text-3: #A8AEBE;
   --tb-accent: #FF5C6C;
   --tb-accent-2: #FF8590;
   --tb-accent-soft: #FF5C6C1f;
   --tb-on-accent: #0B0D14;
-  --tb-ring: rgba(255, 92, 108, 0.5);
-  --tb-border: #252A38;
-  --tb-border-sub: #1B202E;
+  --tb-ring: #60A5FA;
+  --tb-border: #2A2F3D;
+  --tb-border-sub: #1F2430;
   --tb-border-hover: #333A4D;
-  --tb-error: #F05257;
-  --tb-error-bg: #F0525719;
-  --tb-warning: #E0A040;
-  --tb-warning-bg: #E0A04019;
-  --tb-success: #4CC38A;
-  --tb-success-bg: #4CC38A19;
+  --tb-error: #F87171;
+  --tb-error-bg: #F871711a;
+  --tb-warning: #FBBF24;
+  --tb-warning-bg: #FBBF241a;
+  --tb-success: #4ADE80;
+  --tb-success-bg: #4ADE801a;
   --tb-info: #3B82F6;
   --tb-info-bg: #3B82F619;
   --tb-code-bg: #141823;
@@ -434,8 +437,8 @@ const REPLAY_CSS = `
 /* ── Base ─────────────────────────────────────────── */
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: var(--tb-bg); color: var(--tb-text); font-family: var(--tb-font); -webkit-font-smoothing: antialiased; }
-/* Focus ring — shadcn new-york (ring-2 ring-primary/60 ring-offset-2). Keyboard
-   focus only; matches the injected widget's ring for a consistent product feel. */
+/* Focus ring — keyboard focus only; blue like Settings and the injected
+   ticket, with a bg-coloured gap. */
 button:focus-visible, a:focus-visible, input:focus-visible,
 select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
   outline: none;

@@ -83,7 +83,9 @@ the same step.
   `pageIntegrationHint`; in the worker bundle) → worker `integrationSummary` / `pageIntegrationHintNow` (status
   answer `summary`, TB_HOST_ACCESS `integrations`), default key `tb_tracker_default_v1` (`tb:tracker:set-primary`).
   UI `integrations-hub.js` + `.css` (`mount(container, {mode, handoff, tokenPath, onSummary})`: tabs, rows, roving
-  grid, dialog) mounted by `popup.js` `initIntegrations` (header `#intBtn`, `#hubView`) only. **Settings (S1
+  grid, dialog) mounted by `popup.js` `initIntegrations` (header `#intBtn`, `#hubView`) only. **Theme:** `tb-theme.css` (tokens + base rules;
+  coral `--accent`/`--primary`; linked first by options, popup + signin (`styles.css` aliases old names), welcome,
+  confirm-send, create-issue, offscreen; player stays dark; in-page ticket `--tb-*` mirrors it by hand in `src/theme.ts` + `tracebug-injected-styles.css`, and the export `src/exporters/html-template.ts` `REPLAY_CSS`, kept equal by `tests/theme-parity.test.ts`). **Settings (S1
   "Sidebar sections", 2026-11-24):** `options.html` sidebar `.nav-item[data-section]` + one `.section` at a time
   (`options.js` `sectionOf`/`showSection`, hash: `#integrations` `#ai` `#recording` (`#mic` too) `#privacy`
   `#account` `#help`). Integrations: `#connectedList` rows `.tracker-acct[data-tracker]` (`.acct-line`,

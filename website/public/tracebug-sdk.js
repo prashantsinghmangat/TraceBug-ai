@@ -27799,62 +27799,65 @@ ${REPLAY_RUNTIME}
 /* \u2500\u2500 Theme tokens \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */
 /* Light is the unconditional default. Dark requires an explicit
  * data-theme="dark" attribute, set by the in-header toggle. The previous
- * prefers-color-scheme auto-switch was removed in favor of this. */
+ * prefers-color-scheme auto-switch was removed in favor of this.
+ * Values mirror tracebug-extension/tb-theme.css (Settings) with the coral
+ * accent \u2014 the exported file can't link it (no external loads, ADR 002), so
+ * change a colour there, change it here too. */
 :root {
   --tb-bg: #ffffff;
-  --tb-bg-2: #F8F9FB;
-  --tb-bg-3: #F4F5F8;
-  --tb-text: #0B0D14;
-  --tb-text-2: #4B5565;
-  --tb-text-3: #677082;
+  --tb-bg-2: #F7F8FA;
+  --tb-bg-3: #F3F4F6;
+  --tb-text: #111827;
+  --tb-text-2: #6B7280;
+  --tb-text-3: #6B7280;
   --tb-accent: #C81E3C;
   --tb-accent-2: #A3162F;
   --tb-accent-soft: #C81E3C14;
   --tb-on-accent: #ffffff;
-  --tb-ring: rgba(200, 30, 60, 0.5);
-  --tb-border: #E2E4EA;
-  --tb-border-sub: #ECEEF2;
-  --tb-border-hover: #D0D4DC;
-  --tb-error: #DC2626;
+  --tb-ring: #2563EB;
+  --tb-border: #E5E7EB;
+  --tb-border-sub: #F1F2F4;
+  --tb-border-hover: #D1D5DB;
+  --tb-error: #B91C1C;
   --tb-error-bg: #fef2f2;
-  --tb-warning: #D97706;
+  --tb-warning: #B45309;
   --tb-warning-bg: #fffbeb;
   --tb-success: #16A34A;
   --tb-success-bg: #ecfdf5;
   --tb-info: #2563eb;
   --tb-info-bg: #eff6ff;
-  --tb-code-bg: #F4F5F8;
+  --tb-code-bg: #F3F4F6;
   --tb-code-text: #252A38;
   --tb-code-tag: #be185d;
   --tb-code-attr-name: #a16207;
   --tb-code-attr-val: #15803d;
-  --tb-radius-sm: 10px;
-  --tb-radius-md: 12px;
+  --tb-radius-sm: 8px;
+  --tb-radius-md: 10px;
   --tb-shadow-md: 0 4px 16px rgba(16,24,40,0.08), 0 2px 4px rgba(16,24,40,0.04);
-  --tb-font: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --tb-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Consolas, monospace;
+  --tb-font: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --tb-mono: ui-monospace, Menlo, Consolas, monospace;
 }
 :root[data-theme="dark"], html[data-theme="dark"] body {
   --tb-bg: #0B0D14;
   --tb-bg-2: #141823;
-  --tb-bg-3: #1B202E;
+  --tb-bg-3: #1F2430;
   --tb-text: #EEF0F5;
   --tb-text-2: #A8AEBE;
-  --tb-text-3: #8A91A5;
+  --tb-text-3: #A8AEBE;
   --tb-accent: #FF5C6C;
   --tb-accent-2: #FF8590;
   --tb-accent-soft: #FF5C6C1f;
   --tb-on-accent: #0B0D14;
-  --tb-ring: rgba(255, 92, 108, 0.5);
-  --tb-border: #252A38;
-  --tb-border-sub: #1B202E;
+  --tb-ring: #60A5FA;
+  --tb-border: #2A2F3D;
+  --tb-border-sub: #1F2430;
   --tb-border-hover: #333A4D;
-  --tb-error: #F05257;
-  --tb-error-bg: #F0525719;
-  --tb-warning: #E0A040;
-  --tb-warning-bg: #E0A04019;
-  --tb-success: #4CC38A;
-  --tb-success-bg: #4CC38A19;
+  --tb-error: #F87171;
+  --tb-error-bg: #F871711a;
+  --tb-warning: #FBBF24;
+  --tb-warning-bg: #FBBF241a;
+  --tb-success: #4ADE80;
+  --tb-success-bg: #4ADE801a;
   --tb-info: #3B82F6;
   --tb-info-bg: #3B82F619;
   --tb-code-bg: #141823;
@@ -27868,8 +27871,8 @@ ${REPLAY_RUNTIME}
 /* \u2500\u2500 Base \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: var(--tb-bg); color: var(--tb-text); font-family: var(--tb-font); -webkit-font-smoothing: antialiased; }
-/* Focus ring \u2014 shadcn new-york (ring-2 ring-primary/60 ring-offset-2). Keyboard
-   focus only; matches the injected widget's ring for a consistent product feel. */
+/* Focus ring \u2014 keyboard focus only; blue like Settings and the injected
+   ticket, with a bg-coloured gap. */
 button:focus-visible, a:focus-visible, input:focus-visible,
 select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
   outline: none;
@@ -32893,38 +32896,38 @@ ${vars}
       DARK_THEME = {
         "--tb-bg-primary": "#0B0D14",
         "--tb-bg-secondary": "#141823",
-        "--tb-bg-elevated": "#1B202E",
+        "--tb-bg-elevated": "#1F2430",
         "--tb-bg-overlay": "#0B0D14f2",
         "--tb-text-primary": "#EEF0F5",
         "--tb-text-secondary": "#A8AEBE",
-        "--tb-text-muted": "#8A91A5",
+        "--tb-text-muted": "#A8AEBE",
         "--tb-accent": "#FF5C6C",
         "--tb-accent-hover": "#FF8590",
         "--tb-on-accent": "#0B0D14",
         "--tb-accent-subtle": "#FF5C6C1f",
-        "--tb-ring": "rgba(255, 92, 108, 0.5)",
-        "--tb-error": "#F05257",
-        "--tb-error-bg": "#F0525719",
-        "--tb-warning": "#E0A040",
-        "--tb-warning-bg": "#E0A04019",
-        "--tb-success": "#4CC38A",
-        "--tb-success-bg": "#4CC38A19",
+        "--tb-ring": "#60A5FA",
+        "--tb-error": "#F87171",
+        "--tb-error-bg": "#F871711a",
+        "--tb-warning": "#FBBF24",
+        "--tb-warning-bg": "#FBBF241a",
+        "--tb-success": "#4ADE80",
+        "--tb-success-bg": "#4ADE801a",
         "--tb-info": "#3B82F6",
         "--tb-info-bg": "#3B82F619",
-        "--tb-border": "#252A38",
-        "--tb-border-subtle": "#1B202E",
+        "--tb-border": "#2A2F3D",
+        "--tb-border-subtle": "#1F2430",
         "--tb-border-hover": "#333A4D",
-        "--tb-radius-sm": "10px",
-        "--tb-radius-md": "12px",
-        "--tb-radius-lg": "16px",
-        "--tb-shadow-sm": "0 1px 2px rgba(0,0,0,0.4), 0 1px 1px rgba(0,0,0,0.3)",
+        "--tb-radius-sm": "8px",
+        "--tb-radius-md": "10px",
+        "--tb-radius-lg": "12px",
+        "--tb-shadow-sm": "0 1px 2px rgba(0,0,0,0.3)",
         "--tb-shadow-md": "0 4px 16px rgba(0,0,0,0.4), 0 2px 4px rgba(0,0,0,0.25)",
-        "--tb-shadow-lg": "0 16px 48px rgba(0,0,0,0.55), 0 4px 12px rgba(0,0,0,0.3)",
-        "--tb-font-family": "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
-        "--tb-font-mono": "ui-monospace, 'SF Mono', 'JetBrains Mono', Consolas, monospace",
+        "--tb-shadow-lg": "0 12px 32px rgba(0,0,0,0.5)",
+        "--tb-font-family": "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+        "--tb-font-mono": "ui-monospace, Menlo, Consolas, monospace",
         "--tb-toolbar-bg": "#141823ee",
         "--tb-panel-bg": "#0B0D14",
-        "--tb-btn-hover": "#ffffff0d",
+        "--tb-btn-hover": "#1A1F2C",
         "--tb-btn-text": "#A8AEBE",
         "--tb-btn-text-hover": "#EEF0F5",
         "--tb-severity-critical": "#EF4444",
@@ -32947,43 +32950,42 @@ ${vars}
       };
       LIGHT_THEME = {
         "--tb-bg-primary": "#ffffff",
-        "--tb-bg-secondary": "#F4F5F8",
+        "--tb-bg-secondary": "#F3F4F6",
         "--tb-bg-elevated": "#ffffff",
         "--tb-bg-overlay": "#ffffffee",
-        "--tb-text-primary": "#0B0D14",
-        "--tb-text-secondary": "#4B5565",
-        // #82828C was 3.8:1 on white — fails WCAG AA for normal text. #75757E is
-        // 4.56:1, the minimal darkening that clears the 4.5:1 bar.
-        "--tb-text-muted": "#677082",
+        "--tb-text-primary": "#111827",
+        "--tb-text-secondary": "#6B7280",
+        // Settings' --muted. 4.83:1 on white — clears WCAG AA (4.5:1) for normal text.
+        "--tb-text-muted": "#6B7280",
         "--tb-accent": "#C81E3C",
         "--tb-accent-hover": "#A3162F",
         "--tb-on-accent": "#ffffff",
         "--tb-accent-subtle": "#C81E3C14",
-        "--tb-ring": "rgba(200, 30, 60, 0.5)",
-        "--tb-error": "#DC2626",
+        "--tb-ring": "#2563EB",
+        "--tb-error": "#B91C1C",
         "--tb-error-bg": "#fef2f2",
-        "--tb-warning": "#D97706",
+        "--tb-warning": "#B45309",
         "--tb-warning-bg": "#fffbeb",
         "--tb-success": "#16A34A",
         "--tb-success-bg": "#ecfdf5",
         "--tb-info": "#2563EB",
         "--tb-info-bg": "#eff6ff",
-        "--tb-border": "#E2E4EA",
-        "--tb-border-subtle": "#ECEEF2",
-        "--tb-border-hover": "#D0D4DC",
-        "--tb-radius-sm": "10px",
-        "--tb-radius-md": "12px",
-        "--tb-radius-lg": "16px",
-        "--tb-shadow-sm": "0 1px 2px rgba(16,24,40,0.04), 0 1px 1px rgba(16,24,40,0.03)",
+        "--tb-border": "#E5E7EB",
+        "--tb-border-subtle": "#F1F2F4",
+        "--tb-border-hover": "#D1D5DB",
+        "--tb-radius-sm": "8px",
+        "--tb-radius-md": "10px",
+        "--tb-radius-lg": "12px",
+        "--tb-shadow-sm": "0 1px 2px rgba(17,24,39,0.04)",
         "--tb-shadow-md": "0 4px 16px rgba(16,24,40,0.08), 0 2px 4px rgba(16,24,40,0.04)",
-        "--tb-shadow-lg": "0 16px 48px rgba(16,24,40,0.12), 0 4px 12px rgba(16,24,40,0.06)",
-        "--tb-font-family": "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
-        "--tb-font-mono": "ui-monospace, 'SF Mono', 'JetBrains Mono', Consolas, monospace",
+        "--tb-shadow-lg": "0 12px 32px rgba(17,24,39,0.14)",
+        "--tb-font-family": "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+        "--tb-font-mono": "ui-monospace, Menlo, Consolas, monospace",
         "--tb-toolbar-bg": "#ffffffee",
         "--tb-panel-bg": "#ffffff",
-        "--tb-btn-hover": "#00000008",
-        "--tb-btn-text": "#4B5565",
-        "--tb-btn-text-hover": "#0B0D14",
+        "--tb-btn-hover": "#F9FAFB",
+        "--tb-btn-text": "#6B7280",
+        "--tb-btn-text-hover": "#111827",
         "--tb-severity-critical": "#DC2626",
         "--tb-severity-major": "#D97706",
         "--tb-severity-minor": "#ca8a04",
@@ -33000,7 +33002,7 @@ ${vars}
         "--tb-code-attr-name": "#a16207",
         "--tb-code-attr-val": "#15803d",
         "--tb-code-text": "#252A38",
-        "--tb-code-bg": "#F4F5F8"
+        "--tb-code-bg": "#F3F4F6"
       };
       THEME_STYLE_ID = "tracebug-theme-vars";
       _currentMode = "light";
