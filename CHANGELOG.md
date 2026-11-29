@@ -4,6 +4,27 @@ All notable changes to TraceBug are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Inspect names the React component.** On a React page, Inspect (and element annotations) now show which
+  component rendered the element and, in a dev build, the file and line it was written on:
+  `<ProfileCard> in <Settings> · src/components/ProfileCard.tsx:42`. It rides in the ticket, the GitHub issue, the
+  exported report and MCP, where the agent is told to open that file first (`get_fix_context` lists it under
+  `componentFiles`). Only names and locations are read, never props or state, and paths are cut to the project
+  folder. Production builds and non-React pages simply get nothing extra.
+- **Copy for agent.** Point at elements in Inspect, type a note for each (Enter saves it), then **Copy N for
+  agent**: the notes, selectors, components, styles and contrast warnings go to the clipboard as markdown, ready to
+  paste into Claude Code, Cursor or any agent. No ticket needed. Annotate mode's banner has the same button.
+- **Layout hints in Inspect.** The tooltip and the style snapshot point out spacing that adds up across nested
+  boxes (`left: 40px = 16px padding (.profile) + 24px padding (.card)`) and an element cut off by an
+  `overflow: hidden` ancestor. They travel with the element into the ticket, the issue, the export and MCP.
+
+### Fixed
+
+- **No false contrast warnings on containers.** The contrast check now measures the element that actually holds the
+  text (the element itself, or its one text child such as a button's `<span>`). A card with several text blocks no
+  longer gets a "fails AA" verdict computed from its own colour.
+
 ### Changed
 
 - **One look across the extension.** The popup, Settings, the welcome page, the sign-in window, the bug ticket on

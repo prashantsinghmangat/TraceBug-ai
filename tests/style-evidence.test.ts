@@ -7,6 +7,7 @@ import {
   collapseSides,
   captureStyleEvidence,
   formatStyleSummary,
+  textHolder,
   type StyleEvidence,
 } from '../src/style-evidence';
 
@@ -100,5 +101,27 @@ describe('formatStyleSummary', () => {
     const ok = { ...evidence, contrast: { ...evidence.contrast!, ratio: 7.2, aa: true } };
     expect(formatStyleSummary(ok)).toContain('contrast 7.2:1');
     expect(formatStyleSummary(ok)).not.toContain('fails AA');
+  });
+});
+
+describe('textHolder: contrast is measured where the text is', () => {
+  const html = (s: string) => { const d = document.createElement('div'); d.innerHTML = s; return d.firstElementChild!; };
+  it('uses the element when it has its own text', () => {
+    const el = html('<p>Hello <b>world</b></p>');
+    expect(textHolder(el)).toBe(el);
+  });
+  it('uses the single text-holding child (button > span)', () => {
+    const el = html('<button><span>Save</span></button>');
+    expect(textHolder(el)!.tagName).toBe('SPAN');
+  });
+  it('gives none for a container with several text blocks, or no text', () => {
+    expect(textHolder(html('<div class="card"><div>Jane\'s profile</div><button>Low contrast</button></div>'))).toBeNull();
+    expect(textHolder(html('<div>  <span> </span><style>.x{}</style></div>'))).toBeNull();
+  });
+  it('a container with no text of its own gets no contrast verdict', () => {
+    const el = html('<div style="color:#aaa;background:#fff"><div>One</div><div>Two</div></div>');
+    document.body.appendChild(el);
+    expect(captureStyleEvidence(el).contrast).toBeUndefined();
+    el.remove();
   });
 });

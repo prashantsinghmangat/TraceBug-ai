@@ -273,6 +273,9 @@ export interface ElementAnnotation {
   /** Computed-style snapshot taken at annotation time — the "receipts" for
    *  design-QA bugs (typography, colors as hex, box model, WCAG contrast). */
   styles?: import("./style-evidence").StyleEvidence;
+  /** React component names + dev-build source location, when the page is
+   *  React (src/framework-info.ts). Names and locations only, never props. */
+  component?: import("./framework-info").ComponentInfo;
 }
 
 // ── Draw Region (layout/spacing markup) ──────────────────────────────────

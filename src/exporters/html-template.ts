@@ -147,6 +147,8 @@ export interface BundlePayload {
     comment: string;
     styleSummary?: string;
     styles?: unknown;
+    /** React component names + dev source location (SDK 1.15+). */
+    component?: unknown;
   }>;
   rootCauseHint?: { hint: string; confidence: string };
   /** What the report captured, didn't capture, masked and dropped (src/evidence-summary.ts). */

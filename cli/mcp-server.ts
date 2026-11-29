@@ -57,6 +57,8 @@ interface ReportPayload {
     comment: string;
     styleSummary?: string;
     styles?: unknown;
+    /** React component names + dev source location (SDK 1.15+). */
+    component?: { names?: string[]; source?: { file: string; line?: number }; minified?: boolean };
   }>;
   rootCauseHint?: { hint: string; confidence: string };
   /** What the report captured, didn't capture, masked and dropped (SDK 1.11.6+). */
@@ -381,6 +383,12 @@ export function buildInvestigationGuide(p: ReportPayload): string[] {
     steps.push(
       `[HIGH] This report carries ${n} element annotation${n === 1 ? "" : "s"} with computed-style evidence (included in get_bug_report) — for visual bugs, diff the captured typography/colors/spacing against the design tokens or CSS in this codebase.`
     );
+    const files = componentFiles(p);
+    if (files.length > 0) {
+      steps.push(
+        `[HIGH] The annotated element${n === 1 ? " was" : "s were"} rendered by React code at ${files.slice(0, 3).join(", ")} (from the dev build, see elementAnnotations[].component) — open ${files.length === 1 ? "that file" : "those files"} first. React 19 builds give the file without a line.`
+      );
+    }
   }
   if ((p.consoleErrors ?? []).some((e) => e.stack) || (p.consoleLogs ?? []).some((e) => e.stack)) {
     steps.push(
@@ -654,6 +662,26 @@ export function toolResolveStack(baseDir: string, args: { file: string; searchDi
   };
 }
 
+/**
+ * "file:line" locations of annotated elements' React components. These come
+ * from the captured page, so only plain path characters pass: a page could
+ * plant a fake fiber whose "file name" is an instruction to the agent.
+ */
+function componentFiles(p: ReportPayload): string[] {
+  const SAFE = /^[\w@.\-/+()[\]]{1,200}(?::\d{1,7})?$/;
+  const out: string[] = [];
+  for (const a of p.elementAnnotations ?? []) {
+    const c = a.component;
+    if (!c || typeof c !== "object") continue;
+    const s = c.source;
+    const loc = s && typeof s.file === "string"
+      ? (typeof s.line === "number" ? `${s.file}:${s.line}` : s.file)
+      : "";
+    if (loc && SAFE.test(loc) && !loc.includes("..") && !out.includes(loc)) out.push(loc);
+  }
+  return out;
+}
+
 export function toolGetFixContext(baseDir: string, args: { file: string; searchDir?: string }) {
   const { payload: p } = requireReport(baseDir, args.file);
 
@@ -678,7 +706,7 @@ export function toolGetFixContext(baseDir: string, args: { file: string; searchD
   return {
     ...untrusted([
       "title", "rootCause", "failingRequest.url", "failingRequest.responseSnippet",
-      "triggeringAction.action", "triggeringAction.detail", "error.message",
+      "triggeringAction.action", "triggeringAction.detail", "error.message", "componentFiles",
     ]),
     title: p.meta.title,
     rootCause: p.rootCauseHint ?? p.meta.rootCause ?? null,
@@ -701,6 +729,8 @@ export function toolGetFixContext(baseDir: string, args: { file: string; searchD
     failingTest: p.playwrightTest
       ? { available: true, tool: "get_playwright_test", filename: p.playwrightTestFilename ?? "tracebug-bug.spec.ts" }
       : { available: false, tool: null, filename: null },
+    // Source locations of annotated elements (React dev builds, SDK 1.15+).
+    componentFiles: componentFiles(p),
     nextStep:
       "Search the codebase for the failing endpoint path and the original source locations above; " +
       (p.playwrightTest

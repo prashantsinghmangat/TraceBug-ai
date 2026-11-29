@@ -13,6 +13,17 @@ point: the extension popup's **Inspect element** button (or
   annotation carrying a curated ~20-property snapshot: typography, colors
   (as hex), box model, layout, and a **WCAG text-contrast verdict** (ratio +
   AA pass/fail, large-text aware).
+- **Layout hints** → the tooltip and the snapshot flag two easy-to-miss
+  problems, worded as hints because design can make them correct:
+  *stacked spacing* (nested boxes each add padding/margin on the same side:
+  `left: 40px = 16px padding (div.profile) + 24px padding (div.card)`) and
+  *cut off* (the element sticks out of an ancestor with `overflow: hidden`).
+- **Note** → after a click a note field opens (optional): type what's wrong,
+  **Enter** saves it, **Esc** skips it.
+- **Copy N for agent** → copies every captured element as markdown (note,
+  selector, React component + file:line, style summary, contrast warning,
+  page URL with secrets masked) to paste into Claude Code, Cursor or any
+  agent. It doesn't save a ticket. Annotate mode's banner has the same button.
 - **Esc** exits.
 
 The evidence surfaces everywhere the report goes: an expandable **Styles**
@@ -23,6 +34,24 @@ can diff the captured styles against the design tokens in the codebase.
 
 Regular annotate-mode annotations (below) capture the same style snapshot
 automatically.
+
+### React component and source line
+
+On a React page, the tooltip and the annotation also name the component that
+rendered the element and, in a dev build, where it was written:
+`<ProfileCard> in <Settings> · src/components/ProfileCard.tsx:42`. An agent
+reading the report over MCP is told to open that file first (`get_bug_report`
+investigation guide, `get_fix_context` → `componentFiles`).
+
+- **Dev builds** (React 16–18): the exact JSX line. **React 19** dev builds
+  give the file only: React 19 dropped the JSX source info, and its creation
+  stack points into the dev server's transformed code, so a line number
+  would be wrong.
+- **Production builds** have no source info and minified names, so the line
+  says "names minified" or is left out. Pages that aren't React get nothing extra.
+- Only component **names** and the **source location** are read, never props
+  or state. Paths are cut to the project folder (`src/…`), so your home
+  folder never appears.
 
 
 > **v1.0 status — programmatic only.** Both modes were cut from the default toolbar in v1.0 to reduce overlap with the screenshot-annotation editor. The source files still ship in the bundle and the public API is unchanged — anything below works if you call it from your own code or a plugin. The `Ctrl+Shift+A` and `Ctrl+Shift+D` shortcuts are not wired in v1.0.

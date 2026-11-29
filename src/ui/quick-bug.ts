@@ -20,6 +20,7 @@ import { generateJiraTicket } from "../jira-issue";
 import { generateBugTitle, generateFlowSummary, isPlaceholderTitle } from "../title-generator";
 import { summarizeRedactions, formatRedactionSummary } from "../redaction-summary";
 import { formatStyleSummary } from "../style-evidence";
+import { formatComponentLine } from "../framework-info";
 import { captureEnvironment } from "../environment";
 import { redactUrl } from "../url-hygiene";
 import { ScreenshotData, StoredSession, BugReport } from "../types";
@@ -3599,6 +3600,7 @@ function _styleDetails(s: import("../style-evidence").StyleEvidence): string {
     if (s.contrast) {
       rows.push(`contrast: ${s.contrast.ratio}:1 (${s.contrast.aa ? "passes" : "FAILS"} WCAG AA) — ${s.contrast.foreground} on ${s.contrast.background}`);
     }
+    for (const h of s.spacing ?? []) rows.push(`layout hint: ${h}`);
   } catch {}
   return rows.join("\n");
 }
@@ -3630,6 +3632,7 @@ function _buildAnnotationsTab(session: StoredSession | null): string {
         <div class="tb-qb-note-sev">${escapeHtml(e.intent)} \u00b7 ${escapeHtml(e.severity)}</div>
         <div class="tb-qb-note-text">${escapeHtml(e.comment || "")}</div>
         <div class="tb-qb-note-line"><code>${escapeHtml(e.selector)}</code> \u2014 ${escapeHtml((e.innerText || "").slice(0, 60))}</div>
+        ${e.component && formatComponentLine(e.component) ? `<div class="tb-qb-note-line"><code>${escapeHtml(formatComponentLine(e.component))}</code></div>` : ""}
         ${e.styles ? `
         <details class="tb-qb-note-styles">
           <summary>${escapeHtml(_styleSummaryLine(e.styles))}</summary>

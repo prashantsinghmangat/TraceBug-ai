@@ -14,6 +14,7 @@ import { summarizeRedactions, formatRedactionSummary } from "../redaction-summar
 import { generateGitHubIssue, generateGitHubIssueUrl } from "../github-issue";
 import { generatePlaywrightTest, playwrightTestFilename } from "./playwright-test";
 import { formatStyleSummary, type StyleEvidence } from "../style-evidence";
+import { elementEvidenceLines } from "../agent-handoff";
 import { runExportPlugins } from "../plugin-system";
 import { signalSuccess } from "../success-signal";
 
@@ -287,6 +288,7 @@ async function buildReplayPayload(
       comment: a.comment,
       styleSummary: a.styles ? safeStyleSummary(a.styles) : undefined,
       styles: a.styles,
+      component: a.component,
     })),
     rootCauseHint: report.rootCause ? {
       hint: report.rootCause.hint,
@@ -366,13 +368,7 @@ function withElementEvidence(description: string, report: BugReport): string {
   const lines = [description.trimEnd(), "", "**Element evidence:**"];
   for (const a of anns) {
     lines.push(`- [${a.intent}/${a.severity}] \`${a.selector}\` — ${a.comment}`);
-    if (a.styles) {
-      const summary = safeStyleSummary(a.styles);
-      if (summary) lines.push(`  ${summary}`);
-      if (a.styles.contrast && !a.styles.contrast.aa) {
-        lines.push(`  ⚠ Text contrast ${a.styles.contrast.ratio}:1 fails WCAG AA (${a.styles.contrast.foreground} on ${a.styles.contrast.background})`);
-      }
-    }
+    for (const line of elementEvidenceLines(a, false)) lines.push(`  ${line}`);
   }
   return lines.join("\n").trimStart();
 }
