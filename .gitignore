@@ -54,3 +54,9 @@ docs/audit/
 docs/audit-quality/
 docs/release-sheets/
 METRICS.md
+# Maintainer release runbook, manual test rows and store copy (release-sheet.mjs reads STORE-LISTINGS.md locally)
+docs/RELEASING.md
+docs/RELEASE_CHECKLIST.md
+docs/STORE-LISTINGS.md
+# Marketing tooling (demo video scripts, narration, demo shop)
+marketing/
