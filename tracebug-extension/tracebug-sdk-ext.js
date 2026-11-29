@@ -24928,6 +24928,8 @@ var TraceBugExtensionModule = (() => {
         const childEdge = child.rect[s2] + outward(s2) * child.margin[s2];
         const parentContent = parent.rect[s2] - outward(s2) * (parent.border[s2] + parent.padding[s2]);
         if (Math.abs(childEdge - parentContent) > FLUSH) break;
+        const centred = (s2 === "left" || s2 === "right") && child.margin[s2] >= MIN_TOTAL && Math.abs(child.margin.left - child.margin.right) <= 1;
+        if (centred) break;
         if (child.margin[s2] >= MIN_PART) parts.push({ px: child.margin[s2], kind: "margin", label: child.label, box: k - 1 });
         if (parent.padding[s2] >= MIN_PART) parts.push({ px: parent.padding[s2], kind: "padding", label: parent.label, box: k });
       }
@@ -25029,6 +25031,7 @@ var TraceBugExtensionModule = (() => {
     const c2 = parseCssColor(css);
     if (!c2) return css || "";
     const hex2 = "#" + [c2[0], c2[1], c2[2]].map((n2) => n2.toString(16).padStart(2, "0")).join("");
+    if (c2[3] === 0) return "transparent";
     return c2[3] < 1 ? `${hex2} / ${Math.round(c2[3] * 100)}%` : hex2;
   }
   function relativeLuminance(rgb) {

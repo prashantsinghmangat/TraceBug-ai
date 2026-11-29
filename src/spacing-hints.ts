@@ -52,6 +52,14 @@ export function computeSpacingHints(chain: BoxInfo[]): string[] {
       const childEdge = child.rect[s] + outward(s) * child.margin[s];
       const parentContent = parent.rect[s] - outward(s) * (parent.border[s] + parent.padding[s]);
       if (Math.abs(childEdge - parentContent) > FLUSH) break;
+      // Equal left/right margins are centring (margin: auto, mx-auto), not
+      // spacing someone added: the box floats free of its parent on that
+      // side, so nothing beyond it stacks.
+      // (Computed styles give auto margins as px, so "equal and large" is the
+      // tell; a deliberate `margin: 8px` all round still counts.)
+      const centred = (s === "left" || s === "right") && child.margin[s] >= MIN_TOTAL &&
+        Math.abs(child.margin.left - child.margin.right) <= 1;
+      if (centred) break;
       if (child.margin[s] >= MIN_PART) parts.push({ px: child.margin[s], kind: "margin", label: child.label, box: k - 1 });
       if (parent.padding[s] >= MIN_PART) parts.push({ px: parent.padding[s], kind: "padding", label: parent.label, box: k });
     }

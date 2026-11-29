@@ -68,6 +68,7 @@ export function cssColorToHex(css: string): string {
   const c = parseCssColor(css);
   if (!c) return css || "";
   const hex = "#" + [c[0], c[1], c[2]].map((n) => n.toString(16).padStart(2, "0")).join("");
+  if (c[3] === 0) return "transparent";
   return c[3] < 1 ? `${hex} / ${Math.round(c[3] * 100)}%` : hex;
 }
 

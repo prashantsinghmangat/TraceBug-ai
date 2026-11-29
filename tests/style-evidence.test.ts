@@ -22,6 +22,7 @@ describe('color helpers', () => {
   it('converts to hex, appending alpha only when < 1', () => {
     expect(cssColorToHex('rgb(255, 0, 128)')).toBe('#ff0080');
     expect(cssColorToHex('rgba(0, 0, 0, 0.5)')).toBe('#000000 / 50%');
+    expect(cssColorToHex('rgba(0, 0, 0, 0)')).toBe('transparent');
     // Unparseable values pass through untouched.
     expect(cssColorToHex('currentcolor')).toBe('currentcolor');
   });

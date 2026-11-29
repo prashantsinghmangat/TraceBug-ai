@@ -49,6 +49,15 @@ describe('computeSpacingHints: stacked spacing', () => {
     ]);
   });
 
+  it('leaves out equal left/right margins (margin: auto centring), keeps vertical margins', () => {
+    // A centred container: 130px auto margins each side, inside a padded wrapper.
+    const centred = box('div.mx-auto', [100, 1162, 554, 194], { margin: { top: 8, right: 130, bottom: 0, left: 130 }, padding: sides(32) });
+    const wrap = box('div.wrap', [60, 1356, 554, 32], { padding: { top: 32, right: 32, bottom: 0, left: 32 } });
+    const hints = computeSpacingHints([centred, wrap]);
+    expect(hints.join(' ')).not.toMatch(/130px margin/);
+    expect(hints).toEqual(['stacked spacing on top: 72px = 32px padding (div.mx-auto) + 8px margin (div.mx-auto) + 32px padding (div.wrap)']);
+  });
+
   it('treats two boxes with the same label as two boxes', () => {
     const a = box('div', [124, 876, 476, 124], { padding: sides(16) });
     const b = box('div', [100, 900, 500, 100], { padding: sides(24) });
