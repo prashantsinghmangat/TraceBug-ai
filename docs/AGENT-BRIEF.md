@@ -2,10 +2,10 @@
 
 Hand this file to any AI agent (coding, docs, marketing, support or QA) that
 works on or with TraceBug. It covers what the product does today, including
-the 1.12.0 Site Audit, how it helps remove front-end issues, and where
-everything lives. Details are in the linked docs; this page is the map.
+the Site Audit (1.12) and GitHub issue creation (1.14), how it helps remove
+front-end issues, and where everything lives. Details are in the linked docs; this page is the map.
 
-Last updated: 2026-11-12 (version 1.12.0).
+Last updated: 2026-11-29 (version 1.14.0).
 
 ---
 
@@ -98,7 +98,9 @@ element with **Locate** and **Copy selector**; **Needs a person to check**
   evidence (typography, colours, box model, WCAG contrast).
 - **Exports**: replay `.html` (offline, no remote loads), Export for AI
   `.html`, Markdown, `.zip`, HAR, generated failing Playwright test.
-- **Issues**: real GitHub, Linear, Slack issues with the user's own token
+- **Issues**: real GitHub issues from the ticket's GitHub tab: one-time sign-in on GitHub's own page
+  (device flow, Chrome) or a personal access token (Firefox, or by choice). Linear and Slack with the
+  user's own key or webhook. Every send asks first. Docs: `docs/integrations.md`, ADR 010
   (sent from the browser); Jira text to paste.
 - **AI debugger**: bring-your-own-key root-cause analysis (Anthropic, OpenAI, Ollama).
 - **Playwright reporter**: failed tests become TraceBug reports.
@@ -174,8 +176,8 @@ Full API: [api-reference.md](api-reference.md). Options: [configuration.md](conf
 
 ## 9. Status and what's next
 
-- 1.11.6: npm and MCP Registry live; Chrome Web Store and AMO uploads pending.
-- 1.12.0 (Site Audit): built and gated on branch `site-audit`; ships after 1.11.6.
+- 1.14.0 (GitHub issues) is live on the Chrome Web Store, AMO, npm and the MCP Registry.
+- GitHub sign-in is Chrome-only; Firefox uses a token. Linear sign-in and attachments are off for now.
 - Known limits: automated checks find only part of accessibility problems;
   performance figures come from one local page load, not field data; the
   score is TraceBug's own. Checked against Lighthouse 12.8 on ten sites:

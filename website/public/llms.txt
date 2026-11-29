@@ -2,7 +2,7 @@
 
 > TraceBug captures a browser bug — session replay, console errors, failed network requests and repro steps — into one offline .html file that AI coding agents (Claude Code, Cursor, Windsurf) read over a local MCP server and fix. Free, open source (MIT), no account, no backend, nothing uploaded.
 
-TraceBug is a Chrome and Firefox extension plus an npm SDK (`tracebug-sdk`). Testers press Capture Bug, reproduce the problem, and export a self-contained report. Developers run `npx -y tracebug mcp` so their agent can read the report with tools such as `get_bug_report`, `get_fix_context` and `get_playwright_test`. The Site Audit checks a page for accessibility, layout, performance, SEO and phone-width problems and exports them the same way.
+TraceBug is a Chrome and Firefox extension plus an npm SDK (`tracebug-sdk`). Testers press Capture Bug, reproduce the problem, and export a self-contained report, or file it straight to GitHub as an issue (repro steps, console errors, failed requests and environment included; one-time sign-in on GitHub's own page in Chrome, a personal access token on Firefox). Developers run `npx -y tracebug mcp` so their agent can read the report with tools such as `get_bug_report`, `get_fix_context` and `get_playwright_test`. The Site Audit checks a page for accessibility, layout, performance, SEO and phone-width problems and exports them the same way.
 
 ## Docs
 - [Getting started](https://tracebug.dev/docs): install the extension or SDK and capture a first bug
@@ -14,6 +14,7 @@ TraceBug is a Chrome and Firefox extension plus an npm SDK (`tracebug-sdk`). Tes
 - [AI debugger](https://tracebug.dev/docs/ai-debugger): how the agent investigates a report
 - [Playwright reporter](https://tracebug.dev/docs/playwright): failed tests become bug reports
 - [HAR export](https://tracebug.dev/docs/har-export): export captured network traffic
+- [Browser bug to GitHub issue](https://tracebug.dev/blog/browser-bug-to-github-issue): file a captured bug to GitHub in two clicks, with no server in between
 
 ## Product
 - [Features](https://tracebug.dev/features): everything a report captures

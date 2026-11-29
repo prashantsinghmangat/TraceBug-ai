@@ -4,7 +4,9 @@
   <strong>Capture the bug. Let AI fix it.</strong><br>
   Local-first, zero backend. One <code>.html</code> file — full replay, console
   errors, network requests, repro timeline — that your AI coding agent reads over
-  MCP and fixes. Opens offline for humans too.
+  MCP and fixes. Opens offline for humans too.<br>
+  <b>New in 1.14:</b> file it straight to GitHub as an issue, in two clicks
+  (<a href="https://youtu.be/B4Ib8q1H8m0">90-second demo</a>).
 </p>
 
 <p align="center">

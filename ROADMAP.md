@@ -6,12 +6,22 @@ comments, GitHub issues). Suggest items via
 [issues](https://github.com/prashantsinghmangat/tracebug-ai/issues) or the
 [feedback page](https://tracebug.dev/feedback).
 
-_Current release: **1.10.1** (2026-07-29) — live on the Chrome Web Store and
-on addons.mozilla.org (since 2026-08-01), npm (`tracebug-sdk`, `tracebug`),
-and GitHub Releases._
+_Current release: **1.14.0** (2026-11-27) — live on the Chrome Web Store,
+addons.mozilla.org, npm (`tracebug-sdk`, `tracebug`), the MCP Registry and
+GitHub Releases._
 
 ## ✅ Shipped
 
+- **1.14.0 — GitHub issues** (2026-11-27): connect GitHub once with a short
+  code on GitHub's own page (Chrome; Firefox uses a personal access token),
+  then file issues from a GitHub tab in the ticket: repository, labels,
+  assignee, Create. No TraceBug server in between.
+- **1.13.0** (2026-11-16): drawing while you record, a rebuilt screenshot
+  editor, video trim, and Site Audit hand-off to your agent.
+- **1.12.0 — Site Audit** (2026-11-12): check the page you're on for
+  accessibility, layout, phone width, speed and SEO, and hand it to an agent.
+- **1.11.x** (2026-10/11): secrets moved into the extension, tab recording
+  with no share picker, and reports an agent can act on.
 - **1.10.1 — store-readiness release** (2026-07): permission minimization
   (dropped the unused `tabs` permission), an allowlisted page↔extension
   bridge, and four extension-lifecycle fixes (service-worker hydration race,
@@ -39,10 +49,10 @@ and GitHub Releases._
 
 ## 🔄 Now
 
-Engineering is paused on purpose. 1.10.1 is live on both stores, so the work
-is **distribution and evidence** — finding out what real users hit before
+Engineering is paused on purpose (GitHub issues was the one exception). 1.14.0
+is live everywhere, so the work is **distribution and evidence** — finding out what real users hit before
 building more. Feature work resumes when user evidence points at something
-specific. Progress is tracked in [METRICS.md](METRICS.md).
+specific. Progress is tracked privately.
 
 ## 🗓 Next milestone — 2.0
 
