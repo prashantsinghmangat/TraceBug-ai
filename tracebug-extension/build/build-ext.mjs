@@ -85,6 +85,7 @@ const SHARED_FILES = [
   "tracker-connect.js",
   "integrations-hub.js",
   "integrations-hub.css",
+  "tb-theme.css",
   "welcome.js",
   "welcome.html",
   "panel-fields.js",

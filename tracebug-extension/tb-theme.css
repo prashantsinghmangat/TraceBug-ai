@@ -1,0 +1,81 @@
+/* TraceBug extension theme — one look for every extension page.
+   Taken from Settings (options.html, direction A "Quiet", 2026-11-24) and
+   shared by the extension's own pages via <link rel="stylesheet">.
+   Light by default; dark follows the system unless the page sets
+   data-theme="light", and data-theme="dark" forces it.
+   The in-page ticket (src/ui) can't load this file: its --tb-* tokens mirror
+   these values by hand in src/theme.ts AND tracebug-injected-styles.css.
+   Change a colour here → change it in both.
+   No remote loads: Inter only if the system has it. */
+
+:root {
+  /* Surfaces and text */
+  --bg: #F7F8FA; --panel: #FFFFFF; --field: #FFFFFF; --tile: #F3F4F6; --hover: #F9FAFB;
+  --text: #111827; --muted: #6B7280; --label: #374151;
+  --border: #E5E7EB; --divider: #F1F2F4; --field-line: #D1D5DB;
+  /* Actions and states */
+  /* Coral is TraceBug's accent: the one main action per screen, the logo, switches.
+     --primary (filled buttons) is coral too, so every screen shares one accent. */
+  --accent: #C81E3C; --accent-hover: #A3162F; --accent-soft: rgba(200, 30, 60, .10); --on-accent: #FFFFFF;
+  --primary: #C81E3C; --primary-hover: #A3162F; --on-primary: #FFFFFF;
+  --danger: #B91C1C; --danger-hover: #991B1B; --on-danger: #FFFFFF; --ring: #2563EB; --link: #1D4ED8;
+  --ok: #16A34A; --ok-text: #15803D; --warn: #F59E0B; --warn-text: #B45309;
+  --switch-off: #D1D5DB; --knob: #FFFFFF;
+  --note-bg: #FFFBEB; --note-line: #FDE68A; --note-text: #92400E;
+  --shadow: 0 12px 32px rgba(17, 24, 39, .14); --shadow-sm: 0 1px 2px rgba(17, 24, 39, .04);
+
+  /* Type (same in both themes) */
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, Menlo, Consolas, monospace;
+  --text-xs: 12px; --text-sm: 13px; --text-base: 14px; --text-md: 15px; --text-lg: 17px; --text-xl: 22px;
+
+  /* Corners (same in both themes) */
+  --radius-xs: 4px; --radius-sm: 6px; --radius: 8px; --radius-md: 10px; --radius-lg: 12px;
+  --radius-xl: 14px; --radius-pill: 999px;
+
+  color-scheme: light;
+}
+
+/* Dark: the system's choice, or data-theme="dark". Keep the two blocks identical. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0B0D14; --panel: #141823; --field: #0F121A; --tile: #1F2430; --hover: #1A1F2C;
+    --text: #EEF0F5; --muted: #A8AEBE; --label: #D1D5DB;
+    --border: #2A2F3D; --divider: #1F2430; --field-line: #333A4D;
+    --accent: #FF5C6C; --accent-hover: #FF8590; --accent-soft: rgba(255, 92, 108, .14); --on-accent: #0B0D14;
+    --primary: #FF5C6C; --primary-hover: #FF8590; --on-primary: #0B0D14;
+    --danger: #F87171; --danger-hover: #FCA5A5; --on-danger: #111827; --ring: #60A5FA; --link: #93C5FD;
+    --ok: #4ADE80; --ok-text: #4ADE80; --warn: #FBBF24; --warn-text: #FBBF24;
+    --switch-off: #3A4152; --knob: #EEF0F5;
+    --note-bg: rgba(245, 158, 11, .1); --note-line: rgba(245, 158, 11, .3); --note-text: #FDE68A;
+    --shadow: 0 12px 32px rgba(0, 0, 0, .5); --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0B0D14; --panel: #141823; --field: #0F121A; --tile: #1F2430; --hover: #1A1F2C;
+  --text: #EEF0F5; --muted: #A8AEBE; --label: #D1D5DB;
+  --border: #2A2F3D; --divider: #1F2430; --field-line: #333A4D;
+  --accent: #FF5C6C; --accent-hover: #FF8590; --accent-soft: rgba(255, 92, 108, .14); --on-accent: #0B0D14;
+    --primary: #FF5C6C; --primary-hover: #FF8590; --on-primary: #0B0D14;
+  --danger: #F87171; --danger-hover: #FCA5A5; --on-danger: #111827; --ring: #60A5FA; --link: #93C5FD;
+  --ok: #4ADE80; --ok-text: #4ADE80; --warn: #FBBF24; --warn-text: #FBBF24;
+  --switch-off: #3A4152; --knob: #EEF0F5;
+  --note-bg: rgba(245, 158, 11, .1); --note-line: rgba(245, 158, 11, .3); --note-text: #FDE68A;
+  --shadow: 0 12px 32px rgba(0, 0, 0, .5); --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
+  color-scheme: dark;
+}
+
+/* Base */
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+svg { flex: none; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: var(--text-base)/1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--link); }
+code { font: var(--text-xs) var(--font-mono); }

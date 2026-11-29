@@ -2,86 +2,33 @@
    Single hero CTA + two secondary actions. Light/dark follows the system
    unless the header toggle picks one (data-theme attr on <html>). */
 
-/* Tokens match the website (website/app/globals.css, "Midnight coral").
- * Light is :root; dark applies when the toggle says dark, or when it says
- * auto (no data-theme) and the system is dark. The dark block is repeated
- * because a media query can't share a selector list with a plain rule. */
+/* Colours, type and radius come from tb-theme.css (linked first), the look every
+ * extension page shares; coral (--accent) is the one main action. The names
+ * below are the popup's older ones, kept as aliases so the rules stay short.
+ * Light/dark follow tb-theme: data-theme="light"|"dark" from the header toggle,
+ * or the system when the attribute is absent ("auto"). */
 :root {
-  --bg: #FBFBFC;
-  --bg-2: #F4F5F8;
-  --bg-3: #ECEEF2;
-  --text: #0B0D14;
-  --text-2: #4B5565;
-  --text-3: #677082;          /* 4.6:1 on --bg */
-  --border: #E2E4EA;
-  --border-hover: #D0D4DC;
-  --accent: #C81E3C;          /* deep coral, AA with white text */
-  --accent-2: #A3162F;
-  --accent-soft: rgba(200, 30, 60, 0.10);
-  --on-accent: #FFFFFF;
-  --success: #16A34A;
-  --success-bg: rgba(22, 163, 74, 0.10);
-  --error: #DC2626;
-  --warning: #B45309;
-  --warning-bg: rgba(180, 83, 9, 0.10);
-  --shadow: 0 4px 20px rgba(16, 20, 32, 0.10);
-  --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --font: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-:root[data-theme="dark"] {
-  --bg: #0B0D14;
-  --bg-2: #141823;
-  --bg-3: #1B202E;
-  --text: #EEF0F5;
-  --text-2: #A8AEBE;
-  --text-3: #8A91A5;
-  --border: #252A38;
-  --border-hover: #333A4D;
-  --accent: #FF5C6C;          /* coral */
-  --accent-2: #FF8590;
-  --accent-soft: rgba(255, 92, 108, 0.14);
-  --on-accent: #0B0D14;       /* ink on coral: white fails contrast */
-  --success: #4CC38A;
-  --success-bg: rgba(76, 195, 138, 0.14);
-  --error: #F05257;
-  --warning: #E0A040;
-  --warning-bg: rgba(224, 160, 64, 0.12);
-  --shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    --bg: #0B0D14;
-    --bg-2: #141823;
-    --bg-3: #1B202E;
-    --text: #EEF0F5;
-    --text-2: #A8AEBE;
-    --text-3: #8A91A5;
-    --border: #252A38;
-    --border-hover: #333A4D;
-    --accent: #FF5C6C;          /* coral */
-    --accent-2: #FF8590;
-    --accent-soft: rgba(255, 92, 108, 0.14);
-    --on-accent: #0B0D14;       /* ink on coral: white fails contrast */
-    --success: #4CC38A;
-    --success-bg: rgba(76, 195, 138, 0.14);
-    --error: #F05257;
-    --warning: #E0A040;
-    --warning-bg: rgba(224, 160, 64, 0.12);
-    --shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
-  }
+  --bg-2: var(--panel);
+  --bg-3: var(--tile);
+  --text-2: var(--muted);
+  --text-3: var(--muted);
+  --border-hover: var(--field-line);
+  --accent-2: var(--accent-hover);
+  --success: var(--ok);
+  --error: var(--danger);
+  --warning: var(--warn-text);
+  --success-bg: color-mix(in srgb, var(--ok) 12%, transparent);
+  --warning-bg: color-mix(in srgb, var(--warn) 12%, transparent);
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 16px; line-height: normal; -webkit-font-smoothing: antialiased; }
 body { width: 340px; }
 
 button { font-family: inherit; cursor: pointer; }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .popup { display: flex; flex-direction: column; min-height: 100%; }
 
@@ -91,15 +38,15 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);
 }
-.hd-logo { display: flex; align-items: center; gap: 8px; text-decoration: none; color: inherit; cursor: pointer; border-radius: var(--radius-sm); }
+.hd-logo { display: flex; align-items: center; gap: 8px; text-decoration: none; color: inherit; cursor: pointer; border-radius: var(--radius); }
 .hd-logo:hover { opacity: 0.85; }
-.hd-logo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hd-logo:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .hd-name { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
 .hd-theme {
   width: 30px; height: 30px;
   background: transparent;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   color: var(--text-2);
   font-size: 13px;
   display: inline-flex; align-items: center; justify-content: center;
@@ -123,15 +70,15 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hub-view[hidden] { display: none; }
 .hub-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .hub-head h2 { flex: 1 1 auto; margin: 0; font-size: 14px; font-weight: 600; }
-.hub-back, .hub-settings { background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-2); font: 600 12px var(--font); padding: 5px 9px; cursor: pointer; }
+.hub-back, .hub-settings { background: transparent; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-2); font: 600 12px var(--font); padding: 5px 9px; cursor: pointer; }
 .hub-back:hover, .hub-settings:hover { color: var(--text); border-color: var(--border-hover); }
-.hub-back:focus-visible, .hub-settings:focus-visible, .hd-int:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hub-back:focus-visible, .hub-settings:focus-visible, .hd-int:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .acct-menu { position: absolute; top: calc(100% - 6px); right: 12px; z-index: 50; width: 240px; display: grid; gap: 2px; padding: 6px; background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--shadow); }
 .acct-menu[hidden] { display: none; }
 .acct-head { display: grid; gap: 2px; padding: 8px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--border); font-size: 12px; min-width: 0; }
 .acct-head b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-head span { color: var(--text-2); font-size: 11px; }
-.acct-item { text-align: left; padding: 8px 10px; background: transparent; border: 0; border-radius: var(--radius-sm); color: var(--text); font-size: 12.5px; cursor: pointer; }
+.acct-item { text-align: left; padding: 8px 10px; background: transparent; border: 0; border-radius: var(--radius); color: var(--text); font-size: 12.5px; cursor: pointer; }
 .acct-item:hover, .acct-item:focus-visible { background: var(--bg-3); }
 .acct-item[hidden] { display: none; }
 .acct-danger { color: var(--error); }
@@ -157,7 +104,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   margin-bottom: 8px;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-sm);
 }
 .action-card-main {
   flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0;
@@ -167,7 +114,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .action-card-main:hover { background: var(--bg-3); }
 .action-card-main:disabled { opacity: 0.5; cursor: not-allowed; }
-.action-card-icon { display: inline-flex; flex-shrink: 0; color: var(--accent); }
+.action-card-icon { display: inline-flex; flex-shrink: 0; color: var(--muted); }
 .action-card-icon svg { width: 20px; height: 20px; }
 .action-card-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .action-card-title { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; }
@@ -209,7 +156,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   color: #ffffff;
   border: none;
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-sm);
   transition: transform 0.15s, box-shadow 0.15s;
   text-align: left;
 }
@@ -220,7 +167,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* ── Events only / Events + Video pill (Variant G) ───
    A visual skin over the hidden #optVideo checkbox — see popup.html/js. */
 .seg-wide {
-  display: flex; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  display: flex; border: 1px solid var(--border); border-radius: var(--radius);
   overflow: hidden; margin-top: 2px;
 }
 .seg-wide button {
@@ -258,12 +205,12 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   border-radius: 6px;
   padding: 3px 6px;
 }
-.mini-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mini-select:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 /* ── Segmented controls — Tab|Desktop and start delay ────────────────
    Shared look: .seg is the pill wrapper, .seg-opt each option inside it. */
 .seg {
-  display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius);
   overflow: hidden; flex-shrink: 0;
 }
 .seg-opt {
@@ -311,19 +258,19 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   padding: 10px 6px 9px;
   background: var(--bg-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   color: var(--text);
   font-size: 11px; font-weight: 600;
   transition: all 0.15s;
 }
 .dock-btn:hover { background: var(--bg-3); border-color: var(--border-hover); }
-.dock-ic { display: inline-flex; color: var(--accent); }
+.dock-ic { display: inline-flex; color: var(--muted); }
 .dock-ic svg { width: 16px; height: 16px; }
 .dock-label { letter-spacing: -0.005em; }
 /* Site Audit — the headline card (first, larger, accent-tinted). */
 .action-card-hero { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--bg-2)); }
 .action-card-hero .action-card-main { padding: 16px 14px; gap: 14px; }
-.action-card-hero .action-card-icon { width: 38px; height: 38px; align-items: center; justify-content: center; border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.action-card-hero .action-card-icon { color: var(--accent); width: 38px; height: 38px; align-items: center; justify-content: center; border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .action-card-hero .action-card-icon svg { width: 22px; height: 22px; }
 .action-card-hero .action-card-title { font-size: 15px; }
 .action-card-hero .action-card-sub { font-size: 11.5px; color: var(--text-2); }
@@ -341,14 +288,14 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Site Audit scan menu, opened by the Audit card's chevron. */
 .audit-menu { display: grid; gap: 2px; margin: -20px 0 8px; padding: 6px; background: var(--bg-2); border: 1px solid var(--border); border-top: 1px dashed var(--border-hover); border-radius: 0 0 var(--radius-md) var(--radius-md); }
 .audit-menu[hidden] { display: none; }
-.audit-item { display: flex; align-items: flex-start; gap: 10px; text-align: left; padding: 8px 10px; background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--text); font-size: 12px; cursor: pointer; }
-.audit-ic { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 8px; background: var(--bg-3); color: var(--accent); }
+.audit-item { display: flex; align-items: flex-start; gap: 10px; text-align: left; padding: 8px 10px; background: transparent; border: 1px solid transparent; border-radius: var(--radius); color: var(--text); font-size: 12px; cursor: pointer; }
+.audit-ic { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: 8px; background: var(--bg-3); color: var(--muted); }
 .audit-ic svg { width: 16px; height: 16px; }
 .audit-tx { display: grid; gap: 2px; min-width: 0; }
 .audit-item b { font-weight: 600; }
 .audit-tx span { color: var(--text-2); font-size: 11px; }
 .audit-item:hover, .audit-item:focus-visible { background: var(--bg-3); border-color: var(--border-hover); outline: none; }
-.audit-item:hover .audit-ic, .audit-item:focus-visible .audit-ic { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.audit-item:hover .audit-ic, .audit-item:focus-visible .audit-ic { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
 
 /* ── Screenshot options toggle — collapsed summary + chevron ──────────
    Deliberately a plain text row, not another card: the dock above already
@@ -377,7 +324,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   background: var(--success-bg);
   color: var(--success);
   border: 1px solid var(--success);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   font-size: 12px; font-weight: 500;
 }
 .toast.error { background: rgba(239, 68, 68, 0.10); color: var(--error); border-color: var(--error); }
@@ -391,7 +338,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   padding: 9px 12px;
   background: var(--bg-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
 }
 .hint-dot {
   width: 7px; height: 7px; border-radius: 50%;
@@ -598,7 +545,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   text-align: left;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   padding: 9px 11px;
   margin-bottom: 14px;
 }
@@ -625,7 +572,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   padding: 8px 10px;
   background: rgba(239, 68, 68, 0.10);
   border: 1px solid var(--error);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   font-size: 11.5px; line-height: 1.45; color: var(--error);
 }
 .mic-notice .mic-notice-steps { margin-top: 4px; font-weight: 400; opacity: 0.9; color: var(--text-2); }

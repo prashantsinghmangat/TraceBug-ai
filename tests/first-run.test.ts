@@ -53,8 +53,8 @@ describe('first run opens the bundled welcome page', () => {
 describe('welcome.html ships nothing remote', () => {
   it('loads no external asset', () => {
     // ADR 002 in spirit: a page bundled for first run must render with the
-    // network off. Inline <style> is fine (options.html and confirm-send.html
-    // do the same); a <link>, external <img> or CDN <script> is not.
+    // network off. Inline <style> and the packaged tb-theme.css are fine; a
+    // remote <link>, external <img> or CDN <script> is not.
     //
     // Checked per attribute rather than per element, because the v2 layout came
     // from a Stitch export that shipped a Tailwind CDN <script>, two Google
@@ -68,8 +68,11 @@ describe('welcome.html ships nothing remote', () => {
       expect(href).not.toMatch(/^https?:/i);
     }
     // Nothing may be linked or warmed up ahead of time either — preconnect and
-    // preload are how the export fetched its fonts.
-    expect(HTML).not.toMatch(/<link\b[^>]*\brel\s*=\s*["']?(stylesheet|preconnect|preload|dns-prefetch)/i);
+    // preload are how the export fetched its fonts. The one exception is the
+    // extension's own shared theme, a packaged file next to this page.
+    expect(HTML).toContain('<link rel="stylesheet" href="tb-theme.css" />');
+    const others = HTML.replace('<link rel="stylesheet" href="tb-theme.css" />', "");
+    expect(others).not.toMatch(/<link\b[^>]*\brel\s*=\s*["']?(stylesheet|preconnect|preload|dns-prefetch)/i);
     expect(HTML).not.toMatch(/@import/i);
 
     // url() is allowed — but only for the inline SVG gradient, never a fetch.

@@ -17,28 +17,26 @@
     "Quick capture active" bar are gone too — step 3 draws the binding the
     browser actually reports. The export is light-only; this page is both.
 
-    No remote assets: the palette duplicates styles.css rather than linking it,
-    because that file is written for a 340px popup and sets
-    `body { width: 340px }`. Inline <style> matches options.html and
-    confirm-send.html; the CSP (script-src 'self') forbids inline SCRIPT only,
+    No remote assets. Colours, type and corners come from tb-theme.css (the
+    look every extension page shares; coral is the main action); the inline
+    <style> keeps only this page's own illustration tokens and layout; the CSP (script-src 'self') forbids inline SCRIPT only,
     hence welcome.js alongside. The illustrations are inline markup and SVG for
     the same reason — a screenshot would be a remote asset or a bundled binary,
     and neither follows the theme.
   -->
+  <link rel="stylesheet" href="tb-theme.css" />
   <style>
     :root {
-      --bg: #FBFBFC; --bg-2: #F4F5F8; --bg-3: #ECEEF2;
-      --text: #0B0D14; --text-2: #4B5565; --text-3: #677082;
-      --border: #E2E4EA;
-      --accent: #C81E3C; --accent-2: #A3162F; --accent-soft: rgba(200, 30, 60, 0.10); --on-accent: #FFFFFF;
-      --shadow: 0 4px 20px rgba(16, 24, 40, 0.10);
-      --radius-sm: 10px; --radius-md: 12px; --radius-lg: 16px;
-      --font: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      /* Core colours, type, corners and coral come from tb-theme.css; these are
+         this page's older names for them. */
+      --bg-2: var(--tile); --bg-3: var(--border);
+      --text-2: var(--muted); --text-3: var(--muted);
+      --accent-2: var(--accent-hover);
+      --font: var(--font-sans); --mono: var(--font-mono);
 
       /* ── v2 layout. Every one of these has a dark value below. ────────── */
       /* The page sits a shade below the cards, so a card reads as raised. */
-      --page-bg: #FBFBFC; --card-bg: #FFFFFF;
+      --page-bg: var(--bg); --card-bg: var(--panel);
       --dot: #E2E4EA;                            /* the background dot grid */
       --art-bg: #F4F5F8; --art-border: #E2E4EA;  /* illustration panel */
       --art-sunken: #ECEEF2;                     /* browser chrome inside it */
@@ -58,13 +56,6 @@
     }
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]) {
-        --bg: #0B0D14; --bg-2: #141823; --bg-3: #1B202E;
-        --text: #EEF0F5; --text-2: #A8AEBE; --text-3: #8A91A5;
-        --border: #252A38;
-        --accent: #FF5C6C; --accent-2: #FF8590; --accent-soft: rgba(255, 92, 108, 0.14); --on-accent: #0B0D14;
-        --shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
-
-        --page-bg: #0B0D14; --card-bg: #141823;
         --dot: #1B202E;
         --art-bg: #0E1119; --art-border: #252A38;
         --art-sunken: #1B202E;
@@ -147,14 +138,14 @@
       margin-top: auto;
       /* Filled, like the website's primary button. */
       background: var(--accent); color: var(--on-accent);
-      border: 1px solid var(--accent); border-radius: var(--radius-sm);
+      border: 1px solid var(--accent); border-radius: var(--radius);
       padding: 9px 14px; font-size: 13.5px; font-weight: 600;
     }
     .btn:hover { opacity: 0.85; text-decoration: none; }
     .btn-sec {
       display: inline-block; margin-top: 10px;
       background: var(--card-bg); color: var(--text);
-      border: 1px solid var(--border); border-radius: var(--radius-sm);
+      border: 1px solid var(--border); border-radius: var(--radius);
       padding: 7px 13px; font-size: 13.5px; font-weight: 600;
     }
     .btn-sec:hover { background: var(--bg-3); text-decoration: none; }
@@ -216,7 +207,7 @@
     .ext-cursor { right: -4px; bottom: -8px; }
 
     /* Card 2 — the broken checkout and the popup over it. */
-    .co { background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 9px; }
+    .co { background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 9px; }
     .co-head {
       display: flex; align-items: center; justify-content: space-between;
       border-bottom: 1px solid var(--border); padding-bottom: 6px; margin-bottom: 7px;

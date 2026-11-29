@@ -834,10 +834,11 @@ try {
     check("…labels show GitHub's colour as a dot, and \"N selected\" on the heading", labels.dot === "rgb(215, 58, 74)" && labels.noDot &&
       labels.count === (labels.pressed ? labels.pressed + " selected" : ""),
       JSON.stringify(labels));
-    // Pass 2 #4: a selected chip under the pointer keeps its own colours.
+    // Pass 2 #4: a selected chip under the pointer keeps its own colours
+    // (tb-theme light: --primary-hover coral #A3162F, --on-primary white).
     await fm.hover('button.chip[aria-pressed="true"]');
     const hov = await fm.$eval('button.chip[aria-pressed="true"]', (c) => ({ bg: getComputedStyle(c).backgroundColor, fg: getComputedStyle(c).color }));
-    check("…a selected label stays dark with white text under the pointer (#4)", hov.bg === "rgb(0, 0, 0)" && hov.fg === "rgb(255, 255, 255)", JSON.stringify(hov));
+    check("…a selected label stays coral with white text under the pointer (#4)", hov.bg === "rgb(163, 22, 47)" && hov.fg === "rgb(255, 255, 255)", JSON.stringify(hov));
     check("…every label dot has a 1 px ring (a white label stays visible)", await fm.$eval('button.chip[value="bug"] .dot', (d) => /inset/.test(getComputedStyle(d).boxShadow)));
     // Pass 2 #1: another tab hides the frame and keeps its state; its tab brings it back.
     await fm.selectOption('select[data-field="assignee"]', "octo");

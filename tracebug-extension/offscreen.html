@@ -3,33 +3,33 @@
 <head>
   <meta charset="utf-8">
   <title>TraceBug Recording Host</title>
+  <link rel="stylesheet" href="tb-theme.css">
   <style>
     /* Only visible in Firefox window-host mode (?host=window). On Chrome this
        page is an invisible offscreen document and both panels stay hidden. */
     body {
       margin: 0; padding: 24px;
-      background: #0E1117; color: #e0e0e0;
-      font-family: system-ui, -apple-system, sans-serif;
-      font-size: 14px; line-height: 1.5;
+      background: var(--bg); color: var(--text);
+      font: var(--text-base)/1.5 var(--font-sans);
     }
     .tb-panel { display: none; text-align: center; }
     .tb-panel[data-visible="true"] { display: block; }
     .tb-title { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
-    .tb-sub { font-size: 12px; color: #9aa0b0; margin-bottom: 18px; }
+    .tb-sub { font-size: 12px; color: var(--muted); margin-bottom: 18px; }
     .tb-share {
-      background: #6366F1; color: #fff; border: none; border-radius: 8px;
+      background: var(--primary); color: var(--on-primary); border: none; border-radius: var(--radius);
       padding: 10px 22px; font-size: 14px; font-weight: 600; cursor: pointer;
       font-family: inherit;
     }
-    .tb-share:hover { background: #5558e6; }
+    .tb-share:hover { background: var(--primary-hover); }
     .tb-cancel {
       display: block; margin: 12px auto 0; background: none; border: none;
-      color: #9aa0b0; font-size: 12px; cursor: pointer; font-family: inherit;
+      color: var(--muted); font-size: 12px; cursor: pointer; font-family: inherit;
       text-decoration: underline;
     }
     .tb-dot {
       display: inline-block; width: 10px; height: 10px; border-radius: 50%;
-      background: #ef4444; margin-right: 8px; vertical-align: baseline;
+      background: var(--danger); margin-right: 8px; vertical-align: baseline;
       animation: tb-pulse 1.2s ease-in-out infinite;
     }
     @keyframes tb-pulse { 0%,100% { opacity: 1 } 50% { opacity: 0.35 } }
