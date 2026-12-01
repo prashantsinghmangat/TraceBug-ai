@@ -99,6 +99,12 @@ let _chunksBytes = 0;
 let _chunksWarned = false;
 const CHUNKS_WARN_BYTES = 1024 * 1024 * 1024; // 1 GB
 let _startedAt = 0;
+// When the first real video data landed — "live". The capturer sends one frame
+// and then usually nothing for 2–2.5 s (measured: e2e/probe-first-frame.mjs);
+// the first non-empty chunk arrives just after frames resume, so the page's
+// HUD says "Starting…" until tb:rec:live. 0 = not yet.
+let _liveAt = 0;
+let _liveTimer = null;
 let _mimeType = "";
 let _mode = "rolling";
 let _comments = [];
@@ -242,6 +248,15 @@ const STOP_FALLBACK_MS = 5000;
 // stop keeps recording until the first real data lands, bounded.
 const FIRST_DATA_MIN_BYTES = 1024;
 const FIRST_DATA_WAIT_MS = 6000;
+
+/** Once per recording: tell the page frames are flowing. Called on the first
+ *  non-empty chunk, or after FIRST_DATA_WAIT_MS so the HUD never waits forever. */
+function markLive() {
+  if (_liveAt || !_startedAt) return;
+  _liveAt = Date.now();
+  if (_liveTimer) { clearTimeout(_liveTimer); _liveTimer = null; }
+  try { broadcast({ type: "tb:rec:live", liveAt: _liveAt, startedAt: _startedAt }); } catch (e) {}
+}
 function waitForFirstData() {
   const deadline = Date.now() + FIRST_DATA_WAIT_MS;
   return new Promise((resolve) => {
@@ -328,6 +343,8 @@ function teardown() {
   _chunksBytes = 0;
   _chunksWarned = false;
   _startedAt = 0;
+  _liveAt = 0;
+  if (_liveTimer) { clearTimeout(_liveTimer); _liveTimer = null; }
   _mimeType = "";
   _mode = "rolling";
   _comments = [];
@@ -568,6 +585,7 @@ async function _startRecordingImpl(options) {
     if (e.data && e.data.size > 0) {
       _chunks.push(e.data);
       _chunksBytes += e.data.size;
+      markLive();
       if (!_chunksWarned && _mode !== "rolling" && _chunksBytes > CHUNKS_WARN_BYTES) {
         _chunksWarned = true;
         console.warn(
@@ -648,6 +666,9 @@ async function _startRecordingImpl(options) {
   });
 
   _recorder.start(1000);
+  _liveAt = 0;
+  if (_liveTimer) clearTimeout(_liveTimer);
+  _liveTimer = setTimeout(() => { _liveTimer = null; if (isActive()) markLive(); }, FIRST_DATA_WAIT_MS);
   // Tell every tab the recording REALLY started. The page mounts its HUD on
   // this (not on the start-RPC return) because in some Chrome builds the
   // offscreen getDisplayMedia surfaces an AbortError on the RPC channel even
@@ -767,6 +788,7 @@ function getStatus() {
     startedAt: _startedAt,
     micIncluded: _micTracks.length > 0,
     micMuted: _micTracks.length > 0 && _micTracks.every(t => !t.enabled),
+    liveAt: _liveAt,
   };
 }
 

@@ -11,6 +11,11 @@
 // MediaRecorder so the user can briefly mask sensitive UI without losing
 // the recording context.
 //
+// A video recording shows "Starting…" in place of the timer until frames are
+// really reaching the video (isVideoLive in video-recorder.ts): the browser's
+// capturer holds its first picture for ~2–2.5 s, and anything the user does in
+// that window is missing from the video. Events capture has no such delay.
+//
 // Two modes (Phase 4). "video" is the above. "events" is the same pill for an
 // events-only capture — console, network, actions and DOM replay, no screen
 // share — which is now the popup's default, so this HUD is the only Stop
@@ -31,6 +36,8 @@ import {
   isMicrophoneMuted,
   hasMicrophoneTrack,
   isExtensionContext,
+  isVideoLive,
+  setVideoLiveListener,
 } from "../video-recorder";
 import { openAnnotateToolbar, closeAnnotateToolbar, isAnnotateToolbarOpen, setAnnotateTool } from "./annotate-toolbar";
 import { activateBlurMode, deactivateBlurMode, isBlurModeActive, removeAllBlurBoxes } from "./blur-tool";
@@ -47,6 +54,9 @@ let _onStopRequested: (() => void) | null = null;
 // the capture's start timestamp and counts from it.
 let _eventsStartedAt: number | null = null;
 let _getCounts: (() => { events: number; requests: number }) | null = null;
+
+const STARTING_TEXT = "Starting…";
+const STARTING_TITLE = "Your browser takes a couple of seconds to start sending video. Wait for the timer before you start reproducing the bug.";
 
 function _formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -148,6 +158,7 @@ export function showRecordingHUD(
       #${HUD_ID} .tb-hud-stop:hover { background: #f87171 !important; }
       #${HUD_ID} .tb-hud-sep { width: 1px !important; height: 18px !important; background: rgba(255,255,255,0.1) !important; margin: 0 2px !important; }
       #${HUD_ID} .tb-hud-timer { font-variant-numeric: tabular-nums !important; font-weight: 600 !important; min-width: 44px !important; text-align: center !important; padding: 0 4px !important; font-size: 13px !important; }
+      #${HUD_ID} .tb-hud-timer[data-tb-starting="1"] { font-weight: 500 !important; color: rgba(255,255,255,0.6) !important; }
       /* Events-only capture: says what is being captured where the mic button
          sits in a video recording, so "no picker appeared" isn't read as
          "nothing is happening". */
@@ -192,7 +203,7 @@ export function showRecordingHUD(
     <button class="tb-hud-btn" data-tb-hud="pause" title="Pause" aria-label="Pause recording">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
     </button>` : ""}
-    <span class="tb-hud-timer" data-tb-hud="timer">00:00</span>
+    <span class="tb-hud-timer" data-tb-hud="timer">${eventsOnly || isVideoLive() ? "00:00" : STARTING_TEXT}</span>
     ${eventsOnly ? `
     <span class="tb-hud-label" data-tb-hud="label" title="Console, network, clicks and an interactive DOM replay are being captured. No screen recording — nothing is being shared with your browser's screen-share.">Capturing</span>
     <span class="tb-hud-kind" data-tb-hud="kind" title="This capture records the page's DOM, console and network and replays them. It is not a screen recording — your browser is not sharing your screen.">Replay, not video</span>
@@ -229,6 +240,25 @@ export function showRecordingHUD(
   const shotBtn = hud.querySelector('[data-tb-hud="shot"]') as HTMLButtonElement | null;
   const stopBtn = hud.querySelector('[data-tb-hud="stop"]') as HTMLButtonElement;
 
+  // Video only: "Starting…" until frames flow, then the timer. Called by the
+  // poll and, so the switch isn't up to 0.5 s late, by the live listener.
+  const renderVideoTimer = () => {
+    if (eventsOnly || !isVideoRecording() || isVideoPaused()) return;
+    if (isVideoLive()) {
+      if (timerEl.getAttribute("data-tb-starting") === "1") {
+        timerEl.removeAttribute("data-tb-starting");
+        timerEl.removeAttribute("title");
+      }
+      timerEl.textContent = _formatElapsed(getVideoElapsedMs());
+    } else {
+      timerEl.setAttribute("data-tb-starting", "1");
+      timerEl.title = STARTING_TITLE;
+      timerEl.textContent = STARTING_TEXT;
+    }
+  };
+  renderVideoTimer();
+  if (!eventsOnly) setVideoLiveListener(renderVideoTimer);
+
   const countEl = hud.querySelector('[data-tb-hud="count"]') as HTMLElement | null;
   const renderCounts = () => {
     if (!countEl || !_getCounts) return;
@@ -252,7 +282,7 @@ export function showRecordingHUD(
       return;
     }
     if (!isVideoRecording()) return;
-    if (!isVideoPaused()) timerEl.textContent = _formatElapsed(getVideoElapsedMs());
+    renderVideoTimer();
     // The mic button's enabled/disabled state is baked into the markup at
     // mount time from hasMicrophoneTrack() — fine in page mode, where
     // `_stream` already holds the mic track synchronously by the time the
@@ -391,6 +421,7 @@ export function flashRecordingHUD(): void {
 /** Remove the HUD from the DOM and stop the timer. */
 export function hideRecordingHUD(): void {
   _getCounts = null;
+  setVideoLiveListener(null);
   if (_timerInterval) {
     clearInterval(_timerInterval);
     _timerInterval = null;

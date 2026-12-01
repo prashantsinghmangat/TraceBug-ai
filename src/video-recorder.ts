@@ -76,6 +76,8 @@ interface OffscreenStatus {
   elapsedMs?: number;
   micIncluded?: boolean;
   micMuted?: boolean;
+  /** When the first real video data landed (0 = not yet). */
+  liveAt?: number;
 }
 
 // ── Shadow state (read by sync getters in both transports) ───────────────
@@ -273,6 +275,34 @@ export function isVideoOffered(): boolean {
 let _extMicIncluded = false;
 let _extMicMuted = false;
 
+// ── "Live": frames are really reaching the recording ─────────────────────
+// Measured 2026-12-01 (e2e/probe-first-frame.mjs, Chromium + Chrome): the
+// capturer delivers one frame, then usually nothing for 2.1–2.6 s, so whatever
+// the user does in that window is a still picture in the video. Frames resume
+// ~0.1–0.2 s before the first non-empty MediaRecorder chunk, which makes that
+// chunk the signal: content-independent (a static page sends no frames at
+// all, so counting frames can't work) and the same in every browser. The HUD
+// says "Starting…" until then, so the user knows when to begin.
+let _liveAt = 0;
+let _onLive: (() => void) | null = null;
+/** Past this, call it live anyway: the HUD must not say "Starting…" forever
+ *  because a signal got lost (e.g. it fired while the page was navigating). */
+export const LIVE_FALLBACK_MS = 6000;
+
+export function isVideoLive(): boolean {
+  if (!_active) return false;
+  return _liveAt > 0 || getVideoElapsedMs() >= LIVE_FALLBACK_MS;
+}
+
+/** One listener (the HUD), told the moment the recording goes live. */
+export function setVideoLiveListener(cb: (() => void) | null): void { _onLive = cb; }
+
+function markVideoLive(at: number = Date.now()): void {
+  if (_liveAt) return;
+  _liveAt = at;
+  try { _onLive?.(); } catch { /* a HUD refresh is never worth a recording */ }
+}
+
 /** Called from wireStartedListener (tb:rec:started) and
  *  restoreFromOffscreenIfActive (tb:rec:status) once the offscreen document
  *  reports whether a mic track actually made it into the recording. */
@@ -370,6 +400,7 @@ async function _startVideoRecordingInner(options?: {
   onStatus?: (status: "recording" | "stopped" | "error" | "warning" | "blocked", message?: string) => void;
 }): Promise<boolean> {
   _onStatus = options?.onStatus || null;
+  _liveAt = 0;
   const requestedMode = options?.mode === "standard" ? "standard" : "rolling";
   const surfaceMode = options?.surfaceMode === "tab" || options?.surfaceMode === "auto" ? options.surfaceMode : "desktop";
 
@@ -499,6 +530,7 @@ export function abortVideoRecording(): void {
   }
   stopDomRecording();
   _active = false;
+  _liveAt = 0;
   _comments = [];
   _capturesTaken = 0;
   _startedAt = 0;
@@ -538,6 +570,9 @@ export async function restoreFromOffscreenIfActive(): Promise<boolean> {
   _mimeType = status.mimeType || "video/webm";
   _startedAt = status.startedAt || (Date.now() - (status.elapsedMs || 0));
   _setExtMicState(!!status.micIncluded, !!status.micMuted);
+  // A page re-injected mid-recording missed the live broadcast if it came
+  // while the page was navigating; the offscreen remembers it.
+  _liveAt = typeof status.liveAt === "number" && status.liveAt > 0 ? status.liveAt : 0;
   return true;
 }
 
@@ -611,6 +646,12 @@ let _startedWired = false;
 export function wireStartedListener(): void {
   if (_startedWired || typeof window === "undefined") return;
   _startedWired = true;
+  // The offscreen's first non-empty chunk (see markVideoLive), relayed by the
+  // worker and the content script like tb:rec:started.
+  window.addEventListener("tracebug-rec-live", (e: Event) => {
+    const d = ((e as CustomEvent).detail || {}) as { liveAt?: number };
+    markVideoLive(typeof d.liveAt === "number" && d.liveAt > 0 ? d.liveAt : Date.now());
+  });
   window.addEventListener("tracebug-rec-started", (e: Event) => {
     const d = ((e as CustomEvent).detail || {}) as {
       startedAt?: number; mode?: string; mimeType?: string;
@@ -772,7 +813,10 @@ async function startVideoRecordingInPage(
   }
 
   _recorder.ondataavailable = (e: BlobEvent) => {
-    if (e.data && e.data.size > 0) _chunks.push(e.data);
+    if (e.data && e.data.size > 0) {
+      _chunks.push(e.data);
+      markVideoLive();
+    }
   };
 
   // Native "Stop sharing" → finalize the recording AND fire the auto-stop
@@ -961,6 +1005,7 @@ function installInPageReloadGuards(): void {
 
 function finalizeStop(_recording: VideoRecording | null): void {
   _active = false;
+  _liveAt = 0;
   _stopping = false;
   _comments = [];
   _capturesTaken = 0;
