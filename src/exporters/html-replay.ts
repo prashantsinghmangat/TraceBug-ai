@@ -250,7 +250,7 @@ async function buildReplayPayload(
       environment: formatEnv(report),
       durationMs: estimateDuration(report.session, report),
     },
-    description: withElementEvidence(options?.descriptionOverride ?? report.steps ?? "", report),
+    description: withVoiceNotes(withElementEvidence(options?.descriptionOverride ?? report.steps ?? "", report), report),
     events: timeline,
     screenshots: report.screenshots.map(s => ({
       timestamp: s.timestamp,
@@ -290,6 +290,9 @@ async function buildReplayPayload(
       styles: a.styles,
       component: a.component,
     })),
+    voiceTranscripts: report.voiceTranscripts?.length
+      ? report.voiceTranscripts.map(v => ({ timestamp: v.timestamp, text: v.text, durationMs: v.duration }))
+      : undefined,
     rootCauseHint: report.rootCause ? {
       hint: report.rootCause.hint,
       confidence: report.rootCause.confidence,
@@ -370,6 +373,16 @@ function withElementEvidence(description: string, report: BugReport): string {
     lines.push(`- [${a.intent}/${a.severity}] \`${a.selector}\` — ${a.comment}`);
     for (const line of elementEvidenceLines(a, false)) lines.push(`  ${line}`);
   }
+  return lines.join("\n").trimStart();
+}
+
+/** Append the tester's Voice Notes to the description, so a person reading the
+ *  export sees them too (agents get the structured `voiceTranscripts`). */
+function withVoiceNotes(description: string, report: BugReport): string {
+  const notes = (report.voiceTranscripts || []).filter(v => v.text && v.text.trim());
+  if (!notes.length) return description;
+  const lines = [description.trimEnd(), "", "**Voice notes:**"];
+  for (const v of notes) lines.push(`- "${v.text.trim()}"`);
   return lines.join("\n").trimStart();
 }
 

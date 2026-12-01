@@ -128,7 +128,7 @@ Reports are listed newest first. `--dir <path>` restricts the listing to that on
 | Tool | What it returns |
 |---|---|
 | `list_bug_reports` | Every TraceBug export under the directory: title, summary, severity, priority, root-cause hint, and counts of captured data. **Agents start here.** |
-| `get_bug_report` | Overview of one report: environment, tester annotations (including element-level **style evidence** — computed typography/colors/box model + WCAG contrast for annotated elements, and on React pages the component name + source file:line), description, plus the **investigation guide** — a prioritized list of which tools to call next for this specific bug. |
+| `get_bug_report` | Overview of one report: environment, tester annotations (including element-level **style evidence** — computed typography/colors/box model + WCAG contrast for annotated elements, and on React pages the component name + source file:line), description, the tester's **voice notes** as text (`voiceNotes`, from the npm SDK's Voice Note), plus the **investigation guide** — a prioritized list of which tools to call next for this specific bug. |
 | `get_console_errors` | Full console capture (errors / warnings / logs) with stack traces. |
 | `get_network_activity` | Failed requests with response-body snippets by default; pass `failuresOnly: false` for every captured request. |
 | `get_repro_steps` | Plain-English reproduction steps, structured user actions (including rage-click / dead-click frustration signals), and the full session timeline. |

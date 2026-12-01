@@ -47,6 +47,8 @@ interface ReportPayload {
   actions?: string[];
   actionChips?: Array<{ verb: string; kind: string; target?: string; nounLabel?: string; detail?: string; frustration?: string; timestamp: number; isError?: boolean }>;
   annotations?: Array<{ severity: string; text: string; expected?: string; actual?: string }>;
+  /** Voice Note transcripts — the tester's own words (SDK 2.0+). */
+  voiceTranscripts?: Array<{ timestamp: number; text: string; durationMs: number }>;
   /** Element-level annotations with computed-style evidence (SDK 1.9+). */
   elementAnnotations?: Array<{
     selector: string;
@@ -365,6 +367,13 @@ export function buildInvestigationGuide(p: ReportPayload): string[] {
     );
   }
 
+  const voice = (p.voiceTranscripts ?? []).filter((v) => v.text?.trim()).length;
+  if (voice) {
+    steps.push(
+      `[HIGH] The tester described the bug out loud: ${voice} voice note${voice === 1 ? "" : "s"} in get_bug_report.voiceNotes — read them first, they often say what was expected.`
+    );
+  }
+
   if (p.video?.comments?.length) {
     steps.push(
       `[MEDIUM] The video has ${p.video.comments.length} timestamped tester comment${p.video.comments.length === 1 ? "" : "s"} (included in get_bug_report) — read them, they mark the exact moments the tester flagged.`
@@ -453,7 +462,7 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
   return {
     ...untrusted([
       "title", "summary", "page", "environmentDetails", "description", "rootCause",
-      "annotations", "elementAnnotations", "video.comments",
+      "annotations", "elementAnnotations", "video.comments", "voiceNotes",
     ]),
     title: p.meta.title,
     summary: p.meta.summary,
@@ -473,6 +482,11 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
     // Computed-style receipts for design-QA bugs (selector, typography,
     // colors, box model, WCAG contrast) — diff these against the codebase.
     elementAnnotations: p.elementAnnotations ?? [],
+    // What the tester SAID (Voice Note speech-to-text). Agents can't play audio,
+    // so this is the only way spoken context reaches them.
+    voiceNotes: (p.voiceTranscripts ?? [])
+      .filter((v) => v.text?.trim())
+      .map((v) => ({ at: new Date(v.timestamp).toISOString(), durationMs: v.durationMs, text: clip(v.text) })),
     consoleErrorCount: p.consoleErrors?.length ?? 0,
     networkFailureCount: p.networkErrors?.length ?? 0,
     screenshotCount: p.screenshots?.length ?? 0,
@@ -769,7 +783,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: "get_bug_report",
     description:
-      "Get the overview of one TraceBug bug report: title, summary, severity, root-cause hint, environment, tester annotations, and a prioritized investigation guide telling you which tools to call next for this specific bug. Call this before the other get_* tools.",
+      "Get the overview of one TraceBug bug report: title, summary, severity, root-cause hint, environment, tester annotations, the tester's voice notes as text, and a prioritized investigation guide telling you which tools to call next for this specific bug. Call this before the other get_* tools.",
     inputSchema: { type: "object", properties: { ...FILE_PROP }, required: ["file"] },
   },
   {

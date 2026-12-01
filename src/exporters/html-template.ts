@@ -151,6 +151,10 @@ export interface BundlePayload {
     component?: unknown;
   }>;
   rootCauseHint?: { hint: string; confidence: string };
+  /** Voice Note transcripts (the npm SDK's speech-to-text), oldest first: the
+   *  tester describing the bug in their own words. Structured for MCP agents,
+   *  which can't play audio; the readable copy rides in `description`. */
+  voiceTranscripts?: Array<{ timestamp: number; text: string; durationMs: number }>;
   /** What the report captured, didn't capture, masked and dropped (src/evidence-summary.ts). */
   evidence?: {
     captured: string[];
