@@ -4,8 +4,29 @@ All notable changes to TraceBug are documented here.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-01
+
+**Home: your bugs in one place, never uploaded.** The extension gets a home page with every ticket saved in this browser, from every site, each one opening into Console, Network, Actions and an Agent tab that hands it to Claude Code, Cursor, VS Code, Codex or Windsurf. Saved tickets move out of the website's storage into TraceBug's own. Site Audits, connections, usage, an optional account and a getting-started list live there too. Inspect also learns React: it names the component and the file and line behind an element. No account is needed for any of it, and nothing leaves your browser unless you send it.
+
 ### Added
 
+- **Home: every saved ticket in one place** (extension). The popup's new Home
+  button, or **See all in Home** in a page's Saved Tickets list, opens a page with every ticket saved in this
+  browser, from every site: filter by site and date, search title, site, page URL or error, open a ticket to see its
+  steps, screenshots and environment, export it as an .html replay, or delete it. Nothing leaves the browser.
+  A ticket opens in tabs: **Info**, **Console** (filter to errors or warnings), **Network** (filter to failures),
+  **Actions** and **Agent**, which gives the one-time MCP setup line for Claude Code, Cursor, VS Code, Codex or
+  Windsurf, exports the report and copies a prompt that names it. **Copy for agent** copies the whole report as
+  text, and **Create GitHub issue** files it through the same confirm window as the ticket; the issue's number then
+  shows on the ticket and its card.
+  Home also has **Site Audits** (a summary of each audit run in this browser: site, page, score per category,
+  problem counts, plus how many free audits are left; no page content is kept), **Connections** (your issue
+  trackers, and a setup card for each coding agent), **Usage** (storage used and room left for tickets) and
+  **Account** (optional sign-in, which only lifts the Site Audit limit).
+  **Share TraceBug** has WhatsApp, LinkedIn, X, Email and Copy link buttons (a link to the website, never your
+  reports), also in the popup's footer. A dismissible **Getting started** list in Home's sidebar ticks off saving a
+  ticket, running a Site Audit, connecting GitHub, setting up your AI agent and sharing, worked out from this browser
+  only. Settings now shows Home's sections in its sidebar, and its Account section moved to Home.
 - **Inspect names the React component.** On a React page, Inspect (and element annotations) now show which
   component rendered the element and, in a dev build, the file and line it was written on:
   `<ProfileCard> in <Settings> · src/components/ProfileCard.tsx:42`. It rides in the ticket, the GitHub issue, the
@@ -21,11 +42,21 @@ All notable changes to TraceBug are documented here.
 
 ### Fixed
 
+- **Saved tickets past the 20th no longer disappear.** Starting a new capture kept only the 20 newest saved
+  tickets, so saving a 21st silently deleted the oldest. Every saved ticket is now kept until you delete it.
+
 - **No false contrast warnings on containers.** The contrast check now measures the element that actually holds the
   text (the element itself, or its one text child such as a button's `<span>`). A card with several text blocks no
   longer gets a "fails AA" verdict computed from its own colour.
 
 ### Changed
+
+- **Extension: saved tickets move to TraceBug's own storage.** A ticket saved
+  from the extension is stored by the extension, not in the website's storage: the site can no longer read it,
+  and it no longer shares the site's ~5 MB. "Saved" still appears only after the save is checked. If the
+  extension can't be reached, the ticket is saved on the page as before. Tickets saved earlier move into
+  TraceBug's storage the next time you open that site; a ticket that can't be moved stays saved on the page and
+  still shows in the list. The npm SDK is unchanged.
 
 - **One look across the extension.** The popup, Settings, the welcome page, the sign-in window, the bug ticket on
   the page, the exported .html report, the Create panel, the send-confirmation window and Firefox's recording

@@ -627,6 +627,38 @@ export function markSessionSaved(sessionId: string): boolean {
   return ok;
 }
 
+/**
+ * Extension mode (ADR 011): the ticket was saved, and verified, in the
+ * extension's store. The local session becomes a working copy: `inStore`, and
+ * no longer `saved`, so it never counts against the page's saved tickets and
+ * may be trimmed later. Its ticket is safe in the store either way.
+ */
+export function markSessionInStore(sessionId: string): void {
+  const session = getCachedSessions().find((s) => s.sessionId === sessionId);
+  if (!session) return;
+  session.inStore = true;
+  session.saved = false;
+  session.updatedAt = Date.now();
+  // Best effort: if this write fails the ticket is still in the store, and the
+  // local copy just keeps its old flags until the next flush.
+  flushPendingEvents();
+  emitTicketsChanged();
+}
+
+/**
+ * Put a ticket read back from the extension's store into the page's sessions
+ * so the ticket modal can open it (by id, like any session). Replaces a stale
+ * local copy with the same id.
+ */
+export function adoptStoredSession(ticket: StoredSession): void {
+  if (!ticket || typeof ticket.sessionId !== "string") return;
+  const sessions = getCachedSessions();
+  const copy: StoredSession = { ...ticket, saved: false, inStore: true };
+  const i = sessions.findIndex((s) => s.sessionId === ticket.sessionId);
+  if (i === -1) sessions.push(copy); else sessions[i] = copy;
+  scheduleFlush();
+}
+
 /** UI hook: fired when the saved-tickets set changes (save/delete) so the
  *  toolbar's count badge can update and pulse without polling. */
 function emitTicketsChanged(): void {

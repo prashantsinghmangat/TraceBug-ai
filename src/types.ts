@@ -219,6 +219,10 @@ export interface StoredSession {
   screenshots?: ScreenshotData[];
   /** Set to true when the user explicitly clicks "Save Ticket". Only saved sessions appear in the Saved Tickets list. */
   saved?: boolean;
+  /** Extension mode (ADR 011): this is the page's working copy of a ticket whose
+   *  saved copy lives in the extension's store. Not `saved` here, so the local
+   *  copy may be trimmed like any unsaved session; the store keeps the ticket. */
+  inStore?: boolean;
   /** Tester-typed ticket title, persisted at Save Ticket — survives reopens
    *  (drafts expire in 1h) and gives the Saved Tickets card a real name. */
   title?: string;

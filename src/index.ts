@@ -691,7 +691,10 @@ class TraceBugSDK {
     }
 
     // Trim old sessions, but NEVER drop ones the user explicitly saved.
-    // Keep: every saved ticket (bounded to 20 so localStorage can't balloon)
+    // Keep: every saved ticket — no cap. A cap here (it was 20) silently
+    // deleted the oldest saved ticket on the 21st save, breaking invariant 1
+    // in docs/ticket-flow.md; a full localStorage is handled by saveSessions,
+    // which refuses new writes instead of touching saved tickets.
     // + the 2 most recent unsaved working sessions (current + previous).
     // Without the saved-guard, saving a ticket then capturing twice more would
     // silently purge the saved ticket — breaking the Saved Tickets list.
@@ -701,8 +704,7 @@ class TraceBugSDK {
       const all = getCachedSessions();
       const savedKept = all
         .filter(s => s.saved)
-        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-        .slice(0, 20);
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       const unsavedKept = all
         .filter(s => !s.saved)
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))

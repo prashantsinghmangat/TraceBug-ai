@@ -553,7 +553,7 @@ The compact toolbar on the right edge of the screen provides:
 - **▢ Region** — capture a selected region
 - **🔴 Record** — screen recording (Sentry mode: rolling buffer + HUD)
 - **⏺ Track session** — event-only capture, no video (survives navigation)
-- **✓ View saved tickets** — the offline Saved Tickets list
+- **✓ View saved tickets** — the offline Saved Tickets list (in the browser extension, **See all in Home** opens Home: every ticket saved in this browser, from every site, with search, Console / Network / Actions / Agent tabs and Create GitHub issue)
 - **✕** — turn TraceBug off on this page
 
 > Annotate and Draw modes still ship in the bundle but were cut as standalone
@@ -694,7 +694,7 @@ npm run dev
 - ~20 token-shape patterns masked at capture (JWT, `Bearer` headers, cloud provider keys) — a logged secret never enters the report object
 - The export flow and the exported report show exactly what was masked: `🛡 N sensitive values auto-masked`
 - App-specific PII covered via `redact: { fields, patterns }` in config — also settable in the extension popup's 🛡 Redaction rules section
-- All data stays in `localStorage` — nothing goes to TraceBug. You choose what's sent to GitHub, Linear, Slack or your AI provider
+- All data stays on your device — the page's `localStorage` for the npm SDK, the extension's own storage (which websites can't read) for the browser extension. Nothing goes to TraceBug. You choose what's sent to GitHub, Linear, Slack or your AI provider
 - SDK never captures its own UI interactions
 - No external servers, no tracking, no analytics
 

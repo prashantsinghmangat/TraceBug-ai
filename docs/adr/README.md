@@ -14,3 +14,4 @@ New ADRs: copy the pattern, number sequentially, keep it under a page.
 | [006](006-stdio-only-mcp.md) | MCP server is stdio-only |
 | [009](009-free-account-for-site-audit.md) | A free account for Site Audit after 3 audits (amends 001 for the audit only) |
 | [010](010-tracker-oauth-without-backend.md) | Tracker sign-in without a backend: public OAuth clients or a pasted token |
+| [011](011-local-home-dashboard.md) | Home: a local dashboard, with saved tickets in the extension's storage (v2.0) |

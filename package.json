@@ -1,6 +1,6 @@
 {
   "name": "tracebug-sdk",
-  "version": "1.14.0",
+  "version": "2.0.0",
   "description": "Capture a browser bug into one offline .html file your AI coding agent reads over MCP and fixes \u2014 session replay, console, network, repro timeline, and a generated failing test. Local-first, zero backend. Free.",
   "type": "module",
   "main": "dist/index.cjs",
@@ -60,6 +60,9 @@
     "e2e:panel-connect": "node e2e/ext-panel-connect.e2e.mjs",
     "e2e:linear": "node e2e/ext-linear-connect.e2e.mjs",
     "e2e:hub": "node e2e/ext-integrations-hub.e2e.mjs",
+    "e2e:tickets": "node e2e/ext-ticket-store.e2e.mjs",
+    "e2e:home": "node e2e/ext-home.e2e.mjs",
+    "e2e:home-a11y": "node e2e/ext-home-a11y.e2e.mjs",
     "zip:ext": "npm run check:versions && npm run build:ext -- --store && node tracebug-extension/build/zip-ext.mjs",
     "ext:lint": "web-ext lint --source-dir tracebug-extension/dist/firefox --self-hosted",
     "ext:firefox": "web-ext run --source-dir tracebug-extension/dist/firefox",

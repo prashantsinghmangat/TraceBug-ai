@@ -1,6 +1,6 @@
 import SectionHeading from "@/components/SectionHeading";
 import {
-  Zap, Video, ScanLine, Camera, Mic, GitBranch, Users, Puzzle, ShieldCheck, ArrowRight,
+  Zap, Video, ScanLine, Camera, Mic, GitBranch, Users, Puzzle, ShieldCheck, ArrowRight, LayoutGrid,
 } from "lucide-react";
 
 // Bento covering the full feature surface. Each cell has a distinct job — no
@@ -50,6 +50,11 @@ const FEATURES = [
     Icon: ShieldCheck, title: "Local-first & private",
     desc: "Passwords, tokens and sensitive fields are masked as they're captured. Reports stay on your device until you export them or send them to a tracker or AI tool you set up. No TraceBug server, no tracking.",
     chip: "Privacy",
+  },
+  {
+    Icon: LayoutGrid, title: "Home: every bug in one place",
+    desc: "In the extension: every ticket you saved, from every site, on one page. Search it, open its console, network and actions, hand it to your AI agent or file a GitHub issue. Nothing is synced or uploaded.",
+    chip: "Extension",
   },
 ];
 

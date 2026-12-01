@@ -5,7 +5,8 @@
 import { downloadScreenshot, getScreenshots, removeScreenshot, updateScreenshot, pushScreenshot, isExtensionContext } from "../screenshot";
 import { captureRegionScreenshot } from "../region-screenshot";
 import { showAnnotationEditor } from "../dashboard";
-import { getAllSessions, getCachedSessions, setSessionPriority, markSessionSaved, recordStorageStat } from "../storage";
+import { getAllSessions, getCachedSessions, setSessionPriority, markSessionSaved, markSessionInStore, recordStorageStat } from "../storage";
+import { usesTicketStore, saveTicketToStore } from "../ticket-store-client";
 import { maybeShowMilestoneAsk } from "./milestone-ask";
 import { signalSuccess } from "../success-signal";
 import { recordExport, showReviewAsk } from "./review-ask";
@@ -33,7 +34,7 @@ import type { PageAttachment } from "../ext-rpc";
 import { exportSessionAsZip } from "../exporters/zip-export";
 import { generatePlaywrightTest, playwrightTestFilename } from "../exporters/playwright-test";
 import { exportSessionAsHar } from "../exporters/har-export";
-import { CLAUDE_MCP_ADD } from "../exporters/agent-workflow";
+import { MCP_SETUP } from "../exporters/agent-setup";
 // PHASE2-CLOUD: import { shareSessionAsLink, MAX_SCREENSHOTS_PER_SHARE } from "../exporters/share-link";
 // PHASE2-CLOUD: import { resolveCloudEndpoint, DEFAULT_CLOUD_ENDPOINT } from "../cloud-endpoint";
 import { generateAIPrompt, generateMcpPrompt, openInClaude, openInChatGPT, exportReportAsMarkdown, exportReportAsAiHtml } from "../exporters/ai-prompt";
@@ -355,6 +356,42 @@ export async function refreshQuickBugCapture(root: HTMLElement): Promise<void> {
  * the auto-scanner's "File ticket" action so the modal lands on the issue's
  * details instead of generic session data.
  */
+/**
+ * Extension mode (ADR 011): save the ticket to the extension's store.
+ * - ok only after the worker verified the write;
+ * - too large / store full: retry once without screenshots (live tickets only),
+ *   committing the drop only if the retry succeeds, as the localStorage path does;
+ * - the extension unreachable (reloaded, old worker): fall back to saving on
+ *   this site, so Save never silently fails. Those tickets move on migration.
+ */
+async function _saveTicketViaStore(
+  session: StoredSession,
+  mayDropShots: boolean,
+): Promise<{ ok: boolean; withoutShots: boolean; message?: string }> {
+  let res = await saveTicketToStore(session);
+  if (!res.ok && (res.code === "too_large" || res.code === "storage_full") && mayDropShots && session.screenshots?.length) {
+    const originalShots = session.screenshots;
+    delete session.screenshots;
+    session.screenshotsDropped = true;
+    res = await saveTicketToStore(session);
+    if (res.ok) {
+      recordStorageStat("screenshots_dropped");
+      markSessionInStore(session.sessionId);
+      return { ok: true, withoutShots: true };
+    }
+    session.screenshots = originalShots;
+    delete session.screenshotsDropped;
+  }
+  if (res.ok) {
+    markSessionInStore(session.sessionId);
+    return { ok: true, withoutShots: false };
+  }
+  if (res.code === "transport" || res.code === "unavailable") {
+    return { ok: markSessionSaved(session.sessionId), withoutShots: false };
+  }
+  return { ok: false, withoutShots: false, message: "\u26a0 Could not save \u2014 " + res.error };
+}
+
 export async function showQuickBugCapture(
   root: HTMLElement,
   options?: { prefilledTitle?: string; prefilledDescription?: string; sessionId?: string }
@@ -827,8 +864,8 @@ function _openModal(
     <!-- Footer: export actions -->
     <div class="tb-qb-footer">
       <div class="tb-qb-actions">
-        <button data-action="save-ticket" class="tb-qb-btn tb-qb-btn-save${data.currentSession?.saved ? " tb-qb-btn-saved" : ""}" title="Save this ticket to your Saved Tickets list">
-          ${data.currentSession?.saved
+        <button data-action="save-ticket" class="tb-qb-btn tb-qb-btn-save${data.currentSession?.saved || data.currentSession?.inStore ? " tb-qb-btn-saved" : ""}" title="Save this ticket to your Saved Tickets list">
+          ${data.currentSession?.saved || data.currentSession?.inStore
             ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Saved`
             : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save Ticket`}
         </button>
@@ -1334,7 +1371,7 @@ function _openModal(
   // Saved Tickets list. Without saving, the list stays empty.
   const saveTicketBtn = modal.querySelector<HTMLButtonElement>('[data-action="save-ticket"]');
   if (saveTicketBtn) {
-    saveTicketBtn.addEventListener("click", () => {
+    saveTicketBtn.addEventListener("click", async () => {
       const sid = data.currentSession?.sessionId;
       if (!sid) return;
       // Persist this ticket's screenshots onto the session record NOW.
@@ -1360,29 +1397,42 @@ function _openModal(
         if (typed.title.trim()) data.currentSession.title = typed.title.trim();
         if (typed.description.trim()) data.currentSession.description = typed.description.trim();
       }
-      let savedOk = markSessionSaved(sid);
+      let savedOk = false;
       let withoutShots = false;
-      // Storage full \u2014 retry without screenshots (by far the heaviest part of
-      // a ticket). LIVE sessions only: a historical ticket's screenshots are
-      // already safely persisted and must never be sacrificed to force a
-      // re-save through. The drop is committed only if the retry actually
-      // succeeds; on a double failure the screenshots are restored so a later
-      // successful flush can't persist the loss.
-      if (!savedOk && !data.suppressVideo && data.currentSession?.screenshots?.length) {
-        const originalShots = data.currentSession.screenshots;
-        delete data.currentSession.screenshots;
-        data.currentSession.screenshotsDropped = true;
+      let failMessage = "\u26a0 Could not save \u2014 browser storage is full. Delete old saved tickets and try again.";
+      if (usesTicketStore() && data.currentSession) {
+        // ADR 011: the saved copy goes to the extension's store. "Saved" is
+        // shown only after the worker has read it back.
+        saveTicketBtn.disabled = true;
+        const out = await _saveTicketViaStore(data.currentSession, !data.suppressVideo);
+        saveTicketBtn.disabled = false;
+        savedOk = out.ok;
+        withoutShots = out.withoutShots;
+        if (out.message) failMessage = out.message;
+      } else {
         savedOk = markSessionSaved(sid);
-        if (savedOk) {
-          recordStorageStat("screenshots_dropped");
-          withoutShots = true;
-        } else {
-          data.currentSession.screenshots = originalShots;
-          delete data.currentSession.screenshotsDropped;
+        // Storage full \u2014 retry without screenshots (by far the heaviest part of
+        // a ticket). LIVE sessions only: a historical ticket's screenshots are
+        // already safely persisted and must never be sacrificed to force a
+        // re-save through. The drop is committed only if the retry actually
+        // succeeds; on a double failure the screenshots are restored so a later
+        // successful flush can't persist the loss.
+        if (!savedOk && !data.suppressVideo && data.currentSession?.screenshots?.length) {
+          const originalShots = data.currentSession.screenshots;
+          delete data.currentSession.screenshots;
+          data.currentSession.screenshotsDropped = true;
+          savedOk = markSessionSaved(sid);
+          if (savedOk) {
+            recordStorageStat("screenshots_dropped");
+            withoutShots = true;
+          } else {
+            data.currentSession.screenshots = originalShots;
+            delete data.currentSession.screenshotsDropped;
+          }
         }
       }
       if (!savedOk) {
-        showToast("\u26a0 Could not save \u2014 browser storage is full. Delete old saved tickets and try again.", root);
+        showToast(failMessage, root);
         return;
       }
       // The ticket is persisted \u2014 the draft's job is done. Clearing it here is
@@ -4370,34 +4420,8 @@ function showMcpHandoffCard(filename: string, sizeBytes?: number): void {
          Pasting into a <strong>chat</strong> (Claude / ChatGPT) instead? Don't upload this replay file${sizeNote} — use <strong>AI report (.html)</strong> or <strong>Download report (.md)</strong> from the <strong>More&nbsp;▾</strong> menu. Both are a few KB of plain text built for chat.
        </div>`;
 
-  // One-time MCP setup per tool — the prompt is identical everywhere; only
-  // the "register the server" command differs. Default: Claude Code.
-  // `cmd` is exactly what gets copied, so it must paste as-is: the JSON ones
-  // used to start with "Add to .cursor/mcp.json:", which no file accepts.
-  // `where` says where it goes.
-  const MCP_JSON = '{"mcpServers":{"tracebug":{"command":"npx","args":["-y","tracebug","mcp"]}}}';
-  const MCP_SETUP: Record<string, { label: string; cmd: string; where: string }> = {
-    claude: {
-      label: "Claude Code",
-      cmd: CLAUDE_MCP_ADD,
-      where: "Run once in a terminal, then restart Claude Code. Native Windows: put cmd /c before npx.",
-    },
-    cursor: {
-      label: "Cursor",
-      cmd: MCP_JSON,
-      where: "Paste into .cursor/mcp.json in the project (or ~/.cursor/mcp.json for every project).",
-    },
-    windsurf: {
-      label: "Windsurf",
-      cmd: MCP_JSON,
-      where: "Paste into ~/.codeium/windsurf/mcp_config.json, then refresh MCP servers in Cascade.",
-    },
-    vscode: {
-      label: "VS Code",
-      cmd: 'code --add-mcp "{\\"name\\":\\"tracebug\\",\\"command\\":\\"npx\\",\\"args\\":[\\"-y\\",\\"tracebug\\",\\"mcp\\"]}"',
-      where: "Run once in a terminal (Copilot agent mode).",
-    },
-  };
+  // One-time MCP setup per tool (src/exporters/agent-setup.ts, shared with
+  // Home's Agent tab). Default: Claude Code.
   let mcpTool = "claude";
 
   // Same overlay/card look as showAIPromptPopover — shares its stylesheet

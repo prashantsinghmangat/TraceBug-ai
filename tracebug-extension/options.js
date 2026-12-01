@@ -151,7 +151,16 @@ function stateWord(el, on) {
 // integrations" → #integrations, the popup's #mic) and Back/Forward work.
 // #integrations:connect=… and :token=… are hand-offs, handled further down.
 
-const SECTIONS = ["integrations", "ai", "recording", "privacy", "account", "help"];
+const SECTIONS = ["integrations", "ai", "recording", "privacy", "help"];
+
+// The Site Audit account moved to Home (ADR 011, Phase 6); old links follow it,
+// on load and when the hash changes in an open Settings tab.
+function followAccountMove() {
+  if (!/^#account(\W|$)/.test(location.hash)) return false;
+  location.replace("home.html#account");
+  return true;
+}
+followAccountMove();
 
 function sectionOf(hash) {
   const m = /^#([a-z]+)/.exec(hash || "");
@@ -162,7 +171,7 @@ function sectionOf(hash) {
 
 function showSection(id) {
   document.querySelectorAll(".section").forEach((s) => { s.hidden = s.dataset.section !== id; });
-  document.querySelectorAll(".nav-item").forEach((a) => {
+  document.querySelectorAll(".nav-item[data-section]").forEach((a) => {
     if (a.dataset.section === id) {
       a.setAttribute("aria-current", "page");
       document.title = a.textContent.replace(/\d+$/, "").trim() + " · TraceBug settings";
@@ -176,6 +185,7 @@ function showSection(id) {
 
 showSection(sectionOf(location.hash));
 window.addEventListener("hashchange", () => {
+  if (followAccountMove()) return;
   showSection(sectionOf(location.hash));
   window.scrollTo(0, 0);
   followIntegrationsLink();
@@ -1162,23 +1172,6 @@ refreshPills();
 renderTrackerAccounts();
 showMigrationNotices();
 renderLlmSites();
-renderAccount();
-
-// ── Site Audit account (ADR 009) ────────────────────────────────────────────
-// Only the signed-in email (what signin.html stores and shows); sign in, sign
-// out and delete stay on signin.html.
-async function renderAccount() {
-  const acct = ((await get(["tb_audit_gate_v1"])).tb_audit_gate_v1 || {}).account;
-  const email = acct && acct.email ? String(acct.email) : "";
-  pill($("accountPill"), !!email, ["Signed in", "Not signed in"]);
-  $("accountHelp").textContent = email
-    ? "Signed in as " + email + ". Site Audit needs it after 3 audits."
-    : "Needed after 3 audits: email and a code, no password.";
-  $("accountLink").textContent = email ? "Manage" : "Sign in";
-}
-try {
-  chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && changes.tb_audit_gate_v1) renderAccount(); });
-} catch {}
 
 // Recording → Microphone: the ⓘ shows why it's granted on this page.
 $("micWhyBtn").addEventListener("click", () => {

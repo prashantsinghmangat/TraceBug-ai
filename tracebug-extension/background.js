@@ -13,7 +13,7 @@
 // ahead of background.js in manifest background.scripts instead — hence the
 // guard. Either way the globals exist before the first message arrives.
 if (typeof importScripts === "function" && typeof TraceBugProviderBridge === "undefined") {
-  try { importScripts("tracebug-provider-api.js", "provider-bridge.js", "page-support.js", "diagnostics.js"); } catch (e) {
+  try { importScripts("tracebug-provider-api.js", "provider-bridge.js", "page-support.js", "diagnostics.js", "ticket-store.js"); } catch (e) {
     console.error("[TraceBug] failed to load provider scripts", e);
   }
 }
@@ -1136,6 +1136,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  // Open Home (ADR 011). From the page's Saved Tickets popover via the content
+  // script, which can't open extension pages itself. A new tab each time: the
+  // worker has no "tabs" permission to find an open one, and won't ask for it.
+  if (message.type === "TB_OPEN_HOME") {
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html") }); } catch {}
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  // Home (Phase 4): file a saved ticket as a GitHub issue. Same confirm
+  // window and Create panel as the ticket's send; accepted ONLY from home.html.
+  if (message.type === "tb:home:create-issue") {
+    homeCreateIssue(message, sender)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: (err && err.message) || "Could not start the issue." }));
+    return true;
+  }
+
   // Forward quick actions from popup to content script
   if (
     ["TAKE_SCREENSHOT", "GENERATE_REPORT", "COPY_GITHUB_ISSUE", "COPY_JIRA_TICKET", "TOGGLE_ANNOTATE", "TOGGLE_DRAW", "EXPORT_ANNOTATIONS"].includes(message.type)
@@ -1170,7 +1188,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // replay) — was dead code end-to-end. Fan out to all tabs: at broadcast
   // time _recordingTabId may not be set yet (the start RPC is still in
   // flight), and unrelated tabs safely ignore it.
-  if (message.type === "tb:rec:started") {
+  // tb:rec:live (frames are really flowing) takes the same route.
+  if (message.type === "tb:rec:started" || message.type === "tb:rec:live") {
     (async () => {
       try {
         const tabs = await chrome.tabs.query({});
@@ -1291,6 +1310,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     handlePanelMessage(message, sender)
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: (err && err.message) || "Request failed." }));
+    return true;
+  }
+
+  // ADR 011: saved tickets in the extension's IndexedDB. A page reaches only
+  // its own site's tickets; every site at once is for extension pages.
+  if (typeof message.type === "string" && message.type.indexOf("tb:tickets:") === 0) {
+    handleTicketMessage(message, sender)
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false, code: "failed", error: "The ticket store is unavailable." }));
+    return true;
+  }
+
+  // Phase 5: Home's Site Audits log. A page adds its own audit's summary;
+  // extension pages list and delete.
+  if (typeof message.type === "string" && message.type.indexOf("tb:audits:") === 0) {
+    handleAuditLogMessage(message, sender)
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false, code: "failed", error: "The audit log is unavailable." }));
     return true;
   }
 
@@ -2017,6 +2054,8 @@ async function queueConfirmation(req) {
     panelFrameId: null,
     // Names, types and sizes only; the bytes wait under ATTACH_PREFIX + id.
     attachments: (req.files || []).map((f) => ({ name: f.name, type: f.type, size: Math.floor(f.data.length * 3 / 4) })),
+    // Home (Phase 4): the saved ticket this issue is filed from, for its badge.
+    ticketId: typeof req.ticketId === "string" ? req.ticketId : undefined,
   };
   all[req.id] = record;
   await sessionSet({ [PENDING_KEY]: all });
@@ -2186,6 +2225,7 @@ async function runPanelCreate(api, id, req, choice, opts) {
   try {
     const result = await callTrackerFromWorker(api, run);
     result.shown = true;
+    await noteIssueOnTicket(req, result);
     if (req.mode === "panel") result.panel = true;
     const was = await dropPending(id);
     try { chrome.alarms.clear(CONFIRM_ALARM + id); } catch {}
@@ -2384,6 +2424,7 @@ async function runAndReport(id, tabId, req) {
     const result = req.kind === "llm"
       ? await callLLMFromWorker(api, req)
       : await callTrackerFromWorker(api, req);
+    if (req.kind === "tracker") await noteIssueOnTicket(req, result);
     tellTab(tabId, { type: "tb:provider:result", id, ok: true, result });
   } catch (err) {
     const label = req.providerLabel || req.target || "the provider";
@@ -3220,6 +3261,211 @@ async function requestForUi(message, sender) {
   if (!req || req.kind !== "tracker") return null;
   if (isPanelPage(sender)) return req.tabId === sender.tab.id && req.panelFrameId === sender.frameId ? req : null;
   return sender && sender.tab && req.windowId != null && sender.tab.windowId === req.windowId ? req : null;
+}
+
+// ── Home: file a saved ticket as a GitHub issue (Phase 4) ──────────────────
+// Home builds the issue text the way the ticket does (src/home/app.ts) and
+// hands it here. From then on it is the ticket's own send: the payload is
+// validated and capped, and nothing is filed until the user picks the repo
+// and presses Create in the worker's confirm window. Home can't name a repo,
+// a token or a destination. The ticket must exist in the store; the created
+// issue's link is written back to it for the Captures badge.
+async function homeCreateIssue(message, sender) {
+  const b = bridgeLib();
+  if (!b) return { ok: false, error: "TraceBug could not start the send (provider scripts missing). Reload the extension." };
+  let base = "";
+  try { base = chrome.runtime.getURL(""); } catch {}
+  if (!b.validateExtensionPageSender(sender, chrome.runtime.id, base, ["home.html"]) || !sender.tab || typeof sender.tab.id !== "number") {
+    return { ok: false, code: "rejected", error: "Rejected." };
+  }
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  const store = ticketStore();
+  if (!store) return { ok: false, code: "unavailable", error: "The ticket store is unavailable." };
+  const got = await store.get(typeof data.ticketId === "string" ? data.ticketId : "", null);
+  if (!got || !got.ok) return { ok: false, code: "not_found", error: "Ticket not found." };
+  const v = b.validatePayload("github", data.payload);
+  if (!v.ok) return { ok: false, code: "bad_payload", error: v.error };
+
+  const cfgAll = await localGet([INT_KEY, TRACKER_AUTH_KEY], {});
+  const integrations = cfgAll[INT_KEY] || {};
+  if (!hasProviderConfig("github", integrations, cfgAll[TRACKER_AUTH_KEY]) && !connectableTrackers().github) {
+    return { ok: false, code: "not_connected", error: "Connect GitHub in Settings first." };
+  }
+  const files = Array.isArray(v.payload.attachments) ? v.payload.attachments : [];
+  const payload = Object.assign({}, v.payload);
+  delete payload.attachments;
+  const cap = capTrackerPayload("github", payload);
+  const res = await queueConfirmation({
+    id: "home-" + crypto.randomUUID(),
+    tabId: sender.tab.id,
+    origin: got.meta.origin,
+    kind: "tracker",
+    target: "github",
+    providerLabel: TB_PROVIDER_LABELS.github,
+    destination: b.destinationLabel("github", integrations),
+    payload: cap.payload,
+    cutWarning: cap.warning,
+    panel: false,
+    files,
+    incognito: !!sender.tab.incognito,
+    ticketId: got.meta.id,
+  });
+  if (!res || res.error) return { ok: false, code: "busy", error: (res && res.error) || "Could not open the confirm window." };
+  return { ok: true, pending: true };
+}
+
+/** A created GitHub issue → its link on the saved ticket (Home's badge). */
+async function noteIssueOnTicket(req, result) {
+  if (!req || !req.ticketId || !result || typeof result.url !== "string") return;
+  if ((req.choice && req.choice.tracker ? req.choice.tracker : req.target) !== "github") return;
+  const store = ticketStore();
+  if (!store || typeof store.setIssue !== "function") return;
+  try { await store.setIssue(req.ticketId, { url: result.url, ref: result.ref || "" }); } catch {}
+}
+
+// ── Saved tickets (ADR 011) ─────────────────────────────────────────────────
+// The scope of every call comes from WHO is asking, never from the message:
+//   a page (content script, top frame)  → its own origin, from senderOrigin()
+//   an extension page (Home, player)    → every site, or one it names
+// Anything else is rejected. ticket-store.js enforces the scope again.
+const TICKET_UI_PAGES = ["home.html", "player.html", "options.html"];
+const TICKET_PAGE_VERBS = ["tb:tickets:save", "tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage"];
+const TICKET_EXT_VERBS = ["tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage"];
+let _ticketStore = null;
+
+function ticketStore() {
+  if (_ticketStore) return _ticketStore;
+  const s = typeof TBTicketStore !== "undefined" ? TBTicketStore : null;
+  if (!s) return null;
+  _ticketStore = s.createTicketStore(s.idbBackend());
+  return _ticketStore;
+}
+
+/** "page:<origin>", "ext", or null when the sender may not use the store. */
+function ticketCaller(sender) {
+  if (!sender || sender.id !== chrome.runtime.id) return null;
+  let base = "";
+  try { base = chrome.runtime.getURL(""); } catch {}
+  const b = typeof TraceBugProviderBridge !== "undefined" ? TraceBugProviderBridge : null;
+  if (base && typeof sender.url === "string" && sender.url.indexOf(base) === 0) {
+    return b && b.validateExtensionPageSender(sender, chrome.runtime.id, base, TICKET_UI_PAGES) ? { ext: true } : null;
+  }
+  if (!sender.tab || sender.frameId !== 0) return null;
+  const origin = senderOrigin(sender, null);
+  if (!/^https?:\/\//.test(origin) || typeof TBTicketStore === "undefined" || !TBTicketStore.isOrigin(origin)) return null;
+  return { ext: false, origin };
+}
+
+async function handleTicketMessage(message, sender) {
+  const store = ticketStore();
+  if (!store) return { ok: false, code: "unavailable", error: "The ticket store is unavailable." };
+  const caller = ticketCaller(sender);
+  if (!caller) return { ok: false, code: "rejected", error: "Rejected." };
+  const verbs = caller.ext ? TICKET_EXT_VERBS : TICKET_PAGE_VERBS;
+  if (verbs.indexOf(message.type) === -1) return { ok: false, code: "rejected", error: "Unsupported request type." };
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  let scope = caller.ext ? null : caller.origin;
+  if (caller.ext && typeof data.origin === "string" && data.origin) {
+    if (!TBTicketStore.isOrigin(data.origin)) return { ok: false, code: "bad_origin", error: "Not allowed." };
+    scope = data.origin;
+  }
+  switch (message.type) {
+    case "tb:tickets:save": return store.save(caller.origin, data.ticket);
+    case "tb:tickets:list": return store.list(scope);
+    case "tb:tickets:get": return store.get(data.id, scope);
+    case "tb:tickets:delete": return store.remove(data.id, scope);
+    case "tb:tickets:usage": return store.usage(scope);
+  }
+  return { ok: false, code: "rejected", error: "Unsupported request type." };
+}
+
+// ── Site Audits log (ADR 011, Phase 5) ─────────────────────────────────────
+// A summary of each audit run in this browser, for Home. A page may only ADD
+// a summary, tagged with its own origin (from the sender, never the message);
+// only extension pages (TICKET_UI_PAGES) list or delete. Every field is
+// rebuilt here: numbers clamped, strings capped, unknown keys dropped. No
+// finding text or page content is ever kept (src/audit/summary.ts).
+const AUDIT_LOG_KEY = "tb_audit_log_v1";
+const AUDIT_LOG_MAX = 50;
+const AUDIT_SCANS = ["full", "auto-review", "accessibility", "performance-seo"];
+const AUDIT_CATS = ["accessibility", "ui", "mobile", "performance", "seo", "runtime"];
+const AUDIT_SEVS = ["critical", "serious", "moderate", "minor"];
+let _auditLogChain = Promise.resolve();
+
+function cleanAuditSummary(raw, origin) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const int = (v, max) => (typeof v === "number" && isFinite(v) ? Math.max(0, Math.min(max, Math.round(v))) : 0);
+  const id = typeof raw.id === "string" ? raw.id.slice(0, 80) : "";
+  if (!id) return null;
+  let url = "";
+  try {
+    const u = new URL(String(raw.url || ""));
+    // The run's own page only: same site as the sender.
+    if (u.origin !== origin) return null;
+    url = u.href.slice(0, 500);
+  } catch { return null; }
+  const categories = {};
+  const cats = raw.categories && typeof raw.categories === "object" ? raw.categories : {};
+  for (const c of AUDIT_CATS) if (typeof cats[c] === "number" && isFinite(cats[c])) categories[c] = int(cats[c], 100);
+  const counts = {};
+  const cnt = raw.counts && typeof raw.counts === "object" ? raw.counts : {};
+  for (const s of AUDIT_SEVS) counts[s] = int(cnt[s], 100000);
+  return {
+    id,
+    origin,
+    url,
+    scan: AUDIT_SCANS.indexOf(raw.scan) !== -1 ? raw.scan : "full",
+    scannedAt: int(raw.scannedAt, 8.64e15) || Date.now(),
+    overall: typeof raw.overall === "number" && isFinite(raw.overall) ? int(raw.overall, 100) : null,
+    categories,
+    counts,
+    truncated: int(raw.truncated, 100000),
+  };
+}
+
+async function readAuditLog() {
+  const got = await localGet([AUDIT_LOG_KEY], {});
+  const list = got[AUDIT_LOG_KEY];
+  return Array.isArray(list) ? list : [];
+}
+
+/** Serialized: two audits finishing together must not drop one another. */
+function updateAuditLog(fn) {
+  const next = _auditLogChain.then(async () => {
+    const list = await readAuditLog();
+    const out = fn(list);
+    await localSet({ [AUDIT_LOG_KEY]: out.list });
+    return out.result;
+  });
+  _auditLogChain = next.catch(() => undefined);
+  return next;
+}
+
+async function handleAuditLogMessage(message, sender) {
+  const caller = ticketCaller(sender);
+  if (!caller) return { ok: false, code: "rejected", error: "Rejected." };
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  if (message.type === "tb:audits:record") {
+    if (caller.ext) return { ok: false, code: "rejected", error: "Rejected." };
+    const s = cleanAuditSummary(data.summary, caller.origin);
+    if (!s) return { ok: false, code: "bad_summary", error: "Not an audit summary." };
+    return updateAuditLog((list) => {
+      const rest = list.filter((x) => x && x.id !== s.id);
+      rest.push(s);
+      rest.sort((a, b) => (b.scannedAt || 0) - (a.scannedAt || 0));
+      return { list: rest.slice(0, AUDIT_LOG_MAX), result: { ok: true } };
+    });
+  }
+  if (!caller.ext) return { ok: false, code: "rejected", error: "Rejected." };
+  if (message.type === "tb:audits:list") {
+    const list = await readAuditLog();
+    return { ok: true, audits: list.slice().sort((a, b) => (b.scannedAt || 0) - (a.scannedAt || 0)) };
+  }
+  if (message.type === "tb:audits:delete") {
+    const id = typeof data.id === "string" ? data.id : "";
+    return updateAuditLog((list) => ({ list: list.filter((x) => x && x.id !== id), result: { ok: true } }));
+  }
+  return { ok: false, code: "rejected", error: "Unsupported request type." };
 }
 
 async function handleTrackerUi(message, sender) {

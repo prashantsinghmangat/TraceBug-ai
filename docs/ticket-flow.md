@@ -198,11 +198,24 @@ After a successful export, the modal closes after 300ms and the draft is cleared
 
 ## Step 5 (optional) — Save Ticket (local, offline)
 
-**Save Ticket** in the modal footer persists the ticket in the browser's `localStorage` (`src/storage.ts`) — no account, no upload, no expiry. Saved tickets appear in the toolbar's **Saved Tickets** popover with thumbnail, event/screenshot counts, per-ticket size, an **Export** action (self-contained `.html` replay), and a two-click **Delete**.
+**Save Ticket** in the modal footer persists the ticket locally — no account, no upload, no expiry. Where it goes depends on how TraceBug runs:
+
+- **npm SDK / script tag:** the page's `localStorage` (`src/storage.ts`), everything below applies.
+- **Browser extension (2.0, ADR 011):** the extension's own IndexedDB (`tracebug-extension/ticket-store.js`, written by the
+  worker; page side `src/ticket-store-client.ts`). The site can't read it and it doesn't share the site's quota. A page reaches
+  only its own site's tickets. "Saved" is shown only after the worker reads the ticket back. If the extension can't be
+  reached, the save falls back to `localStorage`. The page keeps a working copy marked `inStore` (not `saved`), which may be
+  trimmed like any unsaved session.
+- **Moving older tickets (extension):** tickets saved in a site's `localStorage` (before 2.0, or by the fallback) move on
+  the next visit to that site, when the toolbar mounts (`src/ticket-migration.ts`). A ticket stops being `saved` locally
+  only after the store verified its copy; a refused or too-large ticket stays saved on the page (screenshots are never
+  dropped to force a move), and the next load tries again. A copy already in the store as new or newer is not overwritten.
+
+ Saved tickets appear in the toolbar's **Saved Tickets** popover with thumbnail, event/screenshot counts, per-ticket size, an **Export** action (self-contained `.html` replay), and a two-click **Delete**. In the extension the popover lists this site's tickets and links to **Home** (`home.html`), which lists every site's, with search, a detail view (Info, Console, Network, Actions, Agent), Create GitHub issue, Export and Delete. Home reads through the worker and never saves a ticket itself.
 
 What gets saved: events (≤200), annotations, environment, error/repro metadata, priority, and up to 5 screenshots. Video is **not** persisted locally.
 
-The popover footer shows a storage meter: usage against the ~5 MB localStorage budget, plus an estimate of how many more tickets fit (based on the median size of your own saved tickets). **Known limitation:** the meter counts only TraceBug's data, but the ~5 MB quota is per-origin and shared with the host page's own localStorage — on sites that store a lot themselves, writes can fail earlier than the meter suggests.
+The popover footer shows a storage meter: usage against the ~5 MB localStorage budget, plus an estimate of how many more tickets fit (based on the median size of your own saved tickets). **Known limitation (npm SDK):** the meter counts only TraceBug's data, but the ~5 MB quota is per-origin and shared with the host page's own localStorage — on sites that store a lot themselves, writes can fail earlier than the meter suggests. The extension (2.0) doesn't share the site's quota; Home's **Usage** shows its storage and room left.
 
 ### Storage invariants (do not break these)
 
@@ -215,7 +228,7 @@ These rules are load-bearing for user trust — enforced in `src/storage.ts` and
 5. **Saved data is never corrupted to make room.** If storage is full of saved tickets, new writes are refused rather than partially overwriting what's on disk.
 6. **Export always works offline.** The `.html` replay export from the saved list has no network dependency.
 
-> **Roadmap:** the single planned storage change is migrating saved tickets to IndexedDB (v2.0) — primarily to isolate long-term storage from the live recording pipeline's quota, secondarily for capacity. Feature additions (search, pins, archive, cleanup tools) wait for real-user feedback after that migration.
+> **Done in 2.0 (extension):** saved tickets moved to the extension's IndexedDB (ADR 011), and Home added search across every site. The npm SDK still uses `localStorage`. Further additions (pins, archive, cleanup tools, video in saved tickets) wait for real-user feedback.
 >
 > **Migration trigger:** storage-pressure events are counted locally (never transmitted) — `TraceBug.getStorageStats()` returns per-code counts (`near_full`, `storage_full`, `unsaved_evicted`, `events_trimmed`, `screenshots_dropped`). When users report these filling up, start v2.0.
 

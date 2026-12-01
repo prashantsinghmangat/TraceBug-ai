@@ -18,7 +18,7 @@ export default function PrivacyPage() {
 
         <h1 className="mb-2 text-h2 font-medium text-text-primary">Privacy Policy</h1>
         <p className="text-text-muted mb-10">
-          Last updated: November 17, 2026
+          Last updated: December 1, 2026
         </p>
 
         <div className="space-y-8 text-text-muted leading-relaxed">
@@ -104,12 +104,24 @@ export default function PrivacyPage() {
             </h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>
-                A capture&apos;s events and the bug tickets you save are stored
-                in the{" "}
-                <strong className="text-text-primary">localStorage</strong> of
-                the website you captured. That storage belongs to the website,
-                so the website&apos;s own scripts can read it. Saved tickets stay
-                until you delete them.
+                <strong className="text-text-primary">Browser extension (2.0 and later):</strong>{" "}
+                the bug tickets you save are stored in the extension&apos;s own
+                storage (IndexedDB), which websites cannot read; a website can
+                reach only the tickets saved on that same website, and only the
+                extension&apos;s own pages (such as Home) list them all. Tickets
+                saved by earlier versions are moved there the next time you open
+                that website. While a capture is running, its events are kept in
+                the{" "}
+                <strong className="text-text-primary">localStorage</strong> of the
+                website you are capturing, which that website&apos;s own scripts
+                can read. Saved tickets stay until you delete them.
+              </li>
+              <li>
+                <strong className="text-text-primary">npm SDK, and extension versions before 2.0:</strong>{" "}
+                a capture&apos;s events and the tickets you save are stored in
+                the localStorage of the website you captured. That storage
+                belongs to the website, so the website&apos;s own scripts can
+                read it.
               </li>
               <li>
                 Screen recordings, your settings and the recording options are
@@ -118,7 +130,12 @@ export default function PrivacyPage() {
                 websites cannot read. So are three counters (audits run, tickets
                 saved, reports exported) that decide when the popup offers its
                 optional email signup; they never leave your machine unless you
-                tick the box to send them with your email.
+                tick the box to send them with your email. The extension also
+                keeps a short summary of each Site Audit you run (the site and
+                page address, scores and how many problems were found; no page
+                content) so its Home page can list them, and which
+                getting-started steps you have done. Neither ever leaves your
+                device.
               </li>
               <li>
                 Voice-note transcripts are produced by your browser&apos;s
@@ -297,7 +314,7 @@ export default function PrivacyPage() {
                 the extension only tells itself that you are signed in. A separate, unticked box
                 adds you to the email list above; signing in alone does not. You can delete the
                 account from the extension (the account icon in the popup → Delete account, or
-                Options → Site Audit account), or by writing to us (see Contact). Deleting it
+                Home → Account), or by writing to us (see Contact). Deleting it
                 also removes your address from the email list. In Firefox, the browser asks for
                 your OK before your email address is first sent to us.
               </li>

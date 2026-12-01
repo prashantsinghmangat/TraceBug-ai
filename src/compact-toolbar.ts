@@ -8,12 +8,17 @@ import { isExtensionMode } from "./ext-transport";
 import { deactivateDrawMode } from "./draw-mode";
 import { captureScreenshot } from "./screenshot";
 import { captureRegionScreenshot } from "./region-screenshot";
-import { getAllSessions, deleteSession, getActiveSessionId, getActiveCaptureMode, setActiveCaptureMode, clearActiveSessionId, getTrackedSessionId, setTrackedSessionId, getStorageUsageBytes, QUOTA_ESTIMATE_BYTES } from "./storage";
+import { getAllSessions, deleteSession, adoptStoredSession, getActiveSessionId, getActiveCaptureMode, setActiveCaptureMode, clearActiveSessionId, getTrackedSessionId, setTrackedSessionId, getStorageUsageBytes, QUOTA_ESTIMATE_BYTES } from "./storage";
 import { buildReport } from "./report-builder";
 import { generateBugTitle } from "./title-generator";
 import { exportSessionAsHtml } from "./exporters/html-replay";
 import { showToast as toast, showActionToast, showCaptureBlockedNotice } from "./ui/toast";
 import type { StoredSession } from "./types";
+import {
+  usesTicketStore, listStoredTickets, cachedStoredTickets, getStoredTicket, deleteStoredTicket,
+  type TicketMeta,
+} from "./ticket-store-client";
+import { migrateSavedTicketsToStore } from "./ticket-migration";
 import { showQuickBugCapture, isQuickBugOpen, refreshQuickBugCapture } from "./ui/quick-bug";
 // issues-panel imports were removed when the Scan button left the floating bar.
 // Scan stays reachable via TraceBug.scanPage() API for plugins / shortcuts.
@@ -276,7 +281,7 @@ export function mountCompactToolbar(
   const ticketsBtn = toolbar.querySelector<HTMLElement>("#tracebug-toolbar-tickets-btn");
   const updateTicketsBadge = (pulse = false) => {
     if (!ticketsBtn) return;
-    const count = getAllSessions().filter((s) => s.saved).length;
+    const count = _savedTicketCount();
     let badge = ticketsBtn.querySelector<HTMLElement>(".tb-tickets-badge");
     if (count === 0) { badge?.remove(); return; }
     if (!badge) {
@@ -298,6 +303,17 @@ export function mountCompactToolbar(
     }
   };
   updateTicketsBadge();
+  // Extension mode: the saved tickets are in the extension's store. Load this
+  // site's list once so the badge is right before the popover is ever opened.
+  // Tickets saved on this page earlier (before 2.0, or while the extension was
+  // unreachable) move into the store first; the list then shows the result.
+  if (usesTicketStore()) {
+    migrateSavedTicketsToStore()
+      .catch(() => undefined)
+      .then(() => listStoredTickets())
+      .then(() => updateTicketsBadge())
+      .catch(() => {});
+  }
   const ticketsChangedHandler = () => updateTicketsBadge(true);
   window.addEventListener("tracebug:tickets-changed", ticketsChangedHandler);
 
@@ -806,12 +822,72 @@ async function _openOrRefreshTicket(root: HTMLElement): Promise<void> {
   }
 }
 
+// ── Saved-ticket cards: this page's saved sessions + the extension's store ──
+
+let _ticketListLoading = false;
+let _ticketStoreUnreachable = false;
+
+interface _TicketCard {
+  id: string;
+  title: string;
+  time: number;
+  eventsCount: number;
+  shotsCount: number;
+  size: number;
+  thumbnail: string;
+  screenshotsDropped: boolean;
+  /** Set when the full ticket is already on this page. */
+  session?: StoredSession;
+  /** Saved in the extension's store (ADR 011). */
+  stored: boolean;
+}
+
+function _sessionBytes(s: StoredSession): number {
+  try { return JSON.stringify(s).length * 2; } catch { return 0; }
+}
+
+function _localCard(s: StoredSession): _TicketCard {
+  let title = s.title || s.errorSummary || "";
+  if (!title) { try { title = generateBugTitle(s); } catch {} }
+  const shots = s.screenshots || [];
+  return {
+    id: s.sessionId, title, time: s.updatedAt || s.createdAt || 0,
+    eventsCount: (s.events || []).length, shotsCount: shots.length,
+    size: _sessionBytes(s), thumbnail: shots[0]?.dataUrl || "",
+    screenshotsDropped: !!s.screenshotsDropped, session: s, stored: false,
+  };
+}
+
+function _storeCard(m: TicketMeta): _TicketCard {
+  return {
+    id: m.id, title: m.title || m.errorSummary || "", time: m.updatedAt || m.createdAt || 0,
+    eventsCount: m.eventsCount, shotsCount: m.shotsCount, size: m.size,
+    thumbnail: m.thumbnail || "", screenshotsDropped: m.screenshotsDropped, stored: true,
+  };
+}
+
+/** Every saved ticket for this site, newest first. In extension mode the
+ *  store's list (last fetched) wins over a same-id copy on this page; tickets
+ *  still saved on the page (before migration, or a fallback save) are added. */
+function _savedTicketCards(): _TicketCard[] {
+  const local = getAllSessions().filter((s) => s.saved);
+  const stored = usesTicketStore() ? (cachedStoredTickets() || []) : [];
+  const ids = new Set(stored.map((m) => m.id));
+  return [...stored.map(_storeCard), ...local.filter((s) => !ids.has(s.sessionId)).map(_localCard)]
+    .sort((a, b) => b.time - a.time);
+}
+
+function _savedTicketCount(): number {
+  if (!usesTicketStore()) return getAllSessions().filter((s) => s.saved).length;
+  return _savedTicketCards().length;
+}
+
 /**
  * Offline "Saved Tickets" popover. Lists sessions the user explicitly saved
  * (session.saved === true) with a thumbnail, event/shot counts, and Open /
  * Delete actions. Purely offline — reads from localStorage via getAllSessions.
  */
-function _showOfflineTicketList(root: HTMLElement): void {
+function _showOfflineTicketList(root: HTMLElement, opts?: { storeLoaded?: boolean }): void {
   const existing = root.querySelector('[data-tracebug="offline-tickets-pop"]');
   if (existing) {
     // Use the popover's own closer so its document-level outside-click
@@ -821,11 +897,26 @@ function _showOfflineTicketList(root: HTMLElement): void {
     return;
   }
 
-  // Only sessions the user explicitly saved appear here. No cap — saved
+  // Extension mode (ADR 011): fetch this site's tickets from the extension's
+  // store first, then render. A failed fetch still renders: the list falls
+  // back to what's on this page, and says the store couldn't be reached.
+  const storeMode = usesTicketStore();
+  if (storeMode && !opts?.storeLoaded) {
+    if (_ticketListLoading) return;
+    _ticketListLoading = true;
+    listStoredTickets()
+      .then((res) => { _ticketStoreUnreachable = !res.ok; })
+      .catch(() => { _ticketStoreUnreachable = true; })
+      .finally(() => {
+        _ticketListLoading = false;
+        _showOfflineTicketList(root, { storeLoaded: true });
+      });
+    return;
+  }
+
+  // Only tickets the user explicitly saved appear here. No cap — saved
   // tickets live until the user deletes them; the list scrolls instead.
-  const sessions = getAllSessions()
-    .filter(s => s.saved)
-    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const cards = _savedTicketCards();
 
   const pop = document.createElement("div");
   pop.dataset.tracebug = "offline-tickets-pop";
@@ -860,18 +951,13 @@ function _showOfflineTicketList(root: HTMLElement): void {
            d.toLocaleDateString([], { month: "short", day: "numeric" });
   };
 
-  // Serialized footprint of one ticket (UTF-16 → 2 bytes/code unit). Shown on
-  // each card so users understand WHY one ticket eats more storage than another.
-  const _sizeOf = (s: StoredSession): number => {
-    try { return JSON.stringify(s).length * 2; } catch { return 0; }
-  };
   const _fmtSize = (bytes: number): string =>
     bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
   const hdr = document.createElement("div");
   setInlineStyle(hdr, "font-weight:600;font-size:13px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center");
   const hdrTitle = document.createElement("span");
-  hdrTitle.textContent = `Saved Tickets (${sessions.length})`;
+  hdrTitle.textContent = `Saved Tickets (${cards.length})`;
   const closeX = document.createElement("button");
   closeX.textContent = "×";
   closeX.setAttribute("aria-label", "Close");
@@ -887,7 +973,7 @@ function _showOfflineTicketList(root: HTMLElement): void {
   // typed draft included. Only one is ever offered: the next capture starts a
   // new session and takes its place. Never during a recording.
   const latest = getAllSessions().slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
-  if (latest && !latest.saved && !isVideoRecording() && !_isTracking &&
+  if (latest && !latest.saved && !latest.inStore && !isVideoRecording() && !_isTracking &&
       ((latest.events || []).length > 0 || (latest.screenshots || []).length > 0)) {
     const un = document.createElement("div");
     un.dataset.tracebug = "unsaved-ticket";
@@ -917,7 +1003,7 @@ function _showOfflineTicketList(root: HTMLElement): void {
     pop.appendChild(un);
   }
 
-  if (sessions.length === 0) {
+  if (cards.length === 0) {
     const empty = document.createElement("div");
     setInlineStyle(empty, "text-align:center;padding:16px 0;color:var(--tb-text-muted,#666);font-size:11px;line-height:1.6");
     setInnerHTML(empty, "No saved tickets yet.<br>Open a ticket and click <strong>Save Ticket</strong> to add it here.");
@@ -927,17 +1013,15 @@ function _showOfflineTicketList(root: HTMLElement): void {
     // many tickets the user has saved.
     const list = document.createElement("div");
     setInlineStyle(list, "max-height:320px;overflow-y:auto;overscroll-behavior:contain;margin-right:-6px;padding-right:6px");
-    sessions.forEach((s) => {
-      const evCount = (s.events || []).length;
-      const ssArr = s.screenshots || [];
+    cards.forEach((c) => {
       const card = document.createElement("div");
       setInlineStyle(card, "display:flex;gap:8px;padding:8px;border-radius:8px;border:1px solid var(--tb-border,#2a2a3e);margin-bottom:8px;background:var(--tb-bg-primary,#12121f);align-items:center");
 
       const thumb = document.createElement("div");
       setInlineStyle(thumb, "width:54px;height:38px;border-radius:4px;overflow:hidden;flex-shrink:0;border:1px solid var(--tb-border,#2a2a3e);background:var(--tb-bg-primary,#0d0d1a);display:flex;align-items:center;justify-content:center");
-      if (ssArr.length > 0 && ssArr[0].dataUrl) {
+      if (c.thumbnail) {
         const img = document.createElement("img");
-        img.src = ssArr[0].dataUrl;
+        img.src = c.thumbnail;
         setInlineStyle(img, "width:100%;height:100%;object-fit:cover");
         thumb.appendChild(img);
       } else {
@@ -952,39 +1036,52 @@ function _showOfflineTicketList(root: HTMLElement): void {
       // timestamps and the confident-wrong-delete becomes the likely error.
       const cardTitle = document.createElement("div");
       setInlineStyle(cardTitle, "font-size:11px;font-weight:600;color:var(--tb-text-primary,#e0e0e0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:2px");
-      let titleText = s.title || s.errorSummary || "";
-      if (!titleText) { try { titleText = generateBugTitle(s); } catch {} }
-      cardTitle.textContent = titleText || "Untitled ticket";
-      cardTitle.title = titleText;
+      cardTitle.textContent = c.title || "Untitled ticket";
+      cardTitle.title = c.title;
       info.appendChild(cardTitle);
       const timeEl = document.createElement("div");
       setInlineStyle(timeEl, "font-size:10px;color:var(--tb-text-secondary,#aaa);white-space:nowrap;overflow:hidden;text-overflow:ellipsis");
-      timeEl.textContent = _fmtTime(s.updatedAt || s.createdAt || 0);
+      timeEl.textContent = _fmtTime(c.time);
       const statsEl = document.createElement("div");
       setInlineStyle(statsEl, "font-size:11px;margin-top:3px;color:var(--tb-text-primary,#e0e0e0)");
       const parts: string[] = [];
-      if (evCount > 0) parts.push(`${evCount} event${evCount !== 1 ? "s" : ""}`);
-      if (ssArr.length > 0) parts.push(`${ssArr.length} shot${ssArr.length !== 1 ? "s" : ""}`);
-      const ticketBytes = _sizeOf(s);
-      if (ticketBytes > 0) parts.push(_fmtSize(ticketBytes));
+      if (c.eventsCount > 0) parts.push(`${c.eventsCount} event${c.eventsCount !== 1 ? "s" : ""}`);
+      if (c.shotsCount > 0) parts.push(`${c.shotsCount} shot${c.shotsCount !== 1 ? "s" : ""}`);
+      if (c.size > 0) parts.push(_fmtSize(c.size));
       statsEl.textContent = parts.length > 0 ? parts.join(" · ") : "No events or screenshots";
       info.appendChild(timeEl);
       info.appendChild(statsEl);
-      if (s.screenshotsDropped) {
+      if (c.screenshotsDropped) {
         const dropWarn = document.createElement("div");
         setInlineStyle(dropWarn, "font-size:10px;margin-top:2px;color:#f59e0b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis");
         dropWarn.textContent = "⚠ Saved without screenshots (storage was full)";
-        dropWarn.title = "Browser storage was full when this ticket was saved, so its screenshots were dropped to preserve the rest of the ticket.";
+        dropWarn.title = "Storage was full when this ticket was saved, so its screenshots were dropped to preserve the rest of the ticket.";
         info.appendChild(dropWarn);
       }
       card.appendChild(info);
+
+      // The full ticket: on this page already, or read from the store.
+      const loadTicket = async (): Promise<StoredSession | null> => {
+        if (c.session) return c.session;
+        const got = await getStoredTicket(c.id);
+        return got.ok ? got.ticket : null;
+      };
 
       const actions = document.createElement("div");
       setInlineStyle(actions, "display:flex;flex-direction:column;gap:4px;flex-shrink:0");
       const openBtn = document.createElement("button");
       openBtn.textContent = "Open";
       setInlineStyle(openBtn, "background:var(--tb-accent,#FF5C6C);color:var(--tb-on-accent, #0B0D14);border:none;border-radius:6px;padding:3px 8px;cursor:pointer;font-size:10px;font-weight:600;font-family:inherit;white-space:nowrap");
-      openBtn.addEventListener("click", () => {
+      openBtn.addEventListener("click", async () => {
+        let ticket: StoredSession | null = null;
+        if (!c.session) {
+          openBtn.disabled = true;
+          ticket = await loadTicket();
+          openBtn.disabled = false;
+          if (!ticket) { toast("Couldn't open this ticket", root); return; }
+          // The modal opens sessions by id, so the stored ticket joins them.
+          adoptStoredSession(ticket);
+        }
         closePop();
         // Close any open modal first so the _isOpen guard doesn't block reopening.
         const tbModal = document.getElementById("tracebug-quick-bug-modal");
@@ -992,7 +1089,7 @@ function _showOfflineTicketList(root: HTMLElement): void {
           const tbClose = tbModal.querySelector('[data-action="close"]') as HTMLButtonElement | null;
           if (tbClose) tbClose.click();
         }
-        showQuickBugCapture(root, { sessionId: s.sessionId }).catch(() => {});
+        showQuickBugCapture(root, { sessionId: c.id }).catch(() => {});
       });
       // Export — downloads the same self-contained .html replay the ticket
       // modal produces, straight from the list. Backup / hand-off without a
@@ -1005,9 +1102,11 @@ function _showOfflineTicketList(root: HTMLElement): void {
         exportBtn.disabled = true;
         exportBtn.textContent = "…";
         try {
-          const report = buildReport(s);
+          const ticket = await loadTicket();
+          if (!ticket) throw new Error("not found");
+          const report = buildReport(ticket);
           report.video = undefined;
-          await exportSessionAsHtml(s, report, { includeVideo: false });
+          await exportSessionAsHtml(ticket, report, { includeVideo: false });
           toast("✓ Replay exported (.html)", root);
         } catch {
           toast("Export failed", root);
@@ -1021,7 +1120,7 @@ function _showOfflineTicketList(root: HTMLElement): void {
       setInlineStyle(delBtn, "background:transparent;color:var(--tb-error,#ef4444);border:1px solid rgba(239,68,68,0.3);border-radius:6px;padding:3px 6px;cursor:pointer;font-size:10px;font-family:inherit;white-space:nowrap");
       // Two-click confirm — saved tickets are the user's durable data, so a
       // single misclick must not destroy one. First click arms, second deletes.
-      delBtn.addEventListener("click", () => {
+      delBtn.addEventListener("click", async () => {
         if (delBtn.dataset.armed !== "true") {
           delBtn.dataset.armed = "true";
           delBtn.textContent = "Sure?";
@@ -1036,7 +1135,18 @@ function _showOfflineTicketList(root: HTMLElement): void {
           }, 3000);
           return;
         }
-        deleteSession(s.sessionId);
+        if (c.stored) {
+          delBtn.disabled = true;
+          const res = await deleteStoredTicket(c.id);
+          if (!res.ok && res.code !== "not_found") {
+            delBtn.disabled = false;
+            toast("Couldn't delete this ticket", root);
+            return;
+          }
+        }
+        // Also drop any copy on this page (a working copy, or a ticket saved
+        // here before 2.0) so it can't reappear in the list.
+        if (getAllSessions().some((s) => s.sessionId === c.id)) deleteSession(c.id);
         // Re-render in place so the user sees the list update, not a close.
         closePop();
         _showOfflineTicketList(root);
@@ -1054,7 +1164,19 @@ function _showOfflineTicketList(root: HTMLElement): void {
   // (~5 MB in most browsers). Shows usage so users hit "full" with warning,
   // never by surprise.
   const usedBytes = getStorageUsageBytes();
-  if (usedBytes > 0) {
+  if (storeMode) {
+    // The extension's store has no 5 MB cap and no meter to fill: say how much
+    // is saved, and that it isn't sharing this site's storage.
+    const total = cards.reduce((n, c) => n + (c.size || 0), 0);
+    if (cards.length > 0 || _ticketStoreUnreachable) {
+      const label = document.createElement("div");
+      setInlineStyle(label, "margin-top:10px;padding-top:10px;border-top:1px solid var(--tb-border,#2a2a3e);font-size:10px;color:var(--tb-text-muted,#666)");
+      label.textContent = _ticketStoreUnreachable
+        ? "Couldn't reach TraceBug's storage — showing tickets saved on this page only."
+        : `${_fmtSize(total)} in TraceBug's storage`;
+      pop.appendChild(label);
+    }
+  } else if (usedBytes > 0) {
     const pct = Math.min(100, Math.round((usedBytes / QUOTA_ESTIMATE_BYTES) * 100));
     const freeBytes = Math.max(0, QUOTA_ESTIMATE_BYTES - usedBytes);
     const meter = document.createElement("div");
@@ -1070,7 +1192,7 @@ function _showOfflineTicketList(root: HTMLElement): void {
     // saved tickets, which is far more actionable than raw megabytes. Skipped
     // when nothing is saved yet (no basis for an estimate).
     let roomHint = "";
-    const sizes = sessions.map(_sizeOf).filter((n) => n > 0).sort((a, b) => a - b);
+    const sizes = cards.map((c) => c.size).filter((n) => n > 0).sort((a, b) => a - b);
     if (sizes.length > 0) {
       const median = sizes[Math.floor(sizes.length / 2)];
       const more = Math.floor(freeBytes / median);
@@ -1090,9 +1212,24 @@ function _showOfflineTicketList(root: HTMLElement): void {
   // surprising property of local-first storage, and the empty-state user is
   // exactly who needs to learn it before they rely on it.
   const note = document.createElement("div");
-  setInlineStyle(note, `font-size:10px;color:var(--tb-text-muted,#666);opacity:0.8;${sessions.length === 0 ? "margin-top:10px;padding-top:10px;border-top:1px solid var(--tb-border,#2a2a3e)" : "margin-top:4px"}`);
-  note.textContent = "Saved in this browser only — tickets stay until you delete them. Clearing site data removes them.";
+  setInlineStyle(note, `font-size:10px;color:var(--tb-text-muted,#666);opacity:0.8;${cards.length === 0 ? "margin-top:10px;padding-top:10px;border-top:1px solid var(--tb-border,#2a2a3e)" : "margin-top:4px"}`);
+  note.textContent = storeMode
+    ? "Saved by TraceBug in this browser only — tickets stay until you delete them. Removing the extension removes them."
+    : "Saved in this browser only — tickets stay until you delete them. Clearing site data removes them.";
   pop.appendChild(note);
+
+  // Extension mode: Home lists every site's tickets; this list is one site's.
+  if (storeMode) {
+    const home = document.createElement("button");
+    home.dataset.tracebug = "open-home";
+    home.textContent = "See all in Home →";
+    setInlineStyle(home, "display:block;width:100%;margin-top:10px;padding:6px 8px;border-radius:6px;border:1px solid var(--tb-border-hover,#3a3a5e);background:transparent;color:var(--tb-text-primary,#e0e0e0);font-size:11px;font-weight:600;font-family:inherit;cursor:pointer");
+    home.addEventListener("click", () => {
+      closePop();
+      try { window.dispatchEvent(new CustomEvent("tracebug-open-home")); } catch {}
+    });
+    pop.appendChild(home);
+  }
 
   root.appendChild(pop);
   // Close when clicking anywhere outside the popover (but not the toolbar

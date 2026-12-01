@@ -336,6 +336,13 @@ window.addEventListener("tracebug-open-mic-settings", () => safeRun(() => {
   safeSendMessage({ type: "TB_OPEN_OPTIONS_MIC" }, function () {});
 }));
 
+// ── Open Home (ADR 011) ─────────────────────────────────────────────────────
+// The Saved Tickets popover's "See all in Home". Pages can't open extension
+// pages, so the worker opens it.
+window.addEventListener("tracebug-open-home", () => safeRun(() => {
+  safeSendMessage({ type: "TB_OPEN_HOME" }, function () {});
+}));
+
 // ── Listen for SDK requesting a screenshot (toolbar camera button) ──────────
 // The SDK dispatches this event when it detects it's in an extension context.
 // We route it to background.js which calls chrome.tabs.captureVisibleTab,
@@ -474,9 +481,42 @@ const REC_RPC_TYPES = new Set([
   "tb:capture:status", "tb:capture:started", "tb:capture:stopped",
 ]);
 
+// Saved tickets (ADR 011). Same request/response events as the recording verbs,
+// but the worker scopes every one to THIS page's origin (from Chrome's sender
+// record), so a page can only reach its own site's tickets. Listing every site
+// is for extension pages and is not relayable from here.
+// tb:audits:record (Phase 5): an audit's summary for Home's Site Audits log,
+// tagged with this page's origin by the worker; a page can only add to it.
+const TICKET_RPC_TYPES = new Set([
+  "tb:tickets:save", "tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage",
+  "tb:audits:record",
+]);
+
+function relayTicketRequest(id, type, data) {
+  if (!isExtAlive()) {
+    dispatchToPage("tracebug-rec-response", { id, result: null, error: "Extension context invalidated" });
+    return;
+  }
+  // A plain-data copy: drops anything a page object could smuggle in (getters,
+  // functions) and gives Firefox a value it can send instead of an Xray.
+  let plain;
+  try { plain = data == null ? {} : JSON.parse(JSON.stringify(data)); } catch (err) {
+    dispatchToPage("tracebug-rec-response", { id, result: { ok: false, code: "bad_ticket", error: "The ticket can't be stored." }, error: null });
+    return;
+  }
+  safeSendMessage({ type, data: plain }, (response) => safeRun(() => {
+    const lastError = chrome.runtime && chrome.runtime.lastError && chrome.runtime.lastError.message;
+    // The store's own refusals ({ok:false, code}) are results, not transport
+    // errors: the page needs the code to decide what to tell the user.
+    const error = lastError || (!response ? "Extension context invalidated" : null);
+    dispatchToPage("tracebug-rec-response", { id, result: error ? null : response, error });
+  }));
+}
+
 window.addEventListener("tracebug-rec-request", (e) => safeRun(() => {
   const { id, type, data } = e.detail || {};
   if (!type) return;
+  if (TICKET_RPC_TYPES.has(type)) { relayTicketRequest(id, type, data); return; }
   if (!REC_RPC_TYPES.has(type)) {
     dispatchToPage("tracebug-rec-response", { id, result: null, error: "Unsupported request type" });
     return;
@@ -1278,6 +1318,8 @@ if (isExtAlive()) {
     chrome.runtime.onMessage.addListener((message) => safeRun(() => {
       if (message && message.type === "tb:rec:started") {
         dispatchToPage("tracebug-rec-started", message);
+      } else if (message && message.type === "tb:rec:live") {
+        dispatchToPage("tracebug-rec-live", message);
       }
     }));
   } catch (e) {}

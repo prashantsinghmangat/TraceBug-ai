@@ -139,6 +139,22 @@ export default defineConfig([
     outDir: "tracebug-extension",
     outExtension: () => ({ js: ".js" }),
   },
+  // ── Home page bundle (ADR 011) ────────────────────────────────────────
+  // home.html is an extension page (CSP script-src 'self'), so its logic is a
+  // separate generated file. It reuses the report builder and the .html
+  // exporter; it never runs in a web page. Never edit the built file.
+  {
+    entry: { "tracebug-home": "src/home/index.ts" },
+    format: ["iife"],
+    globalName: "TraceBugHome",
+    dts: false,
+    clean: false,
+    splitting: false,
+    sourcemap: false,
+    esbuildPlugins: [stubHtml2Canvas, stubAxeCore],
+    outDir: "tracebug-extension",
+    outExtension: () => ({ js: ".js" }),
+  },
   // ── IIFE build, page mode (window.TraceBug) ───────────────────────────
   // IIFE can't split chunks, so esbuild inlines every dynamic import. We stub
   // html2canvas (unused in the extension — see stubHtml2Canvas above) to drop

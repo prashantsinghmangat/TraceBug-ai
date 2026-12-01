@@ -55,8 +55,9 @@
   ];
 
   // The pages allowed to send them.
-  // The popup shows the Integrations hub and the header status icon.
-  var TRACKER_UI_PAGES = ["confirm-send.html", "options.html", "welcome.html", "popup.html"];
+  // The popup shows the Integrations hub and the header status icon; Home
+  // (ADR 011, Phase 5) mounts the same hub in Connections.
+  var TRACKER_UI_PAGES = ["confirm-send.html", "options.html", "welcome.html", "popup.html", "home.html"];
 
   // What a Create-panel choice may carry, at most.
   var MAX_CONTAINER_CHARS = 300;

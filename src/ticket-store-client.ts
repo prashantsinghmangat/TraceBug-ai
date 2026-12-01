@@ -1,0 +1,125 @@
+// ── Saved tickets in the extension's store (ADR 011) ───────────────────────
+// In extension mode a saved ticket lives in the extension's IndexedDB, not in
+// this page's localStorage. This module is the page side of that: it asks the
+// worker (through the content script) to save, list, read and delete THIS
+// site's tickets. The worker decides the site from Chrome's sender record, so
+// nothing here can reach another site's tickets.
+//
+// The npm SDK (page mode) never calls the worker: usesTicketStore() is false
+// and every caller keeps using src/storage.ts as before.
+//
+// A short-lived cache of the card list keeps the toolbar badge synchronous.
+// It is refreshed after every save/delete and on demand.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { rpcCall } from "./ext-rpc";
+import { isExtensionMode } from "./ext-transport";
+import type { StoredSession } from "./types";
+
+/** Card data for one saved ticket, as ticket-store.js returns it. */
+export interface TicketMeta {
+  id: string;
+  origin: string;
+  title: string;
+  errorSummary: string;
+  /** The page the bug happened on (environment.url). Absent on tickets saved before it was recorded. */
+  url?: string;
+  createdAt: number;
+  updatedAt: number;
+  savedAt: number;
+  eventsCount: number;
+  shotsCount: number;
+  size: number;
+  screenshotsDropped: boolean;
+  thumbnail: string;
+  /** The GitHub issue filed from Home (written by the worker after Create). */
+  issue?: { url: string; ref: string; at: number };
+}
+
+export type TicketStoreCode =
+  | "bad_origin" | "bad_ticket" | "too_large" | "conflict" | "storage_full"
+  | "write_failed" | "unverified" | "not_found" | "rejected" | "unavailable" | "failed";
+
+export type StoreResult<T> = ({ ok: true } & T) | { ok: false; code: TicketStoreCode | "transport"; error: string };
+
+const RPC_TIMEOUT_MS = 20000;
+
+let _cache: TicketMeta[] | null = null;
+
+/** True when saved tickets go to the extension's store. */
+export function usesTicketStore(): boolean {
+  return isExtensionMode();
+}
+
+async function call<T>(type: string, data?: unknown): Promise<StoreResult<T>> {
+  try {
+    const res = await rpcCall<StoreResult<T> | null>(type, data, RPC_TIMEOUT_MS);
+    if (res && typeof res === "object" && "ok" in res) return res;
+    return { ok: false, code: "transport", error: "No answer from the extension." };
+  } catch (err) {
+    return { ok: false, code: "transport", error: (err as Error)?.message || "No answer from the extension." };
+  }
+}
+
+function emitChanged(): void {
+  try { window.dispatchEvent(new CustomEvent("tracebug:tickets-changed")); } catch {}
+}
+
+/**
+ * Save one ticket. Resolves ok only after the worker has read the ticket back
+ * (ticket-store.js verifies every write), so a caller may show "Saved" on ok.
+ */
+export async function saveTicketToStore(session: StoredSession): Promise<StoreResult<{ meta: TicketMeta }>> {
+  let snapshot: StoredSession;
+  try {
+    snapshot = JSON.parse(JSON.stringify(session));
+  } catch {
+    return { ok: false, code: "bad_ticket", error: "The ticket can't be stored." };
+  }
+  delete (snapshot as { inStore?: boolean }).inStore;
+  const res = await call<{ meta: TicketMeta }>("tb:tickets:save", { ticket: snapshot });
+  if (res.ok) {
+    _cache = upsert(_cache, res.meta);
+    emitChanged();
+  }
+  return res;
+}
+
+/** This site's saved tickets, newest first. Refreshes the cache. */
+export async function listStoredTickets(): Promise<StoreResult<{ tickets: TicketMeta[] }>> {
+  const res = await call<{ tickets: TicketMeta[] }>("tb:tickets:list");
+  if (res.ok) _cache = Array.isArray(res.tickets) ? res.tickets : [];
+  return res;
+}
+
+export async function getStoredTicket(id: string): Promise<StoreResult<{ meta: TicketMeta; ticket: StoredSession }>> {
+  return call<{ meta: TicketMeta; ticket: StoredSession }>("tb:tickets:get", { id });
+}
+
+export async function deleteStoredTicket(id: string): Promise<StoreResult<object>> {
+  const res = await call<object>("tb:tickets:delete", { id });
+  if (res.ok || res.code === "not_found") {
+    if (_cache) _cache = _cache.filter((m) => m.id !== id);
+    emitChanged();
+  }
+  return res;
+}
+
+export async function storedTicketUsage(): Promise<StoreResult<{ count: number; bytes: number }>> {
+  return call<{ count: number; bytes: number }>("tb:tickets:usage");
+}
+
+/** The last list seen, or null before the first one. Synchronous, for badges. */
+export function cachedStoredTickets(): TicketMeta[] | null {
+  return _cache;
+}
+
+/** Tests only. */
+export function resetTicketStoreCacheForTests(): void {
+  _cache = null;
+}
+
+function upsert(list: TicketMeta[] | null, meta: TicketMeta): TicketMeta[] {
+  const rest = (list || []).filter((m) => m.id !== meta.id);
+  return [meta, ...rest].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}

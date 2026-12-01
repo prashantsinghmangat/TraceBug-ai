@@ -123,7 +123,7 @@ export function hasIntegration(provider: TrackerProvider): boolean {
  * body); a restored draft's "No User Interactions" title on a session that has
  * actions gives way to a fresh one. Linear keeps the 1.13 title while frozen.
  */
-function issueTitle(report: BugReport, github = false): string {
+export function issueTitle(report: BugReport, github = false): string {
   let raw = report.title || "Bug report";
   if (!github) return raw.match(/^[🔴🟠🟡🟢]/u) ? raw : `${severityTitlePrefix(report.severity)}${raw}`;
   if (isPlaceholderTitle(raw) && report.sessionSteps && report.sessionSteps.length && report.session) {
@@ -141,7 +141,7 @@ function issueTitle(report: BugReport, github = false): string {
  * one path cannot get out of step with another. GitHub gets ONE footer (U6):
  * the session id with the credit; Linear keeps the 1.13 text while frozen.
  */
-function issueBody(report: BugReport, filedOnGitHub = false): string {
+export function issueBody(report: BugReport, filedOnGitHub = false): string {
   if (!filedOnGitHub) {
     return signIssueBody(generateGitHubIssue(report, { legacyText: true }).replace(/^##\s+[^\n]+\n+/, ""));
   }

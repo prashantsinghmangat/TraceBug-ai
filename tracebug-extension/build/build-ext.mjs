@@ -76,12 +76,15 @@ const SHARED_FILES = [
   "provider-bridge.js",
   "page-support.js",
   "diagnostics.js",
+  "ticket-store.js",
   "tracebug-provider-api.js",
   ...(VIDEO_ON ? RECORDER_FILES : []),
   "popup.js",
   "popup.html",
   "options.js",
   "options.html",
+  "home.html",
+  "tracebug-home.js",
   "tracker-connect.js",
   "integrations-hub.js",
   "integrations-hub.css",
@@ -185,7 +188,7 @@ function firefoxManifest() {
     version,
     // Firefox event pages have no importScripts, so the worker-side scripts
     // are listed ahead of background.js and run in the same global.
-    background: { scripts: ["tracebug-provider-api.js", "provider-bridge.js", "page-support.js", "diagnostics.js", "background.js"] },
+    background: { scripts: ["tracebug-provider-api.js", "provider-bridge.js", "page-support.js", "diagnostics.js", "ticket-store.js", "background.js"] },
     browser_specific_settings: {
       gecko: {
         id: "tracebug@prashantsinghmangat",

@@ -1,0 +1,294 @@
+// ADR 011: saved tickets move to the extension's IndexedDB. Two things must
+// hold before any UI is built on it:
+//   1. a save is verified before it reports ok (ticket-flow invariant 2);
+//   2. a site reaches only its own tickets — it cannot list, read, overwrite
+//      or delete another site's, even by guessing an id (ADR 011 rule 4).
+// The store core runs on the in-memory backend here; the worker's caller
+// checks run against the real background.js in the chrome mock.
+import { describe, it, expect, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createContext, runInContext } from "node:vm";
+import { createChromeMock, loadBackground, type ChromeMock } from "./helpers/chrome-mock";
+
+type Store = {
+  save(origin: string, t: unknown): Promise<any>;
+  list(scope: string | null): Promise<any>;
+  get(id: string, scope: string | null): Promise<any>;
+  remove(id: string, scope: string | null): Promise<any>;
+  usage(scope: string | null): Promise<any>;
+};
+
+function loadStoreModule(): any {
+  const sandbox: Record<string, unknown> = { URL, JSON, Map, Array, Object, Promise, Date, Number, String };
+  sandbox.self = sandbox;
+  const ctx = createContext(sandbox);
+  const file = join(__dirname, "..", "tracebug-extension", "ticket-store.js");
+  runInContext(readFileSync(file, "utf8"), ctx, { filename: "ticket-store.js" });
+  return sandbox.TBTicketStore;
+}
+
+const A = "https://app.example.com";
+const B = "https://shop.example.org";
+
+function ticket(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    sessionId: id, projectId: "p", createdAt: 1, updatedAt: 2,
+    errorMessage: null, errorStack: null, reproSteps: null, errorSummary: "TypeError: x",
+    events: [{ type: "click" }, { type: "route" }], annotations: [], environment: null,
+    screenshots: [{ dataUrl: "data:image/png;base64,AAAA" }], title: "Checkout breaks",
+    ...extra,
+  };
+}
+
+describe("ticket store core", () => {
+  let M: any;
+  let store: Store;
+  beforeEach(() => {
+    M = loadStoreModule();
+    store = M.createTicketStore(M.memoryBackend(), () => 1000);
+  });
+
+  it("saves, verifies and lists card data without the body", async () => {
+    const res = await store.save(A, ticket("t1"));
+    expect(res.ok).toBe(true);
+    expect(res.meta).toMatchObject({ id: "t1", origin: A, title: "Checkout breaks", eventsCount: 2, shotsCount: 1, savedAt: 1000 });
+    expect(res.meta.thumbnail).toBe("data:image/png;base64,AAAA");
+    const listed = await store.list(A);
+    expect(listed.tickets.map((m: any) => m.id)).toEqual(["t1"]);
+    expect(listed.tickets[0].events).toBeUndefined();
+    const got = await store.get("t1", A);
+    expect(got.ticket.saved).toBe(true);
+    expect(got.ticket.events).toHaveLength(2);
+  });
+
+  it("keeps the first savedAt when a ticket is saved again", async () => {
+    await store.save(A, ticket("t1"));
+    const again = await store.save(A, ticket("t1", { updatedAt: 3 }));
+    expect(again.meta.savedAt).toBe(1000);
+    expect(again.meta.updatedAt).toBe(3);
+  });
+
+  it("scopes list, get and delete to the caller's site", async () => {
+    await store.save(A, ticket("a1"));
+    await store.save(B, ticket("b1"));
+    expect((await store.list(A)).tickets.map((m: any) => m.id)).toEqual(["a1"]);
+    // Another site's id looks exactly like a missing one.
+    expect(await store.get("b1", A)).toMatchObject({ ok: false, code: "not_found" });
+    expect(await store.remove("b1", A)).toMatchObject({ ok: false, code: "not_found" });
+    expect((await store.get("b1", B)).ok).toBe(true);
+    // Every site at once (extension pages only, decided by the worker).
+    expect((await store.list(null)).tickets.map((m: any) => m.id).sort()).toEqual(["a1", "b1"]);
+  });
+
+  it("refuses to overwrite another site's ticket with the same id", async () => {
+    await store.save(B, ticket("same", { title: "B's ticket" }));
+    const res = await store.save(A, ticket("same", { title: "hijack" }));
+    expect(res).toMatchObject({ ok: false, code: "conflict" });
+    expect((await store.get("same", B)).ticket.title).toBe("B's ticket");
+  });
+
+  it("rejects bad origins, bad tickets and oversized tickets", async () => {
+    expect((await store.save("null", ticket("x"))).code).toBe("bad_origin");
+    expect((await store.save("https://a.com/path", ticket("x"))).code).toBe("bad_origin");
+    expect((await store.save(A, null)).code).toBe("bad_ticket");
+    expect((await store.save(A, { sessionId: "" })).code).toBe("bad_ticket");
+    expect((await store.save(A, { sessionId: "x".repeat(200) })).code).toBe("bad_ticket");
+    const huge = ticket("big", { description: "x".repeat(M.MAX_TICKET_BYTES / 2 + 10) });
+    expect((await store.save(A, huge)).code).toBe("too_large");
+    expect((await store.list("not an origin")).ok).toBe(false);
+  });
+
+  it("does not report ok when the write did not persist", async () => {
+    const backend = M.memoryBackend();
+    const lossy = { ...backend, put: async () => { /* silently drops the write */ } };
+    const s = M.createTicketStore(lossy, () => 1);
+    expect(await s.save(A, ticket("t1"))).toMatchObject({ ok: false, code: "unverified" });
+  });
+
+  it("reports a full store as storage_full, not as saved", async () => {
+    const backend = M.memoryBackend();
+    const full = { ...backend, put: async () => { const e = new Error("quota"); e.name = "QuotaExceededError"; throw e; } };
+    const s = M.createTicketStore(full, () => 1);
+    expect(await s.save(A, ticket("t1"))).toMatchObject({ ok: false, code: "storage_full" });
+  });
+
+  it("deletes a ticket and its body, and counts usage per site", async () => {
+    await store.save(A, ticket("a1"));
+    await store.save(A, ticket("a2"));
+    await store.save(B, ticket("b1"));
+    const u = await store.usage(A);
+    expect(u.count).toBe(2);
+    expect(u.bytes).toBeGreaterThan(0);
+    expect((await store.remove("a1", A)).ok).toBe(true);
+    expect(await store.get("a1", A)).toMatchObject({ ok: false, code: "not_found" });
+    expect((await store.usage(null)).count).toBe(2);
+  });
+});
+
+describe("worker: who may use the ticket store", () => {
+  let mock: ChromeMock;
+
+  function send(message: Record<string, unknown>, sender: Record<string, unknown>): Promise<any> {
+    return new Promise((resolve) => {
+      mock.chrome.runtime.onMessage.emit(message, { id: mock.chrome.runtime.id, ...sender }, (res: any) => resolve(res));
+    });
+  }
+  const page = (origin: string, extra: Record<string, unknown> = {}) => ({ tab: { id: 3 }, frameId: 0, origin, url: `${origin}/x`, ...extra });
+  const extPage = (file: string) => ({ tab: { id: 9 }, frameId: 0, url: `${mock.chrome.runtime.getURL("")}${file}` });
+
+  beforeEach(() => {
+    mock = createChromeMock();
+    const sb: any = loadBackground(mock);
+    // No IndexedDB in the vm: give the lazily created store the memory backend.
+    sb.TBTicketStore.idbBackend = sb.TBTicketStore.memoryBackend;
+  });
+
+  it("a page saves and lists only its own site's tickets", async () => {
+    expect((await send({ type: "tb:tickets:save", data: { ticket: ticket("a1") } }, page(A))).ok).toBe(true);
+    expect((await send({ type: "tb:tickets:save", data: { ticket: ticket("b1") } }, page(B))).ok).toBe(true);
+    const listA = await send({ type: "tb:tickets:list" }, page(A));
+    expect(listA.tickets.map((m: any) => m.id)).toEqual(["a1"]);
+    expect(listA.tickets[0].origin).toBe(A);
+  });
+
+  it("the origin comes from the sender, not from the message", async () => {
+    await send({ type: "tb:tickets:save", data: { ticket: ticket("b1") } }, page(B));
+    // Site A names site B's origin: ignored, still scoped to A.
+    const res = await send({ type: "tb:tickets:list", data: { origin: B } }, page(A));
+    expect(res.tickets).toEqual([]);
+    expect(await send({ type: "tb:tickets:get", data: { id: "b1", origin: B } }, page(A))).toMatchObject({ ok: false, code: "not_found" });
+  });
+
+  it("an extension page sees every site and can narrow to one", async () => {
+    await send({ type: "tb:tickets:save", data: { ticket: ticket("a1") } }, page(A));
+    await send({ type: "tb:tickets:save", data: { ticket: ticket("b1") } }, page(B));
+    const all = await send({ type: "tb:tickets:list" }, extPage("home.html"));
+    expect(all.tickets.map((m: any) => m.id).sort()).toEqual(["a1", "b1"]);
+    const onlyB = await send({ type: "tb:tickets:list", data: { origin: B } }, extPage("home.html"));
+    expect(onlyB.tickets.map((m: any) => m.id)).toEqual(["b1"]);
+    expect((await send({ type: "tb:tickets:delete", data: { id: "a1" } }, extPage("home.html"))).ok).toBe(true);
+  });
+
+  it("rejects iframes, unknown extension pages, other extensions and non-web pages", async () => {
+    const save = { type: "tb:tickets:save", data: { ticket: ticket("x") } };
+    expect((await send(save, page(A, { frameId: 2 }))).code).toBe("rejected");
+    expect((await send({ type: "tb:tickets:list" }, extPage("offscreen.html"))).code).toBe("rejected");
+    expect((await send(save, page("file://", { origin: "null", url: "file:///C:/x.html" }))).code).toBe("rejected");
+    const other = await new Promise<any>((resolve) => mock.chrome.runtime.onMessage.emit(
+      { type: "tb:tickets:list" }, { id: "another-extension", ...page(A) }, (r: any) => resolve(r)));
+    expect(other.code).toBe("rejected");
+    // Extension pages don't save through this verb (tickets are saved by the page).
+    expect((await send(save, extPage("home.html"))).code).toBe("rejected");
+  });
+});
+
+describe("Home: file a saved ticket as a GitHub issue (Phase 4)", () => {
+  let mock: ChromeMock;
+  let sb: any;
+
+  function send(message: Record<string, unknown>, sender: Record<string, unknown>): Promise<any> {
+    return new Promise((resolve) => {
+      mock.chrome.runtime.onMessage.emit(message, { id: mock.chrome.runtime.id, ...sender }, (res: any) => resolve(res));
+    });
+  }
+  const page = (origin: string) => ({ tab: { id: 3 }, frameId: 0, origin, url: `${origin}/x` });
+  const extPage = (file: string) => ({ tab: { id: 9 }, frameId: 0, url: `${mock.chrome.runtime.getURL("")}${file}` });
+  const payload = { title: "Checkout breaks", body: "## Steps\n1. Click Pay" };
+  const create = (extra: Record<string, unknown> = {}) => ({ type: "tb:home:create-issue", data: { ticketId: "a1", payload, ...extra } });
+
+  beforeEach(async () => {
+    mock = createChromeMock({ local: { tb_integrations_v1: { github: { token: "ghp_test" } } } });
+    sb = loadBackground(mock);
+    sb.TBTicketStore.idbBackend = sb.TBTicketStore.memoryBackend;
+    await send({ type: "tb:tickets:save", data: { ticket: ticket("a1") } }, page(A));
+  });
+
+  it("is accepted only from home.html", async () => {
+    expect((await send(create(), page(A))).code).toBe("rejected");
+    expect((await send(create(), extPage("player.html"))).code).toBe("rejected");
+    expect((await send(create(), { ...extPage("home.html"), frameId: 1 })).code).toBe("rejected");
+  });
+
+  it("queues the ticket's issue for the confirm window, tied to the ticket", async () => {
+    const res = await send(create(), extPage("home.html"));
+    expect(res).toMatchObject({ ok: true, pending: true });
+    const pending = Object.values(mock.sessionStore.tb_pending_sends_v1 as Record<string, any>);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ kind: "tracker", target: "github", origin: A, tabId: 9, ticketId: "a1", mode: "window" });
+    expect(pending[0].payload).toEqual(payload);
+  });
+
+  it("refuses an unknown ticket, a bad payload and a missing connection", async () => {
+    expect((await send(create({ ticketId: "nope" }), extPage("home.html"))).code).toBe("not_found");
+    expect((await send(create({ payload: { title: "x", body: "y", repo: "o/r" } }), extPage("home.html"))).code).toBe("bad_payload");
+    mock.localStore.tb_integrations_v1 = {};
+    sb.connectableTrackers = () => ({});
+    expect((await send(create(), extPage("home.html"))).code).toBe("not_connected");
+  });
+
+  it("writes the created issue onto the ticket, and a re-save keeps it", async () => {
+    await sb.noteIssueOnTicket({ ticketId: "a1", target: "github" }, { url: "https://github.com/o/r/issues/12", ref: "#12" });
+    let list = await send({ type: "tb:tickets:list" }, extPage("home.html"));
+    expect(list.tickets[0].issue).toMatchObject({ url: "https://github.com/o/r/issues/12", ref: "#12" });
+    await send({ type: "tb:tickets:save", data: { ticket: ticket("a1", { updatedAt: 5 }) } }, page(A));
+    list = await send({ type: "tb:tickets:list" }, extPage("home.html"));
+    expect(list.tickets[0].issue.ref).toBe("#12");
+    // Only GitHub links, only GitHub sends.
+    expect((await sb.ticketStore().setIssue("a1", { url: "https://evil.test/x" })).code).toBe("bad_issue");
+    await sb.noteIssueOnTicket({ ticketId: "a1", target: "linear" }, { url: "https://github.com/o/r/issues/99", ref: "#99" });
+    list = await send({ type: "tb:tickets:list" }, extPage("home.html"));
+    expect(list.tickets[0].issue.ref).toBe("#12");
+  });
+});
+
+describe("worker: Site Audits log (Phase 5)", () => {
+  let mock: ChromeMock;
+  function send(message: Record<string, unknown>, sender: Record<string, unknown>): Promise<any> {
+    return new Promise((resolve) => {
+      mock.chrome.runtime.onMessage.emit(message, { id: mock.chrome.runtime.id, ...sender }, (res: any) => resolve(res));
+    });
+  }
+  const page = (origin: string, extra: Record<string, unknown> = {}) => ({ tab: { id: 3 }, frameId: 0, origin, url: `${origin}/x`, ...extra });
+  const extPage = (file: string) => ({ tab: { id: 9 }, frameId: 0, url: `${mock.chrome.runtime.getURL("")}${file}` });
+  const summary = (id: string, extra: Record<string, unknown> = {}) => ({
+    id, url: `${A}/cart`, scan: "full", scannedAt: 1000, overall: 80, categories: { seo: 90, bogus: 5 },
+    counts: { critical: 1, serious: 0, moderate: 0, minor: 3 }, truncated: 0, ...extra,
+  });
+  const record = (s: unknown, sender = page(A)) => send({ type: "tb:audits:record", data: { summary: s } }, sender);
+
+  beforeEach(() => {
+    mock = createChromeMock();
+    loadBackground(mock);
+  });
+
+  it("a page adds its own audit; Home lists it with the sender's origin", async () => {
+    expect((await record(summary("r1", { origin: B, evil: "x" }))).ok).toBe(true);
+    const res = await send({ type: "tb:audits:list" }, extPage("home.html"));
+    expect(res.audits).toHaveLength(1);
+    expect(res.audits[0]).toEqual({
+      id: "r1", origin: A, url: `${A}/cart`, scan: "full", scannedAt: 1000, overall: 80,
+      categories: { seo: 90 }, counts: { critical: 1, serious: 0, moderate: 0, minor: 3 }, truncated: 0,
+    });
+  });
+
+  it("refuses another site's URL, a page listing or deleting, and extension pages adding", async () => {
+    expect((await record(summary("r1", { url: `${B}/x` }))).code).toBe("bad_summary");
+    expect((await record("nope")).code).toBe("bad_summary");
+    expect((await send({ type: "tb:audits:list" }, page(A))).code).toBe("rejected");
+    expect((await send({ type: "tb:audits:delete", data: { id: "r1" } }, page(A))).code).toBe("rejected");
+    expect((await record(summary("r1"), extPage("home.html"))).code).toBe("rejected");
+    expect((await record(summary("r1"), page(A, { frameId: 1 }))).code).toBe("rejected");
+  });
+
+  it("keeps the newest 50, replaces a re-sent id, and deletes", async () => {
+    await Promise.all(Array.from({ length: 55 }, (_, i) => record(summary(`r${i}`, { scannedAt: 1000 + i }))));
+    await record(summary("r54", { scannedAt: 9999, overall: 10 }));
+    const res = await send({ type: "tb:audits:list" }, extPage("home.html"));
+    expect(res.audits).toHaveLength(50);
+    expect(res.audits[0]).toMatchObject({ id: "r54", overall: 10 });
+    expect(res.audits.map((a: any) => a.id)).not.toContain("r0");
+    expect((await send({ type: "tb:audits:delete", data: { id: "r54" } }, extPage("home.html"))).ok).toBe(true);
+    expect((await send({ type: "tb:audits:list" }, extPage("home.html"))).audits).toHaveLength(49);
+  });
+});

@@ -288,6 +288,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     themeBtn.innerHTML = themeIcon(next);
   });
 
+  // Home (ADR 011): every saved ticket from every site.
+  document.getElementById("homeBtn")?.addEventListener("click", () => {
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html") }); } catch {}
+    window.close();
+  });
+
+  // Share TraceBug (ADR 011, Phase 6): Home's Share section, in a tab.
+  document.getElementById("shareLink")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html#share") }); } catch {}
+    window.close();
+  });
+
   // Settings (trackers, AI key, redaction…) — the popup was the one surface
   // with no route there except right-click → Options.
   document.getElementById("settingsBtn")?.addEventListener("click", () => {
@@ -1194,6 +1207,16 @@ function showMicNotice(err) {
 // your screen" would be false for every single person who reads it.
 const WHATS_NEW_KEY = "tb_whats_new";
 const WHATS_NEW = {
+  // Shown to people updating from 1.13 or 1.14 (1.14.0 shipped without a card,
+  // so its headline, GitHub issues, rides along in the last line).
+  "2.0.0": {
+    label: "New in 2.0.0",
+    lines: [
+      "Home: every ticket you saved, from every site, in one place (the house icon above)",
+      "Open a ticket for its console, network and actions, or hand it to your AI agent",
+      "Create GitHub issues from Home, and Inspect names the React component and file",
+    ],
+  },
   "1.13.0": {
     label: "New in 1.13.0",
     lines: [

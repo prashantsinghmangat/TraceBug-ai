@@ -88,7 +88,7 @@ the same step.
   confirm-send, create-issue, offscreen; player stays dark; in-page ticket `--tb-*` mirrors it by hand in `src/theme.ts` + `tracebug-injected-styles.css`, and the export `src/exporters/html-template.ts` `REPLAY_CSS`, kept equal by `tests/theme-parity.test.ts`). **Settings (S1
   "Sidebar sections", 2026-11-24):** `options.html` sidebar `.nav-item[data-section]` + one `.section` at a time
   (`options.js` `sectionOf`/`showSection`, hash: `#integrations` `#ai` `#recording` (`#mic` too) `#privacy`
-  `#account` `#help`). Integrations: `#connectedList` rows `.tracker-acct[data-tracker]` (`.acct-line`,
+  `#help`; `#account` → Home). Integrations: `#connectedList` rows `.tracker-acct[data-tracker]` (`.acct-line`,
   `.acct-default`, `.acct-status`, state word `#ghPill`/`#lnPill`, ⋯ `.menu-btn` + `.menu` with `.acct-reconnect`
   `.acct-manage` `.acct-to-token` `.acct-switch` `.acct-disconnect`), Slack `#slRow`; `#addCard` `.add-tile`
   `.tile-connect`; `layoutIntegrations` (rows vs tiles, `#navIntCount`). `<dialog id="connectDialog">` with `.pane`s
@@ -159,6 +159,9 @@ the same step.
 | `TB_DISABLE_TAB` | in-page toolbar ✕ | `background.js` ~L1016 |
 | `TB_OPEN_OPTIONS` | popup, in-page pointers | `background.js` ~L1075 |
 | `tb:rec:*` | page SDK ↔ offscreen | `background.js` ~L1222 relay; `started` ~L1131, `persist` ~L1149, `handleRecordingMessage` (start/stop side effects) ~L1380 |
+| `tb:tickets:*` | page SDK (own site) · Home/player/options (all sites) | `background.js` `handleTicketMessage` ~L3349 → `ticket-store.js` |
+| `tb:audits:record` · `tb:audits:list`/`delete` | page SDK via content-script relay (own site, add only) · Home/player/options | `background.js` `handleAuditLogMessage` |
+| `tb:home:create-issue` | `home.html` only | `background.js` `homeCreateIssue` ~L3263 → `queueConfirmation` (confirm window) |
 | `tb:provider:send`, `tb:llm:analyze` | page SDK | `background.js` ~L1228 → `provider-bridge.js` → `tracebug-provider-api.js` |
 | `tb:confirm:get`, `tb:confirm:decide` | `confirm-send.html` | `background.js` ~L1236, ~L1249 |
 | Attachments (Linear, step 4): page `quick-bug.ts` `_trackerAttachments` → `ext-rpc` `sendTrackerViaBridge(…, attachments)` → content-script `rebuildProviderPayload` → bridge `validateAttachments` → worker keeps bytes in `chrome.storage.local` `tb_send_attach_<id>` (deleted by `dropPending`) → `trackers.ts` `uploadLinearFiles` (origin allowlist `LINEAR_UPLOAD_ORIGINS`, empty until confirmed) + `linearDescription` | — | `background.js` `loadAttachments` / `createViaAdapter` |
@@ -176,6 +179,7 @@ the same step.
   `tb_integrations_v1`, `tb_ai_config_v1`, `tb_tracker_auth_v1` (OAuth tokens, ADR 010) (**the secrets**) ·
   `tb_tracker_prefs_v1` (last repo/team + its name + fields per tracker) · `tb_tracker_default_v1` (hub default tracker) · `tb_llm_sites_v1` ·
   `tb_send_payload_*` (confirm-send, large payloads) · `tb_rec_meta_v2`, `tb_rec_data_v2` ·
+  `tb_audit_log_v1` (Home's Site Audits log, newest 50 summaries, Phase 5) · `tb_home_checklist_v1` (Home's getting-started flags) ·
   `tb_audit_gate_v1` (Site Audit gate, ADR 009: `audits`, `account`, `graceUntil`; `background.js` `auditPermit` ← `TB_AUDIT_PERMIT`
   ← content-script `tracebug-audit-permit-request` ← panel `auditPermit()`; sign-in `signin.html`/`signin.js` → `/api/ext/otp/*`; popup account menu `popup.js` `initAccount`; welcome card
   `welcome.js` `initAccountCard`, `tb_welcome_signin_skipped`) ·
@@ -186,6 +190,45 @@ the same step.
   (`tb_host_perm_declined` removed in 1.11.2, T-13 — the popup's cross-site opt-in row is gone.)
 - **`chrome.storage.session`**: `tb_sw_state_v1` — worker state, awaited via `_hydrated`; `tb_device_flow_v1` —
   device-flow code between polls (ADR 010); `tb_pending_sends_v1`, `tb_llm_rates_v1` (confirm-send).
+- **Extension IndexedDB `tracebug-tickets`** (ADR 011, v2.0): stores `ticket_meta` (card data, index `origin`) +
+  `ticket_body` (full StoredSession). `tracebug-extension/ticket-store.js` (`TBTicketStore`: core + `idbBackend`/`memoryBackend`);
+  worker `handleTicketMessage` ~L3267 (`tb:tickets:save|list|get|delete|usage`; page = own origin via `senderOrigin`,
+  extension pages `TICKET_UI_PAGES` = every site). Page side `src/ticket-store-client.ts` (rpc via content-script `relayTicketRequest`, `TICKET_RPC_TYPES`); Save
+  `quick-bug.ts` `_saveTicketViaStore`; popover `compact-toolbar.ts` `_savedTicketCards`; `storage.ts` `markSessionInStore`,
+  `adoptStoredSession` (`inStore` working copies); migration of page-saved tickets `src/ticket-migration.ts`
+  `migrateSavedTicketsToStore` (run on toolbar mount). Tests `tests/ticket-store.test.ts`, `ticket-store-client.test.ts`, `ticket-migration.test.ts`;
+  real extension `e2e/ext-ticket-store.e2e.mjs` (gate `e2e:tickets`; swaps worker `handleTicketMessage` to fake failures).
+- **Home page** (ADR 011, v2.0): `tracebug-extension/home.html` + generated `tracebug-home.js` (tsup entry `src/home/index.ts`;
+  never edit the built file). `src/home/model.ts` (filters/search/sort/routes, pure), `src/home/app.ts` (render, `tb:tickets:*`
+  from an extension page = every site; `#capture/<id>` detail; export via `buildReport` + `exportSessionAsHtml`). Ways in:
+  popup `#homeBtn`; popover `[data-tracebug="open-home"]` → page event `tracebug-open-home` → content script → worker
+  `TB_OPEN_HOME` (tabs.create). Tests `tests/home-model.test.ts`, e2e `e2e/ext-home.e2e.mjs` (gate `e2e:home`).
+  **Detail tabs (Phase 4):** `src/home/detail.ts` (pure: `consoleRows`/`networkRows`/`actionRows` + filters, `agentPrompt`,
+  `firstShotAttachment`, `issueLink` = github.com only); route `#capture/<id>/<tab>` (`model.ts` `parseRoute`/`captureHash`;
+  tab switch = `history.replaceState`, no reload). `app.ts` `renderCapture` → `selectTab`/`renderTab` (WAI-ARIA tabs,
+  roving tabindex), `copyForAgent` (`generateAIPrompt`), `createIssue` (`issueTitle`/`issueBody` exported from
+  `tracker-client.ts`) → worker `tb:home:create-issue` `homeCreateIssue` (home.html only; ticket must exist; payload
+  validated + capped; `queueConfirmation` with `ticketId`, window mode) → after Create `noteIssueOnTicket` →
+  `ticket-store.js` `setIssue` (meta `issue`, kept on re-save). MCP setup per agent: `src/exporters/agent-setup.ts`
+  `MCP_SETUP` (shared with quick-bug's hand-off card). Tests `tests/home-detail.test.ts`, `ticket-store.test.ts`.
+  **Sections (Phase 5):** routes `#audits` `#connections` `#usage` `#account` (`model.ts` `SECTION_VIEWS`); render in
+  `src/home/sections.ts`, pure helpers `sections-model.ts` (allowance text, audit place/findings/bands, room/storage math);
+  shared DOM `src/home/dom.ts` (`send`, `ask`, `h`, `announce`, `twoClick`, `copyRow`). Audit log: page
+  `src/audit/index.ts` `logAuditSummary` (`src/audit/summary.ts` `summarizeAudit`, no finding text) → relay
+  `tb:audits:record` → worker `handleAuditLogMessage`/`cleanAuditSummary` (origin from sender, URL must match it,
+  newest 50, serialized) → `chrome.storage.local` `tb_audit_log_v1`; Home `tb:audits:list`/`delete`. Connections mounts
+  `integrations-hub.js` (popup mode; sign-in hands off to `options.html#integrations:connect=…`); `home.html` is in
+  `provider-bridge.js` `TRACKER_UI_PAGES`. Account/allowance from `TB_AUDIT_PERMIT` + `tb_audit_gate_v1`; sign-in stays on
+  `signin.html`. Tests `tests/home-sections.test.ts`, `ticket-store.test.ts` (audit log).
+  **Share + checklist (Phase 6):** `src/home/share.ts` (pure: `shareUrl` per channel, `shareLink` `?ref=home-share&utm_source=`,
+  `checklistSteps`/`showChecklist`); `sections.ts` `renderShare`, `renderChecklist` (sidebar `#checklist`; flags
+  `chrome.storage.local` `tb_home_checklist_v1` {agentCopied, shared, dismissed} via `setChecklistFlag`; GitHub from
+  `tb:tracker:status` summary; audits from `TB_AUDIT_PERMIT`). Popup footer `#shareLink` → `home.html#share`; welcome
+  footer `#openHome`. **Settings shell:** `options.html` sidebar has a Home nav (`[data-home-link]`) above its own;
+  Account section removed, `options.js` `followAccountMove` sends `#account` to `home.html#account`. Test `tests/home-share.test.ts`.
+  **Phase 7 pass:** `e2e/ext-home-a11y.e2e.mjs` (gate `e2e:home-a11y`): packages carry everything home.html loads; axe
+  WCAG 2.1 AA on every Home view + ticket tabs + Settings, light and dark; focus ring on every Tab stop; 375 px; then
+  home.html in Playwright **Firefox** as a page with `chrome.*` stubbed (`STUB`), every view + 375 px + dark + no errors.
 - **`chrome.storage.sync`**: `tracebug_redact` only — redaction rules.
 - **Legacy, migrated and deleted on sight** (`secret-migration.js`): page `tracebug_integrations`,
   `tracebug_ai_config`, `tracebug_ai_key`.
