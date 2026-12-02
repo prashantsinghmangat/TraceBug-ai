@@ -25804,7 +25804,8 @@ ${(req.response || "").replace(/```/g, "` ` `")}
   });
 
   // src/jira-issue.ts
-  function generateJiraTicket(report) {
+  function generateJiraTicket(report, opts = {}) {
+    const filed = !!opts.filed;
     const env = report.environment;
     const priority = determinePriority(report);
     const labels = ["tracebug", "bug"];
@@ -25941,7 +25942,8 @@ Application throws error:
       const filename = `tracebug-recording-${stamp}.${ext}`;
       desc += `h3. Screen Recording
 `;
-      desc += `_Attach the downloaded recording: {{${filename}}} (${formatJiraVideoMeta(v2)})_
+      desc += filed ? `_A recording was made (${formatJiraVideoMeta(v2)}). It stays in TraceBug: download it from the ticket to attach it._
+` : `_Attach the downloaded recording: {{${filename}}} (${formatJiraVideoMeta(v2)})_
 `;
       if (v2.comments.length > 0) {
         desc += `*Timestamped comments:*
@@ -25957,7 +25959,7 @@ Application throws error:
     if (report.screenshots.length > 0) {
       desc += `h3. Screenshots
 `;
-      desc += `_Attach the downloaded screenshot files:_
+      if (!filed) desc += `_Attach the downloaded screenshot files:_
 `;
       for (const ss of report.screenshots) {
         desc += `* !${ss.filename}|thumbnail!
@@ -25992,7 +25994,9 @@ Application throws error:
     desc += `* *URL:* ${env.url}
 
 `;
-    desc += `----
+    desc += opts.footer === false ? `----
+_Session: ${report.session.sessionId.slice(0, 8)}_
+` : `----
 _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-first bug reports \xB7 Session: ${report.session.sessionId.slice(0, 8)}_
 `;
     return {
@@ -26927,6 +26931,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
       github: !!status.github,
       linear: !!status.linear,
       slack: !!status.slack,
+      jira: !!status.jira,
       ai: !!status.ai,
       // Only a known id survives: anything else is "no default".
       defaultTracker: DEFAULT_TRACKERS.includes(status.defaultTracker) ? status.defaultTracker : null,
@@ -26979,8 +26984,8 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
     "src/ext-transport.ts"() {
       "use strict";
       _mode2 = "page";
-      EMPTY = { github: false, linear: false, slack: false, ai: false, defaultTracker: null, trackerAttention: false, trackerConnected: false };
-      DEFAULT_TRACKERS = ["github", "linear", "slack"];
+      EMPTY = { github: false, linear: false, slack: false, jira: false, ai: false, defaultTracker: null, trackerAttention: false, trackerConnected: false };
+      DEFAULT_TRACKERS = ["github", "linear", "slack", "jira"];
       _status = { ...EMPTY };
       _statusListeners = /* @__PURE__ */ new Set();
       _hostAccess = void 0;
@@ -33078,7 +33083,7 @@ body{margin:0;background:#fff;color:#111113;font:14px/1.6 ui-sans-serif,system-u
   function capProviderBody(provider, text) {
     var _a2;
     const limit = (_a2 = PROVIDER_BODY_LIMITS[provider]) != null ? _a2 : PROVIDER_BODY_LIMITS.github;
-    const label = provider === "github" ? "GitHub" : provider === "linear" ? "Linear" : "Slack";
+    const label = provider === "github" ? "GitHub" : provider === "linear" ? "Linear" : provider === "jira" ? "Jira" : "Slack";
     const body = typeof text === "string" ? text : String(text != null ? text : "");
     if (body.length <= limit) return { text: body, limit };
     const notice = "\n\n---\n**Cut off here by TraceBug** \u2014 this report is longer than " + label + " accepts (" + withCommas(limit) + " characters). The rest is in the full TraceBug report: export the .html from the ticket and attach it.";
@@ -33411,7 +33416,8 @@ body{margin:0;background:#fff;color:#111113;font:14px/1.6 ui-sans-serif,system-u
       PROVIDER_BODY_LIMITS = {
         github: 65536,
         slack: 4e4,
-        linear: 65536
+        linear: 65536,
+        jira: 32767
       };
       CUT_LOOKBACK = 1e3;
       FENCE_RESERVE = 4;
@@ -33933,6 +33939,8 @@ _Reported via [TraceBug](https://github.com/prashantsinghmangat/tracebug-ai)_`;
           return s2.linear;
         case "slack":
           return s2.slack;
+        case "jira":
+          return s2.jira;
         default:
           return false;
       }
@@ -33971,6 +33979,9 @@ _Reported via [TraceBug](https://github.com/prashantsinghmangat/tracebug-ai)_`;
 
 ${issueFooterMarkdown(report.session.sessionId)}`;
   }
+  function jiraIssueWiki(report) {
+    return generateJiraTicket(report, { filed: true, footer: issueSignatureEnabled() }).description;
+  }
   function slackText(report) {
     return signSlackPost(generateSlackPost(report));
   }
@@ -33989,7 +34000,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       if (!hasIntegration(provider)) {
         throw new Error(`${TRACKER_LABELS[provider] || provider} is not configured \u2014 open TraceBug settings.`);
       }
-      const content = provider === "slack" ? { text: slackText(report) } : { title: issueTitle(report, provider === "github"), body: issueBody(report, provider === "github") };
+      const content = provider === "slack" ? { text: slackText(report) } : { title: issueTitle(report, provider !== "linear"), body: issueBody(report, provider !== "linear"), wiki: jiraIssueWiki(report) };
       return sendTrackerViaBridge(provider, content, provider === "slack" ? void 0 : attachments);
     }
     const c2 = getIntegrationsConfig();
@@ -34003,6 +34014,8 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       case "slack":
         if (!((_e = c2.slack) == null ? void 0 : _e.webhookUrl)) throw new Error("Slack is not configured.");
         return sendSlackMessage(report, c2.slack, signal);
+      case "jira":
+        throw new Error("Send to Jira works in the TraceBug extension. Use Copy for Jira here.");
       default:
         throw new Error(`Unknown provider: ${provider}`);
     }
@@ -34012,6 +34025,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     "src/integrations/tracker-client.ts"() {
       "use strict";
       init_github_issue();
+      init_jira_issue();
       init_slack_export();
       init_issue_signature();
       init_title_generator();
@@ -34022,7 +34036,8 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       TRACKER_LABELS = {
         github: "GitHub",
         linear: "Linear",
-        slack: "Slack"
+        slack: "Slack",
+        jira: "Jira"
       };
       STORAGE_KEY2 = "tracebug_integrations";
     }
@@ -34048,6 +34063,11 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
           name: "Linear",
           color: "#5E6AD2",
           svg: '<path fill="#5E6AD2" d="M1.2 13.9a11 11 0 0 0 8.9 8.9L1.2 13.9Zm-.2-3 12.1 12.1c.9-.1 1.8-.3 2.6-.6L1.6 8.3c-.3.8-.5 1.7-.6 2.6Zm1.4-4.3 15 15c.7-.4 1.3-.9 1.9-1.4L3.8 4.7c-.5.6-1 1.2-1.4 1.9ZM5.3 3.4A11 11 0 1 1 20.6 18.7L5.3 3.4Z"/>'
+        },
+        jira: {
+          name: "Jira",
+          color: "#2684FF",
+          svg: '<path fill="#2684FF" d="M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005Zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001ZM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z"/>'
         },
         slack: {
           name: "Slack",
@@ -34085,6 +34105,9 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
   function _linearButtonLabel() {
     return hasIntegration("linear") ? "Send to Linear" : "Open in Linear";
   }
+  function _jiraSendable() {
+    return isExtensionMode() && hasIntegration("jira");
+  }
   function _slackButtonLabel() {
     return hasIntegration("slack") ? "Send to Slack" : "Copy Slack Message";
   }
@@ -34094,7 +34117,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     return d && hasIntegration(d) ? d : "github";
   }
   function _sendButtonHtml(target, primary, extra = {}) {
-    var _a2, _b, _c;
+    var _a2, _b, _c, _d;
     const cls = primary ? `tb-qb-btn tb-qb-btn-primary` : `tb-qb-more-item`;
     const role = primary ? "" : ` role="menuitem"`;
     const attrs = extra.attrs ? " " + extra.attrs : "";
@@ -34104,12 +34127,14 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       return `<button data-action="${action}" class="${cls}"${role}${attrs} title="${title}">${(_a2 = extra.inner) != null ? _a2 : `${brandLogo("github", 14)} ${_githubButtonLabel()}`}</button>`;
     }
     if (target === "linear") return `<button data-action="linear" class="${cls}"${role}${attrs}>${(_b = extra.inner) != null ? _b : `${brandLogo("linear", 14)} ${_linearButtonLabel()}`}</button>`;
-    return `<button data-action="slack" class="${cls}"${role}${attrs}>${(_c = extra.inner) != null ? _c : `${brandLogo("slack", 14)} ${_slackButtonLabel()}`}</button>`;
+    if (target === "jira") return `<button data-action="jira-send" class="${cls}"${role}${attrs} title="File a Jira issue with your connected Jira site">${(_c = extra.inner) != null ? _c : `${brandLogo("jira", 14)} Send to Jira`}</button>`;
+    return `<button data-action="slack" class="${cls}"${role}${attrs}>${(_d = extra.inner) != null ? _d : `${brandLogo("slack", 14)} ${_slackButtonLabel()}`}</button>`;
   }
   function _panelTarget(primary) {
-    if ((primary === "github" || primary === "linear") && hasIntegration(primary)) return primary;
+    if ((primary === "github" || primary === "linear" || primary === "jira") && hasIntegration(primary)) return primary;
     if (hasIntegration("github")) return "github";
     if (hasIntegration("linear")) return "linear";
+    if (hasIntegration("jira")) return "jira";
     return null;
   }
   function _primarySendHtml() {
@@ -34123,7 +34148,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     const s2 = getIntegrationStatus();
     const tip = !s2.trackerConnected ? "No tracker connected \xB7 connect one" : `${TRACKER_LABELS[panel]} \xB7 ${s2.trackerAttention ? "a connection needs attention" : "connected"}`;
     const dot = s2.trackerAttention ? `<span class="tb-qb-status-dot" aria-hidden="true"></span>` : "";
-    const attrs = `data-tb-split-main data-target="${panel}" aria-keyshortcuts="Alt+ArrowDown"` + (target === "github" || target === "linear" || !s2.trackerConnected ? ` aria-haspopup="dialog" aria-expanded="false"` : "");
+    const attrs = `data-tb-split-main data-target="${panel}" aria-keyshortcuts="Alt+ArrowDown"` + (target === "github" || target === "linear" || target === "jira" || !s2.trackerConnected ? ` aria-haspopup="dialog" aria-expanded="false"` : "");
     const main = s2.trackerConnected ? _sendButtonHtml(target, true, { attrs }) : _sendButtonHtml(panel, true, {
       attrs,
       inner: `${_ic("plug")} Connect a tracker`
@@ -34692,8 +34717,8 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
             <button data-action="export-ai-html" class="tb-qb-more-item" role="menuitem" title="Save a tiny text-only .html bug report \u2014 small enough to upload straight into a chat (Claude / ChatGPT), no MCP needed">${_ic("sparkles")} AI report (.html) \u2014 for chat</button>
             ${screenshots2.length ? `<button data-action="download-screenshots" class="tb-qb-more-item" role="menuitem" title="Download the screenshot${screenshots2.length === 1 ? "" : "s"} as image file${screenshots2.length === 1 ? "" : "s"} to attach next to the report">${_ic("image")} Download screenshot${screenshots2.length === 1 ? "" : "s"}</button>` : ""}
             ${_githubRepo ? `<button data-action="github" class="tb-qb-more-item" role="menuitem">${_ic("copy")} Copy GitHub markdown</button>` : ""}
-            ${["github", "linear", "slack"].filter((t2) => t2 !== _primaryTarget()).map((t2) => _sendButtonHtml(t2, false)).join("")}
-            <button data-action="jira" class="tb-qb-more-item" role="menuitem" title="Copies the report as Jira markup for you to paste \u2014 TraceBug cannot file into Jira (its API is CORS-blocked for browsers)">${_ic("ticket")} Copy for Jira</button>
+            ${(_jiraSendable() ? ["github", "linear", "slack", "jira"] : ["github", "linear", "slack"]).filter((t2) => t2 !== _primaryTarget()).map((t2) => _sendButtonHtml(t2, false)).join("")}
+            <button data-action="jira" class="tb-qb-more-item" role="menuitem" title="Copies the report as Jira markup for you to paste. To file it in Jira directly, connect Jira in TraceBug settings.">${_ic("ticket")} Copy for Jira</button>
             <button data-action="integrations-configure" class="tb-qb-more-item" role="menuitem">${_ic("settings")} Configure integrations\u2026</button>
             <!-- The one promotional thing in an export, and therefore the one
                  thing that has to be removable before the file is sent on. -->
@@ -35602,6 +35627,15 @@ ${report.steps}` : userDesc : void 0,
         showToast("Failed to open Linear", root2);
       }
     };
+    const jiraHandler = async () => {
+      const { title, description } = getFilingDraft();
+      const r2 = _reportFromDraft(title, description);
+      if (!r2) {
+        showToast("Nothing captured yet \u2014 take a screenshot or record first", root2);
+        return;
+      }
+      await _fileViaTracker("jira", r2, root2, screenshots2, close);
+    };
     const slackHandler = async () => {
       const { title, description } = getFilingDraft();
       const r2 = _reportFromDraft(title, description);
@@ -35617,13 +35651,14 @@ ${report.steps}` : userDesc : void 0,
     };
     modal.addEventListener("click", (e2) => {
       var _a3, _b2;
-      const btn = (_b2 = (_a3 = e2.target).closest) == null ? void 0 : _b2.call(_a3, '[data-action="open-github"], [data-action="linear"], [data-action="slack"]');
+      const btn = (_b2 = (_a3 = e2.target).closest) == null ? void 0 : _b2.call(_a3, '[data-action="open-github"], [data-action="linear"], [data-action="jira-send"], [data-action="slack"]');
       if (!btn || !modal.contains(btn)) return;
       const action = btn.getAttribute("data-action");
       if (action !== "slack" && _showDockedPanel()) return;
       if (action === "open-github") {
         if (_githubConfigured()) void openGhHandler();
       } else if (action === "linear") void linearHandler();
+      else if (action === "jira-send") void jiraHandler();
       else void slackHandler();
     });
     const offStatus = onIntegrationStatusChange(() => {
@@ -36185,7 +36220,7 @@ ${report.steps}`;
   function _wireSendSplit(modal) {
     modal.addEventListener("click", (e2) => {
       var _a2, _b;
-      const btn = (_b = (_a2 = e2.target).closest) == null ? void 0 : _b.call(_a2, '[data-action="open-github"], [data-action="linear"], [data-action="slack"]');
+      const btn = (_b = (_a2 = e2.target).closest) == null ? void 0 : _b.call(_a2, '[data-action="open-github"], [data-action="linear"], [data-action="jira-send"], [data-action="slack"]');
       if (btn && e2.isTrusted) _panelHintHost(modal).dataset.tbPanelFocus = "create";
     }, true);
     modal.addEventListener("keydown", (e2) => {
@@ -36239,7 +36274,7 @@ ${report.steps}`;
     var _a2;
     if (_showDockedPanel()) return;
     const target = (_a2 = modal.querySelector("[data-tb-split-main]")) == null ? void 0 : _a2.dataset.target;
-    const btn = target === "github" ? modal.querySelector('[data-action="open-github"]') : target === "linear" ? modal.querySelector('[data-action="linear"]') : null;
+    const btn = target === "github" ? modal.querySelector('[data-action="open-github"]') : target === "linear" ? modal.querySelector('[data-action="linear"]') : target === "jira" ? modal.querySelector('[data-action="jira-send"]') : null;
     if (!btn) return;
     _panelHintHost(modal).dataset.tbPanelFocus = focus;
     btn.click();
@@ -36247,7 +36282,7 @@ ${report.steps}`;
   async function _fileViaTracker(provider, report, root2, screenshots2, close) {
     if (!isExtensionMode()) showToast(`Creating ${TRACKER_LABELS[provider]}\u2026`, root2);
     try {
-      const attachments = !isExtensionMode() ? void 0 : provider === "linear" ? await _trackerAttachments(report, screenshots2) : provider === "github" ? await _githubPanelFiles(screenshots2) : void 0;
+      const attachments = !isExtensionMode() ? void 0 : provider === "linear" || provider === "jira" ? await _trackerAttachments(report, screenshots2) : provider === "github" ? await _githubPanelFiles(screenshots2) : void 0;
       const result2 = await createTrackerIssue(provider, report, void 0, attachments);
       const ref = result2.ref ? ` ${result2.ref}` : "";
       const where = result2.label || TRACKER_LABELS[provider];

@@ -240,6 +240,25 @@ describe("Home: file a saved ticket as a GitHub issue (Phase 4)", () => {
     list = await send({ type: "tb:tickets:list" }, extPage("home.html"));
     expect(list.tickets[0].issue.ref).toBe("#12");
   });
+
+  it("Jira: Home can start on Jira, and the Jira issue is written onto the ticket", async () => {
+    mock.localStore.tb_integrations_v1 = { jira: { site: "https://acme.atlassian.net", email: "qa@acme.test", token: "ATATT3xFfGF0_tok=1A2B3C4D" } };
+    const res = await send(create({ tracker: "jira", payload: { ...payload, wiki: "h3. Steps" } }), extPage("home.html"));
+    expect(res).toMatchObject({ ok: true, pending: true });
+    const pending = Object.values(mock.sessionStore.tb_pending_sends_v1 as Record<string, any>);
+    expect(pending[0]).toMatchObject({ target: "jira", providerLabel: "Jira" });
+    expect(pending[0].payload.wiki).toBe("h3. Steps");
+    // Not connected to Jira: Home is told so (no Connect for Jira in the panel).
+    mock.localStore.tb_integrations_v1 = {};
+    expect((await send(create({ tracker: "jira" }), extPage("home.html"))).code).toBe("not_connected");
+
+    await sb.noteIssueOnTicket({ ticketId: "a1", target: "jira" }, { url: "https://acme.atlassian.net/browse/ENG-4", ref: "ENG-4" });
+    const list = await send({ type: "tb:tickets:list" }, extPage("home.html"));
+    expect(list.tickets[0].issue).toMatchObject({ url: "https://acme.atlassian.net/browse/ENG-4", ref: "ENG-4", tracker: "jira" });
+    // A Jira link must be a /browse/KEY-N page on https.
+    expect((await sb.ticketStore().setIssue("a1", { url: "https://acme.atlassian.net/secure/x", tracker: "jira" })).code).toBe("bad_issue");
+    expect((await sb.ticketStore().setIssue("a1", { url: "http://acme.atlassian.net/browse/ENG-4", tracker: "jira" })).code).toBe("bad_issue");
+  });
 });
 
 describe("worker: Site Audits log (Phase 5)", () => {

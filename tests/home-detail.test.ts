@@ -124,10 +124,17 @@ describe("GitHub hand-off", () => {
   });
 
   it("links only real github.com issues", () => {
-    expect(issueLink({ url: "https://github.com/o/r/issues/12", ref: "#12" })).toEqual({ url: "https://github.com/o/r/issues/12", ref: "#12" });
+    expect(issueLink({ url: "https://github.com/o/r/issues/12", ref: "#12" })).toEqual({ url: "https://github.com/o/r/issues/12", ref: "#12", tracker: "github" });
     expect(issueLink({ url: "https://github.com/o/r/issues/7", ref: "" })?.ref).toBe("#7");
     expect(issueLink({ url: "javascript:alert(1)", ref: "#1" })).toBeNull();
     expect(issueLink({ url: "https://evil.test/github.com/issues/1", ref: "#1" })).toBeNull();
     expect(issueLink(undefined)).toBeNull();
+    // Jira: the user's own site, only a /browse/KEY-N page, marked as Jira.
+    expect(issueLink({ url: "https://acme.atlassian.net/browse/ENG-4", ref: "ENG-4", tracker: "jira" }))
+      .toEqual({ url: "https://acme.atlassian.net/browse/ENG-4", ref: "ENG-4", tracker: "jira" });
+    expect(issueLink({ url: "https://acme.atlassian.net/browse/ENG-4", tracker: "jira" })?.ref).toBe("ENG-4");
+    expect(issueLink({ url: "https://acme.atlassian.net/secure/x", tracker: "jira" })).toBeNull();
+    expect(issueLink({ url: "http://acme.atlassian.net/browse/ENG-4", tracker: "jira" })).toBeNull();
+    expect(issueLink({ url: "https://acme.atlassian.net/browse/ENG-4" })).toBeNull();
   });
 });

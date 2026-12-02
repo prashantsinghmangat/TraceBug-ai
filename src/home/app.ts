@@ -16,12 +16,13 @@ import {
   openInClaude, openInChatGPT, openInClaudeCode, openInClaudeApp, CLAUDE_CODE_HINT,
 } from "../exporters/ai-prompt";
 import { MCP_SETUP } from "../exporters/agent-setup";
-import { issueTitle, issueBody } from "../integrations/tracker-client";
+import { issueTitle, issueBody, jiraIssueWiki } from "../integrations/tracker-client";
+import { buildReplayBlob } from "../exporters/html-replay";
 import { copyText } from "../agent-handoff";
 import {
   DETAIL_TABS, isDetailTab, offset, consoleRows, filterConsole, networkRows, filterNetwork, actionRows,
   agentPrompt, firstShotAttachment, issueLink,
-  type DetailTab, type ConsoleFilter, type NetworkFilter,
+  type DetailTab, type ConsoleFilter, type NetworkFilter, type IssueAttachment,
 } from "./detail";
 import { renderAudits, renderConnections, renderUsage, renderAccount, renderShare, renderChecklist, setChecklistFlag } from "./sections";
 import { openIssuePanel, panelCapable } from "./issue-panel";
@@ -417,7 +418,7 @@ function renderCard(m: TicketMeta, groups: Map<string, number> = new Map()): HTM
 }
 
 // ── One capture ─────────────────────────────────────────────────────────────
-// Head (title, Create GitHub issue, Copy for agent, Export, Open site, Delete),
+// Head (title, Create issue, Copy for agent, Export, Open site, Delete),
 // then Jam-style tabs. The tab lives in the hash (#capture/<id>/<tab>), set with
 // replaceState so switching tabs doesn't reload the ticket.
 interface Detail {
@@ -467,7 +468,8 @@ async function renderCapture(id: string, tab: string | undefined): Promise<void>
   const title = ticket.title || displayTitle(meta) || report?.title || "Untitled ticket";
   const link = safeHttpUrl(ticket.environment?.url || meta.url || "");
 
-  const issueBtn = iconButton(mark("github"), "Create GitHub issue", { class: "secondary", "data-action": "create-issue" });
+  // Opens the Create panel on the default tracker; the panel can switch.
+  const issueBtn = iconButton(icon("upload"), "Create issue", { class: "secondary", "data-action": "create-issue" });
   issueBtn.addEventListener("click", () => { void createIssue(d, issueBtn); });
   const exportBtn = iconButton(icon("download"), "Export .html", { "data-action": "export" });
   exportBtn.addEventListener("click", () => { void exportTicket(id, exportBtn); });
@@ -1041,9 +1043,10 @@ function statusPicker(d: Detail): HTMLElement {
 function issueBadge(meta: TicketMeta): HTMLElement | null {
   const link = issueLink(meta.issue);
   if (!link) return null;
+  const name = link.tracker === "jira" ? "Jira" : "GitHub";
   return h("a", {
     class: "issue-badge", href: link.url, target: "_blank", rel: "noopener noreferrer",
-    "data-home": "issue-badge", title: "Open the GitHub issue", text: `GitHub ${link.ref}`,
+    "data-home": "issue-badge", title: `Open the ${name} issue`, text: `${name} ${link.ref}`,
   });
 }
 
@@ -1061,16 +1064,55 @@ function showIssueNote(...children: Child[]): void {
   el.hidden = children.length === 0;
 }
 
+/** The tracker Create starts on: the default connection when it files issues, else GitHub. */
+async function createTarget(): Promise<"github" | "linear" | "jira"> {
+  const st = await ask<{ summary?: { defaultId?: string | null } } | null>({ type: "tb:tracker:status" }).catch(() => null);
+  const id = st && st.summary ? st.summary.defaultId : null;
+  return id === "linear" || id === "jira" ? id : "github";
+}
+
+const ATTACH_FILE = 20 * 1024 * 1024;
+const ATTACH_TOTAL = 28 * 1024 * 1024;
+
+/** Jira and Linear upload files: the screenshots and the replay .html, within the bridge's caps. */
+async function uploadAttachments(d: Detail, report: BugReport): Promise<IssueAttachment[]> {
+  const out: IssueAttachment[] = [];
+  let total = 0;
+  for (const s of (d.ticket.screenshots || []).slice(0, 5)) {
+    const one = firstShotAttachment([s])[0];
+    if (!one) continue;
+    const bytes = Math.floor(one.data.length * 3 / 4);
+    if (total + bytes > ATTACH_TOTAL) continue;
+    total += bytes;
+    out.push(one);
+  }
+  try {
+    const blob = await buildReplayBlob(d.ticket, report, {});
+    if (blob.size <= ATTACH_FILE && total + blob.size <= ATTACH_TOTAL) {
+      const data = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(blob);
+      });
+      out.push({ name: `tracebug-report-${d.ticket.sessionId.slice(0, 8)}.html`, type: "text/html", data });
+    }
+  } catch { /* the issue is still filed without the report */ }
+  return out;
+}
+
 async function createIssue(d: Detail, btn: HTMLButtonElement): Promise<void> {
   if (!d.report) { announce("This ticket's data couldn't be read."); return; }
   const report = ticketReport(d.ticket, true);
-  const files = firstShotAttachment(d.ticket.screenshots);
-  const payload: Record<string, unknown> = { title: issueTitle(report, true), body: issueBody(report, true) };
-  if (files.length) payload.attachments = files;
   btn.disabled = true;
+  const tracker = await createTarget();
+  const files = tracker === "github" ? firstShotAttachment(d.ticket.screenshots) : await uploadAttachments(d, report);
+  // Markdown for GitHub/Linear and Jira's wiki markup: the panel can switch tracker.
+  const payload: Record<string, unknown> = { title: issueTitle(report, true), body: issueBody(report, true), wiki: jiraIssueWiki(report) };
+  if (files.length) payload.attachments = files;
   const inPage = panelCapable();
   const res = await send<{ pending: boolean; panel?: { id: string; nonce: string } | null }>(
-    "tb:home:create-issue", { ticketId: d.id, payload, panel: inPage });
+    "tb:home:create-issue", { ticketId: d.id, payload, panel: inPage, tracker });
   btn.disabled = false;
   if (res.ok && res.panel && typeof res.panel.id === "string" && typeof res.panel.nonce === "string") {
     // On the page (Chrome): the Create panel slides in over Home.
@@ -1088,14 +1130,16 @@ async function createIssue(d: Detail, btn: HTMLButtonElement): Promise<void> {
     return;
   }
   if (res.ok) {
-    showIssueNote("Pick the repository and press Create in the TraceBug window. The issue link shows here afterwards.");
+    showIssueNote("Pick where it goes and press Create in the TraceBug window. The issue link shows here afterwards.");
     announce("Opened the Create issue window");
     return;
   }
   if (res.code === "not_connected") {
-    showIssueNote("GitHub isn't connected yet. ",
-      h("a", { href: "options.html#integrations:connect=github", "data-home": "connect-github", text: "Connect GitHub in Settings" }), ".");
-    announce("Connect GitHub first");
+    const name = tracker === "jira" ? "Jira" : tracker === "linear" ? "Linear" : "GitHub";
+    const where = tracker === "github" ? "connect=github" : `token=${tracker}`;
+    showIssueNote(`${name} isn't connected yet. `,
+      h("a", { href: `options.html#integrations:${where}`, "data-home": `connect-${tracker}`, text: `Connect ${name} in Settings` }), ".");
+    announce(`Connect ${name} first`);
     return;
   }
   showIssueNote(res.error || "Couldn't start the issue.");
@@ -1105,7 +1149,7 @@ async function createIssue(d: Detail, btn: HTMLButtonElement): Promise<void> {
 /** The panel frame never loaded: ask the worker for its window instead. */
 async function fallbackToWindow(id: string, nonce: string): Promise<void> {
   const res = await ask<{ ok?: boolean; error?: string }>({ type: "tb:panel:fallback", id, nonce });
-  if (res && res.ok) showIssueNote("Pick the repository and press Create in the TraceBug window. The issue link shows here afterwards.");
+  if (res && res.ok) showIssueNote("Pick where it goes and press Create in the TraceBug window. The issue link shows here afterwards.");
   else showIssueNote((res && res.error) || "Couldn't open the Create issue window.");
 }
 

@@ -361,6 +361,30 @@
                 </div>
               </div>
             </div>
+            <div class="conn-row tracker-acct" data-tracker="jira" hidden>
+              <span class="icon-tile int-logo" data-logo="jira"></span>
+              <div class="conn-text">
+                <p class="conn-name">Jira <span class="pill default-pill" hidden>Default</span></p>
+                <p class="acct-line"></p>
+                <label class="conn-default acct-default-wrap" hidden><span>Default project</span>
+                  <select class="acct-default"></select><span class="saved" aria-live="polite"></span>
+                </label>
+                <p class="status acct-status"></p>
+              </div>
+              <div class="conn-side">
+                <span class="state" id="jiraPill">Not connected</span>
+                <div class="menu-wrap">
+                  <button class="iconbtn menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Jira options"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+                  <div class="menu" role="menu" aria-label="Jira options" hidden>
+                    <button type="button" role="menuitem" class="acct-reconnect" hidden>Reconnect Jira</button>
+                    <hr class="acct-reconnect-hr" hidden />
+                    <button type="button" role="menuitem" class="acct-jira-token">Change site or token</button>
+                    <hr />
+                    <button type="button" role="menuitem" class="danger acct-disconnect">Disconnect</button>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div class="conn-row" data-tracker="slack" id="slRow" hidden>
               <span class="icon-tile int-logo" data-logo="slack"></span>
               <div class="conn-text">
@@ -395,6 +419,11 @@
               <div class="tile-top"><span class="icon-tile int-logo" data-logo="linear"></span>
                 <div><h3>Linear</h3><p>Issues in your Linear teams.</p></div></div>
               <button class="secondary tile-connect" type="button" data-tracker="linear" aria-label="Connect Linear">Connect</button>
+            </div>
+            <div class="add-tile" data-tracker="jira">
+              <div class="tile-top"><span class="icon-tile int-logo" data-logo="jira"></span>
+                <div><h3>Jira</h3><p>Issues in your Jira Cloud or Data Center projects.</p></div></div>
+              <button class="secondary tile-connect" type="button" data-tracker="jira" aria-label="Connect Jira">Connect</button>
             </div>
             <div class="add-tile" data-tracker="slack">
               <div class="tile-top"><span class="icon-tile int-logo" data-logo="slack"></span>
@@ -680,6 +709,30 @@
           <p class="status" id="lnStatus" role="status" aria-live="polite"></p>
           <div class="dlg-actions"><button id="lnSave" type="button">Save</button></div>
         </details>
+      </div>
+      <!-- Jira (ADR 010: no OAuth without a secret): the site, the account email
+           (Cloud) and a token. Save asks for this one site's permission in the
+           click, then the worker checks the token against the site. -->
+      <div class="pane" data-pane="jira">
+        <div>
+          <label class="field" for="jiraSite">Jira site</label>
+          <input id="jiraSite" type="url" autocomplete="off" spellcheck="false" placeholder="https://your-team.atlassian.net" />
+        </div>
+        <div>
+          <label class="field" for="jiraEmail">Atlassian account email</label>
+          <input id="jiraEmail" type="email" autocomplete="off" spellcheck="false" placeholder="you@example.com" aria-describedby="jiraEmailHelp" />
+          <p class="hint" id="jiraEmailHelp" style="margin-top:6px">For Jira Cloud. Leave it empty for Jira Data Center with a personal access token.</p>
+        </div>
+        <div>
+          <div class="link-row">
+            <label class="field" for="jiraToken">API token</label>
+            <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener noreferrer" id="jiraTokenLink">Get a token ↗</a>
+          </div>
+          <input id="jiraToken" type="password" autocomplete="off" spellcheck="false" aria-describedby="jiraTokenHelp" />
+          <p class="hint" id="jiraTokenHelp" style="margin-top:6px">Your browser asks once to let TraceBug reach this site. The token stays in this browser and goes only to your Jira site.</p>
+        </div>
+        <p class="status" id="jiraStatus" role="status" aria-live="polite"></p>
+        <div class="dlg-actions"><button id="jiraSave" type="button">Verify and save</button></div>
       </div>
       <!-- Slack: the incoming webhook (frozen: as before). -->
       <div class="pane" data-pane="slack">

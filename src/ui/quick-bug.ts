@@ -101,11 +101,15 @@ function _githubButtonLabel(): string {
 function _linearButtonLabel(): string {
   return hasIntegration("linear") ? "Send to Linear" : "Open in Linear";
 }
+/** Only once Jira is connected (extension): "Copy for Jira" stays the way without it. */
+function _jiraSendable(): boolean {
+  return isExtensionMode() && hasIntegration("jira");
+}
 function _slackButtonLabel(): string {
   return hasIntegration("slack") ? "Send to Slack" : "Copy Slack Message";
 }
 
-type _SendTarget = "github" | "linear" | "slack";
+type _SendTarget = "github" | "linear" | "slack" | "jira";
 
 /**
  * The tracker the footer's main button targets: the default picked in the
@@ -130,15 +134,17 @@ function _sendButtonHtml(target: _SendTarget, primary: boolean, extra: { attrs?:
     return `<button data-action="${action}" class="${cls}"${role}${attrs} title="${title}">${extra.inner ?? `${brandLogo("github", 14)} ${_githubButtonLabel()}`}</button>`;
   }
   if (target === "linear") return `<button data-action="linear" class="${cls}"${role}${attrs}>${extra.inner ?? `${brandLogo("linear", 14)} ${_linearButtonLabel()}`}</button>`;
+  if (target === "jira") return `<button data-action="jira-send" class="${cls}"${role}${attrs} title="File a Jira issue with your connected Jira site">${extra.inner ?? `${brandLogo("jira", 14)} Send to Jira`}</button>`;
   return `<button data-action="slack" class="${cls}"${role}${attrs}>${extra.inner ?? `${brandLogo("slack", 14)} ${_slackButtonLabel()}`}</button>`;
 }
 
 /** The tracker whose Create panel the split button's ▾ opens: the default
- *  when it has a panel (GitHub, Linear), else the first that can send. */
-function _panelTarget(primary: _SendTarget): "github" | "linear" | null {
-  if ((primary === "github" || primary === "linear") && hasIntegration(primary)) return primary;
+ *  when it has a panel (GitHub, Linear, Jira), else the first that can send. */
+function _panelTarget(primary: _SendTarget): "github" | "linear" | "jira" | null {
+  if ((primary === "github" || primary === "linear" || primary === "jira") && hasIntegration(primary)) return primary;
   if (hasIntegration("github")) return "github";
   if (hasIntegration("linear")) return "linear";
+  if (hasIntegration("jira")) return "jira";
   return null;
 }
 
@@ -170,7 +176,7 @@ function _primarySendInner(): string {
     : `${TRACKER_LABELS[panel]} · ${s.trackerAttention ? "a connection needs attention" : "connected"}`;
   const dot = s.trackerAttention ? `<span class="tb-qb-status-dot" aria-hidden="true"></span>` : "";
   const attrs = `data-tb-split-main data-target="${panel}" aria-keyshortcuts="Alt+ArrowDown"` +
-    (target === "github" || target === "linear" || !s.trackerConnected ? ` aria-haspopup="dialog" aria-expanded="false"` : "");
+    (target === "github" || target === "linear" || target === "jira" || !s.trackerConnected ? ` aria-haspopup="dialog" aria-expanded="false"` : "");
   const main = s.trackerConnected
     ? _sendButtonHtml(target, true, { attrs })
     : _sendButtonHtml(panel, true, {
@@ -956,8 +962,8 @@ function _openModal(
             <button data-action="export-ai-html" class="tb-qb-more-item" role="menuitem" title="Save a tiny text-only .html bug report — small enough to upload straight into a chat (Claude / ChatGPT), no MCP needed">${_ic("sparkles")} AI report (.html) — for chat</button>
             ${screenshots.length ? `<button data-action="download-screenshots" class="tb-qb-more-item" role="menuitem" title="Download the screenshot${screenshots.length === 1 ? "" : "s"} as image file${screenshots.length === 1 ? "" : "s"} to attach next to the report">${_ic("image")} Download screenshot${screenshots.length === 1 ? "" : "s"}</button>` : ""}
             ${_githubRepo ? `<button data-action="github" class="tb-qb-more-item" role="menuitem">${_ic("copy")} Copy GitHub markdown</button>` : ""}
-            ${(["github", "linear", "slack"] as const).filter((t) => t !== _primaryTarget()).map((t) => _sendButtonHtml(t, false)).join("")}
-            <button data-action="jira" class="tb-qb-more-item" role="menuitem" title="Copies the report as Jira markup for you to paste — TraceBug cannot file into Jira (its API is CORS-blocked for browsers)">${_ic("ticket")} Copy for Jira</button>
+            ${(_jiraSendable() ? ["github", "linear", "slack", "jira"] as const : ["github", "linear", "slack"] as const).filter((t) => t !== _primaryTarget()).map((t) => _sendButtonHtml(t, false)).join("")}
+            <button data-action="jira" class="tb-qb-more-item" role="menuitem" title="Copies the report as Jira markup for you to paste. To file it in Jira directly, connect Jira in TraceBug settings.">${_ic("ticket")} Copy for Jira</button>
             <button data-action="integrations-configure" class="tb-qb-more-item" role="menuitem">${_ic("settings")} Configure integrations…</button>
             <!-- The one promotional thing in an export, and therefore the one
                  thing that has to be removable before the file is sent on. -->
@@ -2087,6 +2093,14 @@ ${report.steps}` : userDesc)
     }
   };
 
+  // Jira — only offered once connected: the worker files it on the user's site.
+  const jiraHandler = async () => {
+    const { title, description } = getFilingDraft();
+    const r = _reportFromDraft(title, description);
+    if (!r) { showToast("Nothing captured yet — take a screenshot or record first", root); return; }
+    await _fileViaTracker("jira", r, root, screenshots, close);
+  };
+
   // Slack — copy Slack-formatted bug summary to clipboard.
   const slackHandler = async () => {
     const { title, description } = getFilingDraft();
@@ -2105,7 +2119,7 @@ ${report.steps}` : userDesc)
   // The send buttons, delegated: the footer's main one is redrawn when a
   // tracker connects (_refreshPrimarySend). Each action is in the footer once.
   modal.addEventListener("click", (e) => {
-    const btn = (e.target as HTMLElement).closest?.('[data-action="open-github"], [data-action="linear"], [data-action="slack"]');
+    const btn = (e.target as HTMLElement).closest?.('[data-action="open-github"], [data-action="linear"], [data-action="jira-send"], [data-action="slack"]');
     if (!btn || !modal.contains(btn)) return;
     const action = btn.getAttribute("data-action");
     // The docked Create panel is already open (maybe behind another tab):
@@ -2113,6 +2127,7 @@ ${report.steps}` : userDesc)
     if (action !== "slack" && _showDockedPanel()) return;
     if (action === "open-github") { if (_githubConfigured()) void openGhHandler(); }
     else if (action === "linear") void linearHandler();
+    else if (action === "jira-send") void jiraHandler();
     else void slackHandler();
   });
 
@@ -2720,7 +2735,7 @@ function _panelHintHost(modal: HTMLElement): HTMLElement {
 
 function _wireSendSplit(modal: HTMLElement): void {
   modal.addEventListener("click", (e) => {
-    const btn = (e.target as HTMLElement).closest?.('[data-action="open-github"], [data-action="linear"], [data-action="slack"]');
+    const btn = (e.target as HTMLElement).closest?.('[data-action="open-github"], [data-action="linear"], [data-action="jira-send"], [data-action="slack"]');
     if (btn && e.isTrusted) _panelHintHost(modal).dataset.tbPanelFocus = "create";
   }, true);
   modal.addEventListener("keydown", (e) => {
@@ -2777,7 +2792,8 @@ function _openSendPanel(modal: HTMLElement, focus: "create" | "picker"): void {
   if (_showDockedPanel()) return;
   const target = modal.querySelector<HTMLElement>("[data-tb-split-main]")?.dataset.target;
   const btn = target === "github" ? modal.querySelector<HTMLButtonElement>('[data-action="open-github"]')
-    : target === "linear" ? modal.querySelector<HTMLButtonElement>('[data-action="linear"]') : null;
+    : target === "linear" ? modal.querySelector<HTMLButtonElement>('[data-action="linear"]')
+    : target === "jira" ? modal.querySelector<HTMLButtonElement>('[data-action="jira-send"]') : null;
   if (!btn) return;
   _panelHintHost(modal).dataset.tbPanelFocus = focus;
   btn.click();
@@ -2794,11 +2810,11 @@ async function _fileViaTracker(
   // here would sit over the panel's Create row on a short window.
   if (!isExtensionMode()) showToast(`Creating ${TRACKER_LABELS[provider]}…`, root);
   try {
-    // Linear uploads its files; GitHub can't take files through its API, so it
-    // gets the first screenshot and the recording — for the panel's Copy /
-    // Download buttons after Create.
+    // Linear and Jira upload their files; GitHub can't take files through its
+    // API, so it gets the first screenshot and the recording — for the panel's
+    // Copy / Download buttons after Create.
     const attachments = !isExtensionMode() ? undefined
-      : provider === "linear" ? await _trackerAttachments(report, screenshots)
+      : provider === "linear" || provider === "jira" ? await _trackerAttachments(report, screenshots)
       : provider === "github" ? await _githubPanelFiles(screenshots) : undefined;
     const result = await createTrackerIssue(provider, report, undefined, attachments);
     const ref = result.ref ? ` ${result.ref}` : "";

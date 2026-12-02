@@ -15,7 +15,14 @@ export interface JiraTicket {
   labels: string[];
 }
 
-export function generateJiraTicket(report: BugReport): JiraTicket {
+/**
+ * `filed`: the issue is filed through the API (Send to Jira), and the
+ * screenshots go up as attachments, so `!name|thumbnail!` shows them inline.
+ * The recording is never uploaded. `footer: false` drops the TraceBug credit
+ * (the ticket's "Issue credit: off"); the session id stays.
+ */
+export function generateJiraTicket(report: BugReport, opts: { filed?: boolean; footer?: boolean } = {}): JiraTicket {
+  const filed = !!opts.filed;
   const env = report.environment;
   const priority = determinePriority(report);
 
@@ -135,7 +142,9 @@ export function generateJiraTicket(report: BugReport): JiraTicket {
     const stamp = new Date(v.startedAt).toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const filename = `tracebug-recording-${stamp}.${ext}`;
     desc += `h3. Screen Recording\n`;
-    desc += `_Attach the downloaded recording: {{${filename}}} (${formatJiraVideoMeta(v)})_\n`;
+    desc += filed
+      ? `_A recording was made (${formatJiraVideoMeta(v)}). It stays in TraceBug: download it from the ticket to attach it._\n`
+      : `_Attach the downloaded recording: {{${filename}}} (${formatJiraVideoMeta(v)})_\n`;
     if (v.comments.length > 0) {
       desc += `*Timestamped comments:*\n`;
       for (const c of v.comments) {
@@ -148,7 +157,7 @@ export function generateJiraTicket(report: BugReport): JiraTicket {
   // Screenshots — filenames listed, auto-downloaded for attachment
   if (report.screenshots.length > 0) {
     desc += `h3. Screenshots\n`;
-    desc += `_Attach the downloaded screenshot files:_\n`;
+    if (!filed) desc += `_Attach the downloaded screenshot files:_\n`;
     for (const ss of report.screenshots) {
       desc += `* !${ss.filename}|thumbnail!\n`;
     }
@@ -173,7 +182,9 @@ export function generateJiraTicket(report: BugReport): JiraTicket {
   desc += `* *Device:* ${env.deviceType}\n`;
   desc += `* *URL:* ${env.url}\n\n`;
 
-  desc += `----\n_Captured with [TraceBug|https://tracebug.dev/?ref=jira] — free, local-first bug reports · Session: ${report.session.sessionId.slice(0, 8)}_\n`;
+  desc += opts.footer === false
+    ? `----\n_Session: ${report.session.sessionId.slice(0, 8)}_\n`
+    : `----\n_Captured with [TraceBug|https://tracebug.dev/?ref=jira] — free, local-first bug reports · Session: ${report.session.sessionId.slice(0, 8)}_\n`;
 
   return {
     summary: report.title,

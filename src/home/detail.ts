@@ -147,13 +147,20 @@ export function firstShotAttachment(shots: ScreenshotData[] | undefined): IssueA
   return [];
 }
 
-/** A created issue's link, only if it really points at GitHub. */
-export function issueLink(issue: { url?: string; ref?: string } | undefined): { url: string; ref: string } | null {
+/** A created issue's link, only if it really points at GitHub — or, for a
+ *  Jira issue, at an https ".../browse/KEY-12" page (the user's own site). */
+export function issueLink(issue: { url?: string; ref?: string; tracker?: string } | undefined): { url: string; ref: string; tracker: "github" | "jira" } | null {
   if (!issue || typeof issue.url !== "string") return null;
   try {
     const u = new URL(issue.url);
-    if (u.protocol !== "https:" || u.hostname !== "github.com") return null;
+    if (u.protocol !== "https:") return null;
+    if (issue.tracker === "jira") {
+      const key = /\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)$/.exec(u.pathname);
+      if (!key || u.search || u.hash) return null;
+      return { url: u.href, ref: typeof issue.ref === "string" && issue.ref ? issue.ref.slice(0, 40) : key[1], tracker: "jira" };
+    }
+    if (u.hostname !== "github.com") return null;
     const ref = typeof issue.ref === "string" && issue.ref ? issue.ref.slice(0, 40) : (/\/issues\/(\d+)/.exec(u.pathname)?.[1] ? `#${/\/issues\/(\d+)/.exec(u.pathname)![1]}` : "Issue");
-    return { url: u.href, ref };
+    return { url: u.href, ref, tracker: "github" };
   } catch { return null; }
 }

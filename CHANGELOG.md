@@ -4,6 +4,20 @@ All notable changes to TraceBug are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Send to Jira** (extension; Jira Cloud and Data Center). Connect Jira in Settings → Integrations with your site,
+  your Atlassian account email and an API token (Data Center: your site and a personal access token). TraceBug checks
+  the token against your site before saving it, and your browser asks once to let TraceBug reach that one site; no
+  other permission is added. Then **Send to Jira** on the ticket (or **Create issue** in Home) opens the Create panel:
+  pick the project, the issue type (Bug first), priority, assignee and labels. The issue is filed in Jira's own
+  formatting, with the screenshots and the .html replay attached (up to 10 MB each). If a project needs a field
+  TraceBug doesn't fill in, the panel shows Jira's own message and an **Open in Jira** link; fields the project's
+  create screen doesn't have (priority, labels, assignee) are left out and named. A retry after a dropped connection
+  finds the issue it already filed instead of filing it twice. The issue link is kept on the saved ticket in Home.
+  The token stays in this browser and goes only to your Jira site. There is no "Sign in with Atlassian": Atlassian's
+  sign-in for apps needs a secret only a server can keep, and TraceBug has no server.
+
 ## [2.0.0] - 2026-12-01
 
 **Home: your bugs in one place, never uploaded.** The extension gets a home page with every ticket saved in this browser, from every site, each one opening into Console, Network, Actions and an Agent tab that hands it to Claude Code, Cursor, VS Code, Codex or Windsurf. Saved tickets move out of the website's storage into TraceBug's own. Site Audits, connections, usage, an optional account and a getting-started list live there too. Inspect also learns React: it names the component and the file and line behind an element. No account is needed for any of it, and nothing leaves your browser unless you send it.

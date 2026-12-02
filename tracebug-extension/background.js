@@ -1776,7 +1776,7 @@ const PAYLOAD_PREFIX = "tb_send_payload_";
 const ATTACH_PREFIX = "tb_send_attach_";
 const CONFIRM_ALARM = "tb:confirm:expire:";
 
-const TB_PROVIDER_LABELS = { github: "GitHub", linear: "Linear", slack: "Slack" };
+const TB_PROVIDER_LABELS = { github: "GitHub", linear: "Linear", slack: "Slack", jira: "Jira" };
 const TB_AI_LABELS = { anthropic: "Anthropic (Claude)", openai: "OpenAI", ollama: "Ollama (local)" };
 
 function bridgeLib() {
@@ -2002,6 +2002,15 @@ async function handleProviderRequest(message, sender) {
 function capTrackerPayload(target, payload) {
   const api = providerApi();
   if (!api || typeof api.capProviderBody !== "function") return { payload };
+  // Jira gets the wiki markup, cut by its own rules (blocks closed, not fences).
+  if (target === "jira" && typeof api.capJiraWiki === "function") {
+    const w = api.capJiraWiki(typeof payload.wiki === "string" ? payload.wiki : payload.body || "");
+    if (!w.cut) return { payload };
+    return {
+      payload: Object.assign({}, payload, { wiki: w.text }),
+      warning: "Shortened to fit Jira: a Jira description takes about 32,000 characters. The full report goes as the attached .html file.",
+    };
+  }
   const field = target === "slack" ? "text" : "body";
   const capped = api.capProviderBody(target, payload[field] || "");
   if (!capped.cutFrom) return { payload };
@@ -2020,6 +2029,7 @@ function hasProviderConfig(target, integrations, authMap) {
   const a = authMap || {};
   if (target === "github") return !!((i.github && i.github.token) || a.github);
   if (target === "linear") return !!((i.linear && i.linear.apiKey) || a.linear);
+  if (target === "jira") return !!(i.jira && i.jira.site && i.jira.token);
   if (target === "slack") return !!(i.slack && i.slack.webhookUrl);
   return false;
 }
@@ -2163,7 +2173,8 @@ function confirmViewOf(req) {
     providerLabel: req.providerLabel,
     destination: req.destination,
     title: (req.payload && req.payload.title) || "",
-    body: bodyTextOf(req.payload),
+    // Jira gets the wiki markup: show that, the text that will be sent.
+    body: req.target === "jira" && req.payload && typeof req.payload.wiki === "string" ? req.payload.wiki : bodyTextOf(req.payload),
     warnings: req.warnings || [],
     shortened: !!req.shortened,
     expiresAt: req.expiresAt,
@@ -2301,6 +2312,7 @@ async function runPanelCreate(api, id, req, choice, opts) {
       reconnect: authGone(err),
       unclear,
       sso: ssoOf(api, err),
+      openUrl: await jiraOpenUrlOf(api, err),
     };
   }
 }
@@ -2610,6 +2622,9 @@ function connectableTrackers() {
   if (!api || typeof api.trackerAdapter !== "function" || !oauthUiSupported()) return out;
   const panelTokens = panelBuild();
   for (const id of api.ISSUE_TRACKERS) {
+    // Jira's sign-in (site, email, token, and the site's permission) is in
+    // Settings, not the panel: the ticket offers it once it's set up.
+    if (id === "jira") continue;
     const a = api.trackerAdapter(id);
     if (a && (a.connect() || panelTokens)) out[id] = true;
   }
@@ -2627,6 +2642,11 @@ function panelBuild() {
 function authContext(adapter, integrations) {
   const c = adapter.connect();
   return { store: trackerAuthStore, tracker: adapter.id, label: adapter.label, integrations, spec: c ? c.spec : null };
+}
+
+/** The hosts a tracker's calls need: fixed for GitHub/Linear, the saved site for Jira. */
+function trackerHostsFor(api, adapter, integrations) {
+  return typeof api.trackerHosts === "function" ? api.trackerHosts(adapter.id, integrations) : adapter.apiHosts;
 }
 
 async function hasAllHosts(patterns) {
@@ -2720,7 +2740,8 @@ async function rememberChoice(tracker, container, fields, containerLabel) {
 }
 
 async function createViaAdapter(api, adapter, req, integrations) {
-  if (!(await hasAllHosts(adapter.apiHosts))) throw new Error(noAccessMessage(hostOfPattern(adapter.apiHosts[0])));
+  const hosts = trackerHostsFor(api, adapter, integrations);
+  if (!(await hasAllHosts(hosts))) throw new Error(noAccessMessage(hostOfPattern(hosts[0])));
   const choice = req.choice || null;
   const container = (choice && choice.container) || api.legacyContainer(adapter.id, integrations);
   if (!container) throw new Error("Pick a " + adapter.containerNoun.toLowerCase() + " to file the issue in.");
@@ -2755,12 +2776,12 @@ async function createViaAdapter(api, adapter, req, integrations) {
     }
     if (skipped) {
       const r = await adapter.createIssue(auth, container, fields,
-        { title: req.payload.title, body: req.payload.body, sendId, attachments }, AbortSignal.timeout(CREATE_TIMEOUT_MS));
+        { title: req.payload.title, body: req.payload.body, wiki: req.payload.wiki, sendId, attachments }, AbortSignal.timeout(CREATE_TIMEOUT_MS));
       r.notAttached = skipped.concat(r.notAttached || []);
       return r;
     }
     return adapter.createIssue(auth, container, fields,
-      { title: req.payload.title, body: req.payload.body, sendId, attachments },
+      { title: req.payload.title, body: req.payload.body, wiki: req.payload.wiki, sendId, attachments },
       // Uploads ride on the same request: allow them their own time.
       AbortSignal.timeout(CREATE_TIMEOUT_MS + (attachments.length ? 90 * 1000 : 0)));
   });
@@ -2776,10 +2797,17 @@ async function createViaAdapter(api, adapter, req, integrations) {
   // window.open after an async round trip is a blocked popup.
   // Only an https URL on the tracker's own host — the URL came over the network.
   const openAfter = (await localGet([OPEN_AFTER_KEY], {}))[OPEN_AFTER_KEY] !== false;
-  if ((openAfter || !req.fromPanel) && api.isTrustedIssueUrl(adapter.id, result.url)) {
+  if ((openAfter || !req.fromPanel) && api.isTrustedIssueUrl(adapter.id, result.url, integrations)) {
     try { await chrome.tabs.create({ url: result.url, active: true }); result.opened = true; } catch {}
   }
   return result;
+}
+
+/** A Jira refusal's "finish it in Jira" page, only on the connected site. */
+async function jiraOpenUrlOf(api, err) {
+  if (!err || err.name !== "JiraRequestError" || typeof err.openUrl !== "string") return undefined;
+  const integrations = (await localGet([INT_KEY], {}))[INT_KEY] || {};
+  return api.isTrustedIssueUrl("jira", err.openUrl, integrations) ? err.openUrl : undefined;
 }
 
 /** Linear's upload origin(s) as host patterns, and whether they're granted. */
@@ -2803,6 +2831,7 @@ async function trackerStatusList(api, req) {
     const a = api.trackerAdapter(id);
     const c = ui ? a.connect() : null;
     const p = prefs[id];
+    const hosts = trackerHostsFor(api, a, integrations);
     return Object.assign(id === "linear" ? upload : {}, {
       id,
       label: a.label,
@@ -2813,7 +2842,7 @@ async function trackerStatusList(api, req) {
       // this from the click handler itself — an await first would lose the
       // user gesture the browser requires.
       connectPermissions: c ? { permissions: c.flow === "pkce" ? ["identity"] : [], origins: c.hosts } : null,
-      apiHosts: a.apiHosts,
+      apiHosts: hosts,
       // "Add repositories" link — only meaningful once signed in through the app.
       manageUrl: map[id] && !map[id].needsReconnect ? (a.manageUrl || null) : null,
       last: p
@@ -2824,11 +2853,19 @@ async function trackerStatusList(api, req) {
       site: req && !req.incognito ? await siteChoice(req.origin, id, accountKey(api, id, got, integrations)) : null,
       // false = the API host was granted once and has since been removed: the
       // hub shows Error. Asked only where there is a credential to use it.
-      hostsGranted: map[id] || api.describeAuth(id, map, integrations).connected ? await hasAllHosts(a.apiHosts) : undefined,
+      hostsGranted: map[id] || api.describeAuth(id, map, integrations).connected ? await hasAllHosts(hosts) : undefined,
       // A saved token, masked ("ghp_…wxyz"), so the panel can show which one.
       tokenHint: integrations[id] ? maskedSecret(integrations[id].token || integrations[id].apiKey) : "",
-    }, api.describeAuth(id, map, integrations));
+    }, id === "jira" ? jiraDisplay(api, integrations) : {}, api.describeAuth(id, map, integrations));
   }));
+}
+
+/** Jira's site and email for extension pages (not secrets): the form prefills,
+ *  the panel trusts issue links on that host only. */
+function jiraDisplay(api, integrations) {
+  const j = (integrations && integrations.jira) || {};
+  const site = typeof api.normalizeJiraSite === "function" ? api.normalizeJiraSite(j.site || "") : "";
+  return { site, siteHost: api.jiraSiteHost ? api.jiraSiteHost(integrations) : "", email: typeof j.email === "string" ? j.email : "" };
 }
 
 /** Slack's webhook as a hub row — it has no adapter, sign-in or default. */
@@ -3151,6 +3188,8 @@ async function disconnectTracker(api, adapter, alsoToken) {
     if (all[adapter.id]) {
       delete all[adapter.id].token;
       delete all[adapter.id].apiKey;
+      // Jira: the site and email stay so reconnecting is just a new token.
+      if (adapter.id === "jira") delete all.jira.project;
       await localSet({ [INT_KEY]: all });
     }
   }
@@ -3192,6 +3231,7 @@ async function disconnectGitHub(api) {
 // It is checked against the API first, saved only if it works, read back to
 // make sure the write landed, and never echoed: the answer is the account.
 async function saveTrackerToken(api, adapter, message) {
+  if (adapter.id === "jira") return saveJiraToken(api, message);
   if (!(await hasAllHosts(adapter.apiHosts))) return { needsAccess: adapter.apiHosts };
   const secret = typeof message.secret === "string" ? message.secret.trim() : "";
   const container = typeof message.container === "string" ? message.container.trim().slice(0, 300) : "";
@@ -3209,6 +3249,43 @@ async function saveTrackerToken(api, adapter, message) {
   const back = (((await localGet([INT_KEY], {}))[INT_KEY] || {})[adapter.id] || {})[field];
   if (back !== secret) return { error: "TraceBug couldn't save it. Try again." };
   return { ok: true, account: r.account || "" };
+}
+
+/**
+ * Jira: the site, the account email (Cloud) and the token, checked against
+ * the site first (`/myself`), then saved together and read back. The page
+ * asked for the site's permission in the click (chrome.permissions.request
+ * needs that gesture); without it there is nothing to check against yet.
+ * A different site starts clean: its projects and picks aren't this one's.
+ */
+async function saveJiraToken(api, message) {
+  const site = api.normalizeJiraSite(message.site);
+  if (!site) return { error: "That isn't a Jira address. Use your site's address, like https://your-team.atlassian.net.", code: "invalid" };
+  const pattern = api.jiraHostPattern(site);
+  if (!pattern || !(await hasHostAccess(pattern))) return { needsAccess: pattern ? [pattern] : [] };
+  const secret = typeof message.secret === "string" ? message.secret.trim() : "";
+  const email = typeof message.email === "string" ? message.email.trim().slice(0, 254) : "";
+  const container = typeof message.container === "string" ? message.container.trim().slice(0, 300) : "";
+  const r = await api.checkTrackerSecret("jira", secret, container, undefined, { site, email });
+  if (!r.ok) return { error: r.error, code: r.code };
+  const all = (await localGet([INT_KEY], {}))[INT_KEY] || {};
+  const prev = all.jira || {};
+  const sameSite = api.normalizeJiraSite(prev.site || "") === r.site;
+  all.jira = { site: r.site, token: secret };
+  if (email) all.jira.email = email;
+  const project = container || (sameSite ? prev.project : "");
+  if (project) all.jira.project = project;
+  await localSet({ [INT_KEY]: all });
+  const back = ((await localGet([INT_KEY], {}))[INT_KEY] || {}).jira || {};
+  if (back.token !== secret || back.site !== r.site) return { error: "TraceBug couldn't save it. Try again." };
+  if (!sameSite) {
+    const got = await localGet([TRACKER_PREFS_KEY], {});
+    const prefs = got[TRACKER_PREFS_KEY] || {};
+    delete prefs.jira;
+    await localSet({ [TRACKER_PREFS_KEY]: prefs });
+    await forgetSitesFor("jira");
+  }
+  return { ok: true, account: r.account || "", site: r.site };
 }
 
 /** "ghp_…wxyz": enough to recognise a saved token, for extension pages only. */
@@ -3333,18 +3410,20 @@ async function homeCreateIssue(message, sender) {
   if (!store) return { ok: false, code: "unavailable", error: "The ticket store is unavailable." };
   const got = await store.get(typeof data.ticketId === "string" ? data.ticketId : "", null);
   if (!got || !got.ok) return { ok: false, code: "not_found", error: "Ticket not found." };
-  const v = b.validatePayload("github", data.payload);
+  // The tracker Create starts on (Home asks for the default); the panel can switch.
+  const target = b.isIssueTracker(data.tracker) ? data.tracker : "github";
+  const v = b.validatePayload(target, data.payload);
   if (!v.ok) return { ok: false, code: "bad_payload", error: v.error };
 
   const cfgAll = await localGet([INT_KEY, TRACKER_AUTH_KEY], {});
   const integrations = cfgAll[INT_KEY] || {};
-  if (!hasProviderConfig("github", integrations, cfgAll[TRACKER_AUTH_KEY]) && !connectableTrackers().github) {
-    return { ok: false, code: "not_connected", error: "Connect GitHub in Settings first." };
+  if (!hasProviderConfig(target, integrations, cfgAll[TRACKER_AUTH_KEY]) && !connectableTrackers()[target]) {
+    return { ok: false, code: "not_connected", error: "Connect " + TB_PROVIDER_LABELS[target] + " in Settings first." };
   }
   const files = Array.isArray(v.payload.attachments) ? v.payload.attachments : [];
   const payload = Object.assign({}, v.payload);
   delete payload.attachments;
-  const cap = capTrackerPayload("github", payload);
+  const cap = capTrackerPayload(target, payload);
   // Chrome builds frame the Create panel on Home itself (owner, 2026-12-01);
   // its parent is Home, not the ticket's site, so the hello checks that.
   let homeOrigin = "";
@@ -3355,9 +3434,9 @@ async function homeCreateIssue(message, sender) {
     tabId: sender.tab.id,
     origin: got.meta.origin,
     kind: "tracker",
-    target: "github",
-    providerLabel: TB_PROVIDER_LABELS.github,
-    destination: b.destinationLabel("github", integrations),
+    target,
+    providerLabel: TB_PROVIDER_LABELS[target],
+    destination: b.destinationLabel(target, integrations),
     payload: cap.payload,
     cutWarning: cap.warning,
     panel: inPage,
@@ -3373,10 +3452,13 @@ async function homeCreateIssue(message, sender) {
 /** A created GitHub issue → its link on the saved ticket (Home's badge). */
 async function noteIssueOnTicket(req, result) {
   if (!req || !req.ticketId || !result || typeof result.url !== "string") return;
-  if ((req.choice && req.choice.tracker ? req.choice.tracker : req.target) !== "github") return;
+  const tracker = req.choice && req.choice.tracker ? req.choice.tracker : req.target;
+  if (tracker !== "github" && tracker !== "jira") return;
   const store = ticketStore();
   if (!store || typeof store.setIssue !== "function") return;
-  try { await store.setIssue(req.ticketId, { url: result.url, ref: result.ref || "" }); } catch {}
+  const issue = { url: result.url, ref: result.ref || "" };
+  if (tracker === "jira") issue.tracker = "jira";
+  try { await store.setIssue(req.ticketId, issue); } catch {}
 }
 
 // ── Saved tickets (ADR 011) ─────────────────────────────────────────────────
@@ -3564,7 +3646,7 @@ async function handleTrackerUi(message, sender) {
     };
   }
   if (message.type === "tb:tracker:set-primary") {
-    if (["github", "linear", "slack"].indexOf(message.tracker) === -1) return { error: "Unknown tracker." };
+    if (["github", "linear", "jira", "slack"].indexOf(message.tracker) === -1) return { error: "Unknown tracker." };
     await localSet({ [TRACKER_DEFAULT_KEY]: message.tracker });
     return { ok: true };
   }
@@ -3572,10 +3654,11 @@ async function handleTrackerUi(message, sender) {
   const adapter = api.trackerAdapter(message.tracker);
   if (!adapter) return { error: "Unknown tracker." };
   const integrations = (await localGet([INT_KEY], {}))[INT_KEY] || {};
+  const hosts = trackerHostsFor(api, adapter, integrations);
   try {
     switch (message.type) {
       case "tb:tracker:containers": {
-        if (!(await hasAllHosts(adapter.apiHosts))) return { needsAccess: adapter.apiHosts };
+        if (!(await hasAllHosts(hosts))) return { needsAccess: hosts };
         const items = await api.withTrackerAuth(authContext(adapter, integrations), (auth) => adapter.listContainers(auth));
         // Repositories now: any "waiting for approval" note is over.
         if (adapter.id === "github" && items.length) await localRemove([INSTALL_PENDING_KEY]);
@@ -3589,7 +3672,7 @@ async function handleTrackerUi(message, sender) {
       case "tb:tracker:fields": {
         const container = typeof message.container === "string" ? message.container.trim().slice(0, 300) : "";
         if (!container) return { fields: [] };
-        if (!(await hasAllHosts(adapter.apiHosts))) return { needsAccess: adapter.apiHosts };
+        if (!(await hasAllHosts(hosts))) return { needsAccess: hosts };
         const fields = await api.withTrackerAuth(authContext(adapter, integrations), (auth) => adapter.listFields(auth, container));
         return { fields };
       }
@@ -3613,7 +3696,7 @@ async function handleTrackerUi(message, sender) {
       case "tb:tracker:check-container": {
         const container = typeof message.container === "string" ? message.container.trim().slice(0, 300) : "";
         if (!container) return { ok: false };
-        if (!(await hasAllHosts(adapter.apiHosts))) return { needsAccess: adapter.apiHosts };
+        if (!(await hasAllHosts(hosts))) return { needsAccess: hosts };
         const ok = await api.withTrackerAuth(authContext(adapter, integrations), (auth) => api.containerAccessible(adapter.id, auth, container));
         return { ok: !!ok };
       }

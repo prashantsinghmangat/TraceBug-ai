@@ -182,6 +182,17 @@ the extension is public.
 - **So the sign-in is site URL + email + API token (Basic auth).**
   - Tokens expire in at most 1 year, so the panel shows the expiry hint.
   - Scoped tokens go through `api.atlassian.com`, which is approved.
+- **Built 2026-12-02 (token path only, owner-approved plan `docs/launch/PLAN-jira.md`).** Rechecked that day: Cloud
+  3LO still needs `client_secret`; ECO-283 is still a suggestion. Jira Data Center's own OAuth 2.0 provider does
+  document PKCE for public clients, a later option for Data Center only.
+  - Cloud: site + account email + API token (Basic). Data Center: site (a context path is kept) + personal access
+    token (Bearer). Saved in `tb_integrations_v1.jira` by the worker only, after `/rest/api/2/myself` accepts it.
+  - **No manifest change.** Neither `*.atlassian.net` nor any Data Center host is declared: Settings asks for the one
+    site's origin with `permissions.request` in the Save click, which `<all_urls>` (already an optional host) covers.
+    Firefox the same. The worker's host checks use `trackerHosts()` (the saved site) instead of `apiHosts`.
+  - REST v2 + wiki markup (works on Cloud and Data Center). The page sends the report's wiki markup as `wiki` next
+    to the Markdown `body` on every issue send, so the Create panel can switch tracker either way.
+  - Jira has no Connect in the panel: its "Set up Jira in Settings" opens the three-field form there.
 
 ### GitLab
 - **PKCE works for a non-confidential app.** The exchange and refresh need no secret, and `/oauth/token` serves CORS

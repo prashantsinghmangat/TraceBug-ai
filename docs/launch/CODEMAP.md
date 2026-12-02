@@ -107,6 +107,18 @@ the same step.
   `tests/github-issue-body.test.ts`, `tests/tracker-auth-store.test.ts`, e2e `ext-panel-connect` leg D.
   `connectableTrackers()` rides on the `TB_HOST_ACCESS` answer so the page offers "Send to GitHub" before any
   sign-in. GitHub App repos: `trackers.ts` `github.listContainers` walks `/user/installations` for OAuth tokens.
+  **Jira (token path, PLAN-jira.md):** `trackers.ts` section "Jira" (`jira` adapter, `normalizeJiraSite`,
+  `jiraHostPattern`, `jiraAuthHeader` Basic/Bearer, `capJiraWiki`, `jiraDescription` + marker, `JiraRequestError`
+  (`openUrl`), `uploadJiraFiles`, `checkJiraSecret`), `trackerHosts`/`jiraSiteHost` (the saved site replaces
+  `apiHosts`; worker `trackerHostsFor`), `isTrustedIssueUrl(t, url, integrations)`. Secret `tb_integrations_v1.jira`
+  `{site,email?,token,project?}`; auth-store `tokenExtras` puts site/email on `ResolvedAuth`. Worker
+  `saveJiraToken`, `jiraDisplay` (status `site`/`siteHost`/`email`), `jiraOpenUrlOf`, `capTrackerPayload` (wiki).
+  Page body: `tracker-client.ts` `jiraIssueWiki` → payload `wiki` (bridge OPTIONAL + content-script
+  `rebuildProviderPayload`). Settings `options.js` "Jira: site + email + token" (`jiraPatternOf`, `saveJira`,
+  `prefillJira`), pane `data-pane="jira"`. Panel `openJiraSettings`, `issueHostsFor`, `showOpenInJira`; field kinds
+  `text` + `required` (`panel-fields.js`, `renderField`). Ticket `_jiraSendable`, `data-action="jira-send"`. Home
+  `createTarget`/`uploadAttachments`; store `cleanIssue` (Jira `/browse/KEY-N`). Tests `tests/tracker-jira.test.ts`;
+  e2e `e2e/ext-jira.e2e.mjs` (`e2e:jira`), Jira leg in `ext-firefox-token-path`.
   Tests `tests/tracker-{oauth,auth-store,adapters}.test.ts`; e2e `e2e/ext-tracker-create.e2e.mjs` (`e2e:tracker`,
   token path) and `e2e/ext-github-connect.e2e.mjs` (`e2e:github-connect`, device flow) stub GitHub with
   `context.route`, which reaches the worker's fetches but NOT tabs the extension opens.

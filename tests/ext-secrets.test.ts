@@ -166,7 +166,7 @@ describe('extension mode — status snapshot answers synchronously', () => {
     expect(JSON.stringify(getIntegrationStatus())).not.toContain(GH_TOKEN);
 
     setIntegrationStatus(null);
-    expect(getIntegrationStatus()).toEqual({ github: false, linear: false, slack: false, ai: false, defaultTracker: null, trackerAttention: false, trackerConnected: false });
+    expect(getIntegrationStatus()).toEqual({ github: false, linear: false, slack: false, jira: false, ai: false, defaultTracker: null, trackerAttention: false, trackerConnected: false });
 
     // The default tracker is an id from a fixed list — a repo name or token
     // in that slot is dropped, not carried.

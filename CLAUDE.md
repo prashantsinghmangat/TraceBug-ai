@@ -24,7 +24,7 @@ Local-first bug-capture tool: MV3 browser extension + npm SDK + stdio MCP CLI. M
 - `docs/launch/` - current launch work: `STATE.md` (where things stand - **start here**), `PLAN.md` (what's left), `PROGRESS.md`. The `*-archive.md` files are closed history; don't read them unless you need why.
 
 ## Commands
-- **All gates: `node scripts/check.mjs`** (`--full` if extension files changed; at the end of a phase also run `npm run ext:firefox` by hand - it opens Firefox and is not a gate, so `check.mjs` has no `--firefox`). One line per gate, full output only on failure. See the `gates` skill; don't run the npm scripts one by one.
+- **Gates: `node scripts/check.mjs`** (typecheck, lint, test, build) plus only the gates the change touches, named on the same line (e.g. `node scripts/check.mjs typecheck lint test build build:ext e2e:jira`). **`--full` only before a release** or when the owner asks (owner, 2026-12-02: full runs are too slow for everyday work). `npm run ext:firefox` is by hand, not a gate. One line per gate, full output only on failure. See the `gates` skill; don't run the npm scripts one by one.
 - Build SDK + extension bundle: `npm run build` (tsup; rewrites `tracebug-extension/tracebug-sdk-ext.js` and `website/public/tracebug-sdk.js`, then reload the unpacked extension)
 - Single test file: `npx vitest run tests/storage.test.ts --reporter=dot` | e2e: `node e2e/<name>.e2e.mjs` (run only the related suite)
 - Benchmark: `node e2e/benchmark.mjs`

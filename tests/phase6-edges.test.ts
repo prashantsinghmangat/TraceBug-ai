@@ -188,14 +188,14 @@ describe('an oversize export says so before it is built', () => {
 describe('the Jira button no longer implies filing', () => {
   it('says "Copy for Jira"', () => {
     expect(QUICKBUG).toContain('Copy for Jira');
-    // The bare label is gone — it read as "file into Jira", which TraceBug
-    // cannot do (Jira Cloud is CORS-blocked for browser XHR).
+    // The bare label is gone — it read as "file into Jira". Filing is "Send to
+    // Jira" (the extension's worker, once Jira is connected); this one copies.
     expect(QUICKBUG).not.toMatch(/role="menuitem">\$\{_ic\("ticket"\)\} Jira</);
   });
 
-  it('explains why it is copy-only', () => {
+  it('says it copies, and where filing directly lives', () => {
     const btn = QUICKBUG.slice(QUICKBUG.indexOf('data-action="jira"'));
-    expect(btn.slice(0, 400)).toMatch(/cannot file|CORS/i);
+    expect(btn.slice(0, 400)).toMatch(/Copies the report as Jira markup.*connect Jira in TraceBug settings/i);
   });
 });
 

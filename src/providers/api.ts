@@ -19,7 +19,7 @@
 
 // ── Tracker types ─────────────────────────────────────────────────────────
 
-export type TrackerProvider = "github" | "linear" | "slack";
+export type TrackerProvider = "github" | "linear" | "slack" | "jira";
 
 export interface GitHubConfig {
   /** Personal access token with `repo` (or `public_repo`) scope. */
@@ -86,6 +86,8 @@ export interface CreateIssueResult {
   found?: boolean;
   /** Display name of the tracker it actually went to — the Create panel can switch. */
   label?: string;
+  /** Jira: fields its create screen refused, dropped and filed without. */
+  skippedFields?: string[];
 }
 
 /** What the page supplies for a GitHub/Linear send. Nothing else is accepted. */
@@ -99,6 +101,9 @@ export interface IssueAttachment {
 export interface IssueContent {
   title: string;
   body: string;
+  /** Jira's wiki markup for the same report (jira-issue.ts). Sent alongside the
+   *  Markdown `body` so the Create panel can switch tracker either way. */
+  wiki?: string;
   /** Screenshots and the .html report. Trackers that can't upload ignore it. */
   attachments?: IssueAttachment[];
   /** A random UUID v4 made once per send and reused on every retry of it —
@@ -225,11 +230,14 @@ export const PROVIDER_ORIGINS = {
  *  - Linear: not published. Matched to GitHub's as a safe ceiling; at this
  *    size the body is far past useful anyway, so a cap we never need costs
  *    nothing and a missing one costs the whole send.
+ *  - Jira: 32,767 — the default limit of a text field (Cloud and Data
+ *    Center). Its wiki body is cut by trackers.ts capJiraWiki.
  */
 export const PROVIDER_BODY_LIMITS: Record<TrackerProvider, number> = {
   github: 65536,
   slack: 40000,
   linear: 65536,
+  jira: 32767,
 };
 
 export interface CappedBody {
@@ -275,7 +283,7 @@ function openFenceCount(text: string): number {
  */
 export function capProviderBody(provider: TrackerProvider, text: string): CappedBody {
   const limit = PROVIDER_BODY_LIMITS[provider] ?? PROVIDER_BODY_LIMITS.github;
-  const label = provider === "github" ? "GitHub" : provider === "linear" ? "Linear" : "Slack";
+  const label = provider === "github" ? "GitHub" : provider === "linear" ? "Linear" : provider === "jira" ? "Jira" : "Slack";
   const body = typeof text === "string" ? text : String(text ?? "");
   if (body.length <= limit) return { text: body, limit };
 

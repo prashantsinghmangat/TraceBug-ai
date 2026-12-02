@@ -5031,6 +5031,10 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     triggerDownload(url, filename);
     return { filename, blob, url, sizeBytes: blob.size };
   }
+  async function buildReplayBlob(session, report, options) {
+    const { blob } = await buildReplayPayload(session, report, options);
+    return blob;
+  }
   async function buildReplayPayload(session, report, options) {
     var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     const rrwebEvents = (_a = report.video) == null ? void 0 : _a.rrwebEvents;
@@ -5759,6 +5763,239 @@ body{margin:0;background:#fff;color:#111113;font:14px/1.6 ui-sans-serif,system-u
     }
   };
 
+  // src/jira-issue.ts
+  function generateJiraTicket(report, opts = {}) {
+    const filed = !!opts.filed;
+    const env = report.environment;
+    const priority = determinePriority(report);
+    const labels = ["tracebug", "bug"];
+    if (report.consoleErrors.length > 0) labels.push("has-errors");
+    if (report.networkErrors.length > 0) labels.push("api-failure");
+    const envStr = `${env.browser} ${env.browserVersion} / ${env.os} / ${env.viewport} / ${env.deviceType}`;
+    let desc = "";
+    const rc = formatRootCauseLine(report.rootCause);
+    if (rc) {
+      desc += `{panel:title=Possible Cause (${report.rootCause.confidence} confidence)|borderColor=#c1c7d0|titleBGColor=#deebff|bgColor=#f4f9ff}
+${report.rootCause.hint}
+{panel}
+
+`;
+    }
+    if (report.summary) {
+      desc += `{panel:title=TL;DR|borderStyle=solid|borderColor=#ccc|titleBGColor=#f4f5f7|bgColor=#fafbfc}
+${report.summary}
+{panel}
+
+`;
+    }
+    if (report.clickedElement) {
+      const ce = report.clickedElement;
+      const label = ce.text || ce.ariaLabel || ce.id || ce.tag;
+      desc += `*User clicked:* {{<${ce.tag}>}} "${label}"`;
+      if (ce.selector) desc += ` \u2014 {{${ce.selector}}}`;
+      desc += `
+
+`;
+    }
+    if (report.sessionSteps && report.sessionSteps.length > 0) {
+      desc += `h3. Recent Actions
+`;
+      for (const step of report.sessionSteps) {
+        desc += `# ${step}
+`;
+      }
+      desc += `
+`;
+    }
+    desc += `h3. Steps to Reproduce
+`;
+    if (report.steps) {
+      desc += `{noformat}
+${report.steps}
+{noformat}
+
+`;
+    }
+    if (report.annotations.length > 0) {
+      desc += `h3. Tester Notes
+`;
+      for (const note of report.annotations) {
+        desc += `* *[${note.severity.toUpperCase()}]* ${note.text}
+`;
+        if (note.expected) desc += `** *Expected:* ${note.expected}
+`;
+        if (note.actual) desc += `** *Actual:* ${note.actual}
+`;
+      }
+      desc += `
+`;
+    }
+    const hasTesterResult = report.annotations.some((a) => a.actual);
+    if (!hasTesterResult && report.consoleErrors.length > 0) {
+      desc += `h3. Actual Result
+Application throws error:
+{code}${report.consoleErrors[0].message}{code}
+
+`;
+    }
+    if (report.consoleErrors.length > 0) {
+      desc += `h3. Console Errors
+{code}
+`;
+      for (const err of report.consoleErrors.slice(0, 3)) {
+        desc += `${err.message}
+`;
+        if (err.stack) {
+          const stackLines = err.stack.split("\n").filter((l) => l.trim().startsWith("at ")).slice(0, 3);
+          if (stackLines.length > 0) desc += `${stackLines.join("\n")}
+`;
+        }
+      }
+      desc += `{code}
+
+`;
+    }
+    if (report.networkErrors.length > 0) {
+      desc += `h3. Failed Requests
+`;
+      desc += `||Method||URL||Status||Duration||
+`;
+      for (const req of report.networkErrors) {
+        const status = req.status === 0 ? "Network Error" : String(req.status);
+        desc += `|${req.method}|${req.url.slice(0, 80)}|${status}|${req.duration}ms|
+`;
+      }
+      desc += `
+`;
+      const withBody = report.networkErrors.filter((r) => r.response && r.response.length > 0);
+      if (withBody.length > 0) {
+        desc += `h4. Response Snippets
+`;
+        for (const req of withBody) {
+          const status = req.status === 0 ? "Network Error" : String(req.status);
+          desc += `*${req.method} ${req.url.slice(0, 80)} \u2192 ${status}*
+`;
+          desc += `{code}${(req.response || "").replace(/\{code\}/g, "{ code }")}{code}
+`;
+        }
+        desc += `
+`;
+      }
+    }
+    if (report.voiceTranscripts && report.voiceTranscripts.length > 0) {
+      desc += `h3. Bug Description (Voice)
+`;
+      desc += `{quote}
+`;
+      for (const vt of report.voiceTranscripts) {
+        desc += `${vt.text}
+`;
+      }
+      desc += `{quote}
+
+`;
+    }
+    if (report.video) {
+      const v = report.video;
+      const ext = v.mimeType.includes("mp4") ? "mp4" : "webm";
+      const stamp = new Date(v.startedAt).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const filename = `tracebug-recording-${stamp}.${ext}`;
+      desc += `h3. Screen Recording
+`;
+      desc += filed ? `_A recording was made (${formatJiraVideoMeta(v)}). It stays in TraceBug: download it from the ticket to attach it._
+` : `_Attach the downloaded recording: {{${filename}}} (${formatJiraVideoMeta(v)})_
+`;
+      if (v.comments.length > 0) {
+        desc += `*Timestamped comments:*
+`;
+        for (const c of v.comments) {
+          desc += `* {{${formatJiraOffset(c.offsetMs)}}} \u2014 ${c.text}
+`;
+        }
+      }
+      desc += `
+`;
+    }
+    if (report.screenshots.length > 0) {
+      desc += `h3. Screenshots
+`;
+      if (!filed) desc += `_Attach the downloaded screenshot files:_
+`;
+      for (const ss of report.screenshots) {
+        desc += `* !${ss.filename}|thumbnail!
+`;
+      }
+      desc += `
+`;
+    }
+    const significantTimeline = report.timeline.filter(
+      (e) => e.type !== "api_request" || e.isError
+    );
+    if (significantTimeline.length > 0) {
+      desc += `h3. Session Timeline
+{code}
+`;
+      desc += formatTimelineText(significantTimeline);
+      desc += `
+{code}
+
+`;
+    }
+    desc += `h3. Environment
+`;
+    desc += `* *Browser:* ${env.browser} ${env.browserVersion}
+`;
+    desc += `* *OS:* ${env.os}
+`;
+    desc += `* *Viewport:* ${env.viewport}
+`;
+    desc += `* *Device:* ${env.deviceType}
+`;
+    desc += `* *URL:* ${env.url}
+
+`;
+    desc += opts.footer === false ? `----
+_Session: ${report.session.sessionId.slice(0, 8)}_
+` : `----
+_Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-first bug reports \xB7 Session: ${report.session.sessionId.slice(0, 8)}_
+`;
+    return {
+      summary: report.title,
+      description: desc,
+      environment: envStr,
+      stepsToReproduce: report.steps || "",
+      priority,
+      labels
+    };
+  }
+  function formatJiraVideoMeta(v) {
+    const sec = Math.max(0, Math.floor(v.durationMs / 1e3));
+    const m = Math.floor(sec / 60).toString().padStart(2, "0");
+    const s = (sec % 60).toString().padStart(2, "0");
+    const sizeMb = (v.sizeBytes / (1024 * 1024)).toFixed(1);
+    return `${m}:${s} \xB7 ${sizeMb} MB`;
+  }
+  function formatJiraOffset(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1e3));
+    const m = Math.floor(sec / 60).toString().padStart(2, "0");
+    const s = (sec % 60).toString().padStart(2, "0");
+    return `${m}:${s}`;
+  }
+  function determinePriority(report) {
+    switch (report.severity) {
+      case "critical":
+        return "Highest";
+      case "high":
+        return "High";
+      case "medium":
+        return "Medium";
+      case "low":
+        return "Low";
+      default:
+        return "Low";
+    }
+  }
+
   // src/integrations/issue-signature.ts
   var KEY = "tracebug_issue_signature";
   var TEXT = "Reported with TraceBug";
@@ -5787,7 +6024,7 @@ ${issueSignatureMarkdown()}`;
   }
 
   // src/ext-transport.ts
-  var EMPTY = { github: false, linear: false, slack: false, ai: false, defaultTracker: null, trackerAttention: false, trackerConnected: false };
+  var EMPTY = { github: false, linear: false, slack: false, jira: false, ai: false, defaultTracker: null, trackerAttention: false, trackerConnected: false };
   var _status = { ...EMPTY };
 
   // src/integrations/tracker-client.ts
@@ -5812,6 +6049,9 @@ ${issueSignatureMarkdown()}`;
 ---
 
 ${issueFooterMarkdown(report.session.sessionId)}`;
+  }
+  function jiraIssueWiki(report) {
+    return generateJiraTicket(report, { filed: true, footer: issueSignatureEnabled() }).description;
   }
 
   // src/home/detail.ts
@@ -5896,9 +6136,15 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     if (!issue || typeof issue.url !== "string") return null;
     try {
       const u = new URL(issue.url);
-      if (u.protocol !== "https:" || u.hostname !== "github.com") return null;
+      if (u.protocol !== "https:") return null;
+      if (issue.tracker === "jira") {
+        const key = /\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)$/.exec(u.pathname);
+        if (!key || u.search || u.hash) return null;
+        return { url: u.href, ref: typeof issue.ref === "string" && issue.ref ? issue.ref.slice(0, 40) : key[1], tracker: "jira" };
+      }
+      if (u.hostname !== "github.com") return null;
       const ref = typeof issue.ref === "string" && issue.ref ? issue.ref.slice(0, 40) : ((_a = /\/issues\/(\d+)/.exec(u.pathname)) == null ? void 0 : _a[1]) ? `#${/\/issues\/(\d+)/.exec(u.pathname)[1]}` : "Issue";
-      return { url: u.href, ref };
+      return { url: u.href, ref, tracker: "github" };
     } catch (e) {
       return null;
     }
@@ -6487,7 +6733,7 @@ ${link}`)}`;
         }
       });
     } else {
-      mountEl.appendChild(h("p", {}, "Manage GitHub, Linear and Slack in ", h("a", { href: "options.html#integrations", text: "Settings" }), "."));
+      mountEl.appendChild(h("p", {}, "Manage GitHub, Linear, Jira and Slack in ", h("a", { href: "options.html#integrations", text: "Settings" }), "."));
     }
     const agents = h("div", { class: "agents", "data-home": "agents" });
     for (const [id, s] of Object.entries(MCP_SETUP)) {
@@ -7534,7 +7780,7 @@ ${report.steps}`;
     const { meta, ticket } = d;
     const title = ticket.title || displayTitle(meta) || (report == null ? void 0 : report.title) || "Untitled ticket";
     const link = safeHttpUrl(((_a = ticket.environment) == null ? void 0 : _a.url) || meta.url || "");
-    const issueBtn = iconButton(mark("github"), "Create GitHub issue", { class: "secondary", "data-action": "create-issue" });
+    const issueBtn = iconButton(icon("upload"), "Create issue", { class: "secondary", "data-action": "create-issue" });
     issueBtn.addEventListener("click", () => {
       void createIssue(d, issueBtn);
     });
@@ -8256,14 +8502,15 @@ ${report.steps}`;
   function issueBadge(meta) {
     const link = issueLink(meta.issue);
     if (!link) return null;
+    const name = link.tracker === "jira" ? "Jira" : "GitHub";
     return h("a", {
       class: "issue-badge",
       href: link.url,
       target: "_blank",
       rel: "noopener noreferrer",
       "data-home": "issue-badge",
-      title: "Open the GitHub issue",
-      text: `GitHub ${link.ref}`
+      title: `Open the ${name} issue`,
+      text: `${name} ${link.ref}`
     });
   }
   async function copyForAgent(d) {
@@ -8281,20 +8528,54 @@ ${report.steps}`;
     for (const c of children) if (c) el.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
     el.hidden = children.length === 0;
   }
+  async function createTarget() {
+    const st = await ask({ type: "tb:tracker:status" }).catch(() => null);
+    const id = st && st.summary ? st.summary.defaultId : null;
+    return id === "linear" || id === "jira" ? id : "github";
+  }
+  var ATTACH_FILE = 20 * 1024 * 1024;
+  var ATTACH_TOTAL = 28 * 1024 * 1024;
+  async function uploadAttachments(d, report) {
+    const out = [];
+    let total = 0;
+    for (const s of (d.ticket.screenshots || []).slice(0, 5)) {
+      const one = firstShotAttachment([s])[0];
+      if (!one) continue;
+      const bytes = Math.floor(one.data.length * 3 / 4);
+      if (total + bytes > ATTACH_TOTAL) continue;
+      total += bytes;
+      out.push(one);
+    }
+    try {
+      const blob = await buildReplayBlob(d.ticket, report, {});
+      if (blob.size <= ATTACH_FILE && total + blob.size <= ATTACH_TOTAL) {
+        const data = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+          r.onerror = () => reject(r.error);
+          r.readAsDataURL(blob);
+        });
+        out.push({ name: `tracebug-report-${d.ticket.sessionId.slice(0, 8)}.html`, type: "text/html", data });
+      }
+    } catch (e) {
+    }
+    return out;
+  }
   async function createIssue(d, btn) {
     if (!d.report) {
       announce("This ticket's data couldn't be read.");
       return;
     }
     const report = ticketReport(d.ticket, true);
-    const files = firstShotAttachment(d.ticket.screenshots);
-    const payload = { title: issueTitle(report, true), body: issueBody(report, true) };
-    if (files.length) payload.attachments = files;
     btn.disabled = true;
+    const tracker = await createTarget();
+    const files = tracker === "github" ? firstShotAttachment(d.ticket.screenshots) : await uploadAttachments(d, report);
+    const payload = { title: issueTitle(report, true), body: issueBody(report, true), wiki: jiraIssueWiki(report) };
+    if (files.length) payload.attachments = files;
     const inPage = panelCapable();
     const res = await send(
       "tb:home:create-issue",
-      { ticketId: d.id, payload, panel: inPage }
+      { ticketId: d.id, payload, panel: inPage, tracker }
     );
     btn.disabled = false;
     if (res.ok && res.panel && typeof res.panel.id === "string" && typeof res.panel.nonce === "string") {
@@ -8313,17 +8594,19 @@ ${report.steps}`;
       return;
     }
     if (res.ok) {
-      showIssueNote("Pick the repository and press Create in the TraceBug window. The issue link shows here afterwards.");
+      showIssueNote("Pick where it goes and press Create in the TraceBug window. The issue link shows here afterwards.");
       announce("Opened the Create issue window");
       return;
     }
     if (res.code === "not_connected") {
+      const name = tracker === "jira" ? "Jira" : tracker === "linear" ? "Linear" : "GitHub";
+      const where = tracker === "github" ? "connect=github" : `token=${tracker}`;
       showIssueNote(
-        "GitHub isn't connected yet. ",
-        h("a", { href: "options.html#integrations:connect=github", "data-home": "connect-github", text: "Connect GitHub in Settings" }),
+        `${name} isn't connected yet. `,
+        h("a", { href: `options.html#integrations:${where}`, "data-home": `connect-${tracker}`, text: `Connect ${name} in Settings` }),
         "."
       );
-      announce("Connect GitHub first");
+      announce(`Connect ${name} first`);
       return;
     }
     showIssueNote(res.error || "Couldn't start the issue.");
@@ -8331,7 +8614,7 @@ ${report.steps}`;
   }
   async function fallbackToWindow(id, nonce) {
     const res = await ask({ type: "tb:panel:fallback", id, nonce });
-    if (res && res.ok) showIssueNote("Pick the repository and press Create in the TraceBug window. The issue link shows here afterwards.");
+    if (res && res.ok) showIssueNote("Pick where it goes and press Create in the TraceBug window. The issue link shows here afterwards.");
     else showIssueNote(res && res.error || "Couldn't open the Create issue window.");
   }
   function refreshDetailIssue() {

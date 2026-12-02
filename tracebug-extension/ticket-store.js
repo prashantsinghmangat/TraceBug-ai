@@ -80,6 +80,18 @@
 
   function fail(code, error) { return { ok: false, code: code, error: error }; }
 
+  // An issue link a ticket may keep: GitHub's (github.com), or a Jira issue on
+  // the user's own site (https, ".../browse/KEY-12"), marked tracker "jira".
+  var JIRA_ISSUE_RE = /^https:\/\/[^\/\s?#]+(\/[^\s?#]*)?\/browse\/[A-Za-z][A-Za-z0-9_]*-\d+$/;
+  function cleanIssue(issue, at) {
+    if (!issue || typeof issue.url !== "string" || issue.url.length > 500) return null;
+    var jira = issue.tracker === "jira";
+    if (jira ? !JIRA_ISSUE_RE.test(issue.url) : !/^https:\/\/github\.com\//.test(issue.url)) return null;
+    var out = { url: issue.url, ref: typeof issue.ref === "string" ? issue.ref.slice(0, 40) : "", at: at };
+    if (jira) out.tracker = "jira";
+    return out;
+  }
+
   function createTicketStore(backend, now) {
     var clock = typeof now === "function" ? now : function () { return Date.now(); };
 
@@ -284,10 +296,8 @@
       var meta = res.meta;
       var changed = false;
       if (STATUSES.indexOf(x.status) !== -1) { meta.status = x.status; changed = true; }
-      if (x.issue && typeof x.issue.url === "string" && /^https:\/\/github\.com\//.test(x.issue.url)) {
-        meta.issue = { url: x.issue.url.slice(0, 500), ref: typeof x.issue.ref === "string" ? x.issue.ref.slice(0, 40) : "", at: clock() };
-        changed = true;
-      }
+      var issue = cleanIssue(x.issue, clock());
+      if (issue) { meta.issue = issue; changed = true; }
       if (changed) {
         var body = await backend.getBody(meta.id);
         try { await backend.put(meta, body); } catch (e) { /* the ticket itself is restored */ }
@@ -324,11 +334,12 @@
      */
     async function setIssue(id, issue) {
       if (typeof id !== "string" || !id) return fail("bad_ticket", "No ticket id.");
-      if (!issue || typeof issue.url !== "string" || !/^https:\/\/github\.com\//.test(issue.url)) return fail("bad_issue", "Not an issue link.");
+      var clean = cleanIssue(issue, clock());
+      if (!clean) return fail("bad_issue", "Not an issue link.");
       var meta = await backend.getMeta(id);
       var body = meta ? await backend.getBody(id) : null;
       if (!meta || !body) return fail("not_found", "Ticket not found.");
-      meta.issue = { url: issue.url.slice(0, 500), ref: typeof issue.ref === "string" ? issue.ref.slice(0, 40) : "", at: clock() };
+      meta.issue = clean;
       try { await backend.put(meta, body); } catch (e) { return fail("write_failed", "The issue link could not be saved."); }
       return { ok: true, meta: meta };
     }

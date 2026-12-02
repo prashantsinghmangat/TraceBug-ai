@@ -16,8 +16,8 @@ import type { OAuthSpec, TokenSet } from "./oauth";
 import { OAuthError, refreshTokens } from "./oauth";
 
 /** Trackers that file issues (title + body). Slack is a webhook, not here. */
-export type IssueTracker = "github" | "linear";
-export const ISSUE_TRACKERS: IssueTracker[] = ["github", "linear"];
+export type IssueTracker = "github" | "linear" | "jira";
+export const ISSUE_TRACKERS: IssueTracker[] = ["github", "linear", "jira"];
 
 export interface StoredOAuth {
   tokens: TokenSet;
@@ -39,6 +39,10 @@ export interface AuthStorage {
 export interface LegacyIntegrations {
   github?: { token?: string; repo?: string; labels?: string[] };
   linear?: { apiKey?: string; teamId?: string };
+  /** Jira has no OAuth for a public client (ADR 010): the site, the Atlassian
+   *  account email (Cloud: Basic auth with an API token) or none (Data Center:
+   *  a personal access token, Bearer), and the token. `project` is a key. */
+  jira?: { site?: string; email?: string; token?: string; project?: string };
 }
 
 export interface ResolvedAuth {
@@ -46,6 +50,10 @@ export interface ResolvedAuth {
   /** The credential. Stays inside the worker. */
   token: string;
   account?: string;
+  /** Jira only: the site the token belongs to ("https://acme.atlassian.net"). */
+  site?: string;
+  /** Jira Cloud only: the account email for Basic auth. Absent = Bearer (Data Center). */
+  email?: string;
 }
 
 /** Refresh when less than this is left, so a token never expires mid-request. */
@@ -69,6 +77,7 @@ export function legacyToken(tracker: IssueTracker, i: LegacyIntegrations | null 
   if (!i) return "";
   if (tracker === "github") return (i.github && i.github.token) || "";
   if (tracker === "linear") return (i.linear && i.linear.apiKey) || "";
+  if (tracker === "jira") return (i.jira && i.jira.site && i.jira.token) || "";
   return "";
 }
 
@@ -77,7 +86,14 @@ export function legacyContainer(tracker: IssueTracker, i: LegacyIntegrations | n
   if (!i) return "";
   if (tracker === "github") return (i.github && i.github.repo) || "";
   if (tracker === "linear") return (i.linear && i.linear.teamId) || "";
+  if (tracker === "jira") return (i.jira && i.jira.project) || "";
   return "";
+}
+
+/** What a pasted credential needs besides the token: Jira's site and email. */
+function tokenExtras(tracker: IssueTracker, i: LegacyIntegrations | null | undefined): Partial<ResolvedAuth> {
+  if (tracker !== "jira" || !i || !i.jira) return {};
+  return i.jira.email ? { site: i.jira.site, email: i.jira.email } : { site: i.jira.site };
 }
 
 // One refresh in flight per tracker. GitHub and Linear both replace the
@@ -178,7 +194,7 @@ export async function resolveAuth(ctx: AuthContext): Promise<ResolvedAuth> {
       throw new ReconnectNeededError(ctx.label);
     }
   }
-  if (pasted) return { via: "token", token: pasted };
+  if (pasted) return { via: "token", token: pasted, ...tokenExtras(ctx.tracker, ctx.integrations) };
   if (o) throw new ReconnectNeededError(ctx.label);
   throw new NotConnectedError(ctx.label);
 }

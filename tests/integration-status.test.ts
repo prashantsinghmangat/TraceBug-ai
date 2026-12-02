@@ -61,7 +61,7 @@ describe("summarizeIntegrations", () => {
   });
 
   it("ignores unknown and duplicate rows", () => {
-    const s = summarizeIntegrations([{ id: "jira", label: "Jira", connected: true } as StatusInput, gh(), gh({ account: "dup" })]);
+    const s = summarizeIntegrations([{ id: "gitlab", label: "GitLab", connected: true } as StatusInput, gh(), gh({ account: "dup" })]);
     expect(s.connections.map((c) => c.id)).toEqual(["github"]);
     expect(s.connections[0].account).toBe("octo");
   });

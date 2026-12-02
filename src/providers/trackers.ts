@@ -11,8 +11,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { CreateIssueResult, IssueAttachment, IssueContent } from "./api";
-import { capProviderBody, isGitHubPageUrl, isSendId, issueMarkerComment, parseJsonOrThrow, postGitHubIssue, postLinearIssue, PROVIDER_BODY_LIMITS, throwIfGitHubSpecial } from "./api";
-import type { IssueTracker, ResolvedAuth } from "./auth-store";
+import { capProviderBody, friendlyStatus, isGitHubPageUrl, isSendId, issueMarkerComment, parseJsonOrThrow, postGitHubIssue, postLinearIssue, PROVIDER_BODY_LIMITS, ProviderHttpError, throwIfGitHubSpecial } from "./api";
+import type { IssueTracker, LegacyIntegrations, ResolvedAuth } from "./auth-store";
 import type { OAuthSpec } from "./oauth";
 import { GITHUB_APP_INSTALL_URL, OAUTH_CLIENTS, hasOAuthClient } from "./oauth-clients";
 
@@ -37,10 +37,13 @@ export interface FieldOption {
 export interface FieldSpec {
   key: string;
   label: string;
-  kind: "multi" | "single";
+  /** "text": typed by the user (Jira labels), no options. */
+  kind: "multi" | "single" | "text";
   options: FieldOption[];
   /** One sentence shown under the field. */
   note?: string;
+  /** A single pick that can't be left empty (Jira's issue type). */
+  required?: boolean;
 }
 
 export type FieldValues = Record<string, string | string[]>;
@@ -473,6 +476,406 @@ export const linear: TrackerAdapter = {
   },
 };
 
+// ── Jira ──────────────────────────────────────────────────────────────────
+// No OAuth (ADR 010: 3LO needs a client secret). The user's own site, with an
+// Atlassian API token (Cloud, Basic auth with the account email) or a personal
+// access token (Data Center, Bearer). REST API v2 and wiki markup: both work
+// on Cloud and Data Center. The site's origin is an optional host permission
+// requested at Connect — covered by the optional <all_urls>, so no manifest
+// change. Every call goes from the worker straight to that site.
+
+/**
+ * "acme.atlassian.net", "https://acme.atlassian.net/jira/software/…" or a
+ * Data Center address with a context path ("https://jira.corp.com/jira") →
+ * the base the REST paths hang off, or "" if it isn't one. https only, except
+ * localhost (a local test server): a Basic credential never goes over http.
+ */
+export function normalizeJiraSite(input: unknown): string {
+  if (typeof input !== "string") return "";
+  let raw = input.trim();
+  if (!raw || raw.length > 300 || /\s/.test(raw)) return "";
+  if (!/^[a-z]+:\/\//i.test(raw)) raw = "https://" + raw;
+  let u: URL;
+  try { u = new URL(raw); } catch { return ""; }
+  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return "";
+  if (u.username || u.password || (!u.hostname.includes(".") && !local)) return "";
+  // Cloud sites live at the root; anything after the host is a UI page.
+  if (/\.atlassian\.net$/i.test(u.hostname)) return u.origin;
+  // Data Center: keep a context path, drop a UI page under it.
+  const path = u.pathname
+    .replace(/\/(browse|secure|projects|issues|plugins|rest|login\.jsp|jira\/software|jira\/core)(\/.*)?$/i, "")
+    .replace(/\/+$/, "");
+  return /^(\/[\w.~-]+)*$/.test(path) ? u.origin + path : "";
+}
+
+/** The optional host permission a site needs. Match patterns carry no port. */
+export function jiraHostPattern(site: string): string {
+  try {
+    const u = new URL(site);
+    return `${u.protocol}//${u.hostname}/*`;
+  } catch { return ""; }
+}
+
+/** Plausible shape of an Atlassian API token or a Data Center PAT (the site decides). */
+export function plausibleJiraToken(secret: unknown): secret is string {
+  return typeof secret === "string" && /^[A-Za-z0-9_\-.:=+/]{16,600}$/.test(secret);
+}
+
+/** An email address, loosely: the site is the judge. */
+export function plausibleEmail(email: unknown): email is string {
+  return typeof email === "string" && email.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(email);
+}
+
+/** Basic base64(email:token) for Cloud, Bearer for a Data Center PAT. */
+export function jiraAuthHeader(auth: ResolvedAuth): string {
+  if (!auth.email) return `Bearer ${auth.token}`;
+  const bytes = new TextEncoder().encode(`${auth.email}:${auth.token}`);
+  let bin = "";
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return `Basic ${btoa(bin)}`;
+}
+
+function jiraBase(auth: ResolvedAuth): string {
+  const base = normalizeJiraSite(auth.site || "");
+  if (!base) throw new Error("Jira isn't set up: add your site in TraceBug settings.");
+  return base;
+}
+
+/** Jira's own words for a refusal: errorMessages plus each field's message. */
+export function jiraErrorText(body: unknown): { text: string; fields: Record<string, string> } {
+  const out: string[] = [];
+  const fields: Record<string, string> = {};
+  if (body && typeof body === "object") {
+    const b = body as { errorMessages?: unknown; errors?: unknown; message?: unknown };
+    if (Array.isArray(b.errorMessages)) b.errorMessages.forEach((m) => { if (typeof m === "string" && m) out.push(m); });
+    if (b.errors && typeof b.errors === "object" && !Array.isArray(b.errors)) {
+      for (const [k, v] of Object.entries(b.errors as Record<string, unknown>)) {
+        if (typeof v === "string" && v) { fields[k] = v; out.push(`${k}: ${v}`); }
+      }
+    }
+    if (!out.length && typeof b.message === "string" && b.message) out.push(b.message);
+  }
+  return { text: out.join("; ").slice(0, 600), fields };
+}
+
+/** A refusal with Jira's words, and where to finish by hand (the project in Jira). */
+export class JiraRequestError extends ProviderHttpError {
+  openUrl?: string;
+  fields: Record<string, string>;
+  constructor(message: string, status: number, fields: Record<string, string> = {}, openUrl?: string) {
+    super(message, status);
+    this.name = "JiraRequestError";
+    this.fields = fields;
+    this.openUrl = openUrl;
+  }
+}
+
+async function jiraFetch(auth: ResolvedAuth, path: string, signal?: AbortSignal, init: RequestInit = {}): Promise<Response> {
+  return fetch(jiraBase(auth) + path, {
+    ...init,
+    signal,
+    cache: "no-store",
+    // The token is the credential: never the browser's own Jira session cookie.
+    credentials: "omit",
+    headers: {
+      accept: "application/json",
+      authorization: jiraAuthHeader(auth),
+      // Jira's XSRF check is for browser forms; this request is an API client.
+      "x-atlassian-token": "no-check",
+      ...(init.headers as Record<string, string> | undefined),
+    },
+  });
+}
+
+/** A JSON answer, or a JiraRequestError carrying Jira's own words. */
+async function jiraJson<T>(auth: ResolvedAuth, path: string, signal?: AbortSignal, init?: RequestInit): Promise<T> {
+  const res = await jiraFetch(auth, path, signal, init);
+  if (res.ok) {
+    if (res.status === 204) return {} as T;
+    try { return (await res.json()) as T; } catch { throw new Error("Jira returned an unreadable response."); }
+  }
+  let body: unknown = null;
+  try { body = await res.json(); } catch { /* not JSON */ }
+  const own = jiraErrorText(body);
+  throw new JiraRequestError(jiraStatusText(res.status, own.text), res.status, own.fields);
+}
+
+function jiraStatusText(status: number, own: string): string {
+  if (status === 401) return "Jira didn't accept this token. Check the email and token, and that the token hasn't expired or been revoked.";
+  if (status === 403) return "Your Jira account isn't allowed to do this" + (own ? ` (${own})` : ".");
+  const friendly = friendlyStatus(status, "Jira", "tracker");
+  return own && own !== friendly ? `${friendly} (${own})` : friendly;
+}
+
+const JIRA_KEY_RE = /^[A-Za-z][A-Za-z0-9_]{0,49}$/;
+const JIRA_ID_RE = /^\d{1,20}$/;
+/** Summary is a one-line field of at most 255 characters. */
+const JIRA_SUMMARY_MAX = 255;
+
+/** Wiki-markup blocks that must be closed, or the rest renders inside one. */
+const JIRA_BLOCKS = ["code", "noformat", "panel", "quote"];
+
+/**
+ * Cut a wiki body to Jira's limit at a clean line, close any block left open,
+ * and say so. Leaves room for the send marker. Untouched when it fits.
+ */
+export function capJiraWiki(text: string, limit = PROVIDER_BODY_LIMITS.jira - 80): { text: string; cut: boolean } {
+  const body = typeof text === "string" ? text : "";
+  if (body.length <= limit) return { text: body, cut: false };
+  const notice = "\n\n----\n*Cut off here by TraceBug*: this report is longer than a Jira description takes. " +
+    "The full report is the attached TraceBug .html file.";
+  const closers = JIRA_BLOCKS.length * 12;
+  let keep = body.slice(0, Math.max(0, limit - notice.length - closers));
+  const nl = keep.lastIndexOf("\n");
+  if (nl > keep.length - 1000) keep = keep.slice(0, nl);
+  keep = keep.replace(/\s+$/, "");
+  for (const b of JIRA_BLOCKS) {
+    const n = (keep.match(new RegExp(`\\{${b}(?::[^}]*)?\\}`, "g")) || []).length;
+    if (n % 2 === 1) keep += `\n{${b}}`;
+  }
+  return { text: keep + notice, cut: true };
+}
+
+/** The line a send id is written as in a Jira description (small, grey). */
+export function jiraMarker(sendId: string | undefined): string {
+  return isSendId(sendId) ? `tracebug:${sendId}` : "";
+}
+
+/** Description = the wiki report, then the marker; within Jira's limit. */
+export function jiraDescription(content: IssueContent): string {
+  const mark = jiraMarker(content.sendId);
+  const text = capJiraWiki(content.wiki || content.body).text;
+  return mark ? `${text}\n\n{color:#97a0af}${mark}{color}` : text;
+}
+
+/** "id:<accountId>" (Cloud) or "name:<username>" (Data Center) → Jira's user ref. */
+function jiraUserRef(pick: string): Record<string, string> | null {
+  const m = /^(id|name):(.{1,128})$/.exec(pick);
+  if (!m) return null;
+  return m[1] === "id" ? { accountId: m[2] } : { name: m[2] };
+}
+
+/** Free-text labels → Jira labels (no spaces; Jira refuses them). */
+export function jiraLabels(v: string | string[] | undefined): string[] {
+  const raw = asList(v).join(" ");
+  const out: string[] = [];
+  for (const l of raw.split(/[\s,]+/)) {
+    const label = l.trim().slice(0, 255);
+    if (label && !out.includes(label)) out.push(label);
+  }
+  return out.slice(0, 20);
+}
+
+/** Fields we may drop and retry without when the create screen refuses them. */
+const JIRA_OPTIONAL_FIELDS: Record<string, string> = { priority: "Priority", labels: "Labels", assignee: "Assignee" };
+
+/** TraceBug's caps: Data Center's default attachment limit is 10 MB. */
+export const JIRA_ATTACH_LIMITS = { fileBytes: 10 * 1024 * 1024, totalBytes: 30 * 1024 * 1024, files: 6 };
+
+type JiraProject = { id?: string; key?: string; name?: string; archived?: boolean };
+type JiraUser = { accountId?: string; name?: string; displayName?: string; active?: boolean };
+type JiraIssueType = { id?: string; name?: string; subtask?: boolean };
+
+export const jira: TrackerAdapter = {
+  id: "jira",
+  label: "Jira",
+  containerNoun: "Project",
+  // The site is the user's: trackerHosts() gives its pattern.
+  apiHosts: [],
+  connect() { return null; },
+  async whoAmI(auth, signal) {
+    const d = await jiraJson<{ displayName?: string; emailAddress?: string; name?: string }>(auth, "/rest/api/2/myself", signal);
+    return d.displayName || d.emailAddress || d.name || "";
+  },
+  async listContainers(auth, signal) {
+    const out: Container[] = [];
+    let start = 0;
+    try {
+      // Cloud and Data Center 8.x+: paged.
+      while (out.length < MAX_CONTAINERS) {
+        const d = await jiraJson<{ values?: JiraProject[]; isLast?: boolean; total?: number }>(
+          auth, `/rest/api/2/project/search?startAt=${start}&maxResults=50&orderBy=name`, signal);
+        const page = Array.isArray(d.values) ? d.values : [];
+        out.push(...toJiraContainers(page));
+        start += page.length;
+        if (!page.length || d.isLast === true || (typeof d.total === "number" && start >= d.total)) break;
+      }
+    } catch (err) {
+      // An older Data Center without /project/search: the whole list at once.
+      if ((err as { status?: number }).status !== 404) throw err;
+      const all = await jiraJson<JiraProject[]>(auth, "/rest/api/2/project", signal);
+      out.push(...toJiraContainers(Array.isArray(all) ? all : []));
+    }
+    return out.slice(0, MAX_CONTAINERS);
+  },
+  async listFields(auth, container, signal) {
+    if (!JIRA_KEY_RE.test(container)) return [];
+    const key = encodeURIComponent(container);
+    const [types, priorities, people] = await Promise.all([
+      jiraIssueTypes(auth, key, signal),
+      optionalList(jiraJson<Array<{ id?: string; name?: string }>>(auth, "/rest/api/2/priority", signal)),
+      optionalList(jiraJson<JiraUser[]>(auth, `/rest/api/2/user/assignable/search?project=${key}&maxResults=200`, signal)),
+    ]);
+    const fields: FieldSpec[] = [{
+      key: "issuetype",
+      label: "Issue type",
+      kind: "single",
+      required: true,
+      options: types,
+    }];
+    const prio = (Array.isArray(priorities) ? priorities : []).filter((p) => typeof p.id === "string" && JIRA_ID_RE.test(p.id) && p.name);
+    if (prio.length) fields.push({ key: "priority", label: "Priority", kind: "single", options: prio.map((p) => ({ id: p.id!, label: p.name! })) });
+    const users = (Array.isArray(people) ? people : []).filter((u) => u.active !== false && (u.accountId || u.name)).slice(0, MAX_PEOPLE);
+    if (users.length) {
+      fields.push({
+        key: "assignee",
+        label: "Assignee",
+        kind: "single",
+        options: users.map((u) => ({ id: u.accountId ? `id:${u.accountId}` : `name:${u.name}`, label: u.displayName || u.name || u.accountId! })),
+      });
+    }
+    fields.push({ key: "labels", label: "Labels", kind: "text", options: [], note: "Separate labels with spaces or commas." });
+    return fields;
+  },
+  async createIssue(auth, container, values, content, signal) {
+    if (!JIRA_KEY_RE.test(container)) throw new Error(`"${container}" isn't a Jira project key.`);
+    const base = jiraBase(auth);
+    const type = asList(values.issuetype)[0];
+    if (!type || !JIRA_ID_RE.test(type)) throw new Error("Pick an issue type.");
+    const summary = (content.title || "Bug report").replace(/[\r\n]+/g, " ").trim().slice(0, JIRA_SUMMARY_MAX);
+    const fields: Record<string, unknown> = {
+      project: { key: container },
+      issuetype: { id: type },
+      summary,
+      description: jiraDescription(content),
+    };
+    const prio = asList(values.priority)[0];
+    if (prio && JIRA_ID_RE.test(prio)) fields.priority = { id: prio };
+    const labels = jiraLabels(values.labels);
+    if (labels.length) fields.labels = labels;
+    const who = jiraUserRef(asList(values.assignee)[0] || "");
+    if (who) fields.assignee = who;
+
+    const post = () => jiraJson<{ key?: string; id?: string }>(auth, "/rest/api/2/issue", signal, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ fields }),
+    });
+    const createUrl = `${base}/secure/CreateIssue!default.jspa`;
+    let created: { key?: string; id?: string };
+    const skipped: string[] = [];
+    try {
+      created = await post();
+    } catch (err) {
+      const e = err as JiraRequestError;
+      if (e.status !== 400) throw err;
+      // Only the optional fields we chose were refused ("not on the appropriate
+      // screen"): drop them and file anyway. A 400 created nothing, so a retry
+      // can't file twice.
+      const bad = Object.keys(e.fields || {});
+      const droppable = bad.length > 0 && bad.every((k) => k in JIRA_OPTIONAL_FIELDS && k in fields);
+      if (!droppable) {
+        const own = jiraErrorText({ errors: e.fields }).text || e.message;
+        throw new JiraRequestError(
+          `Jira didn't accept the issue (${own}). This project may need a field TraceBug doesn't fill in: open it in Jira to finish.`,
+          400, e.fields, createUrl);
+      }
+      for (const k of bad) { delete fields[k]; skipped.push(JIRA_OPTIONAL_FIELDS[k]); }
+      created = await post();
+    }
+    if (!created.key || !JIRA_KEY_RE.test(created.key.split("-")[0] || "")) throw new Error("Jira did not return the new issue.");
+    const r: CreateIssueResult = { provider: "jira", ok: true, url: `${base}/browse/${encodeURIComponent(created.key)}`, ref: created.key };
+    if (skipped.length) r.skippedFields = skipped;
+    const up = await uploadJiraFiles(auth, created.key, content.attachments || [], signal);
+    r.attached = up.attached;
+    if (up.failed.length) r.notAttached = up.failed;
+    return r;
+  },
+  async findFiledIssue(auth, container, sendId, since, signal) {
+    const mark = jiraMarker(sendId);
+    if (!mark || !JIRA_KEY_RE.test(container)) return null;
+    // Issues this user reported in the project since just before the first
+    // attempt; the marker in the description says which one is ours.
+    const minutes = Math.max(5, Math.ceil((Date.now() - since) / 60_000) + 2);
+    const jql = `project = "${container}" AND reporter = currentUser() AND created >= "-${minutes}m" ORDER BY created DESC`;
+    const q = `jql=${encodeURIComponent(jql)}&fields=description&maxResults=50`;
+    let d: { issues?: Array<{ key?: string; fields?: { description?: unknown } }> };
+    try {
+      // Cloud's search moved to /search/jql (the old one answers 410).
+      d = await jiraJson(auth, `/rest/api/2/search/jql?${q}`, signal);
+    } catch (err) {
+      const s = (err as { status?: number }).status;
+      if (s !== 404 && s !== 405) throw err;
+      d = await jiraJson(auth, `/rest/api/2/search?${q}`, signal);
+    }
+    const hit = (d.issues || []).find((i) => typeof i.fields?.description === "string" && (i.fields.description as string).includes(mark));
+    if (!hit || typeof hit.key !== "string") return null;
+    return { provider: "jira", ok: true, url: `${jiraBase(auth)}/browse/${encodeURIComponent(hit.key)}`, ref: hit.key };
+  },
+};
+
+function toJiraContainers(list: JiraProject[]): Container[] {
+  return list
+    .filter((p) => typeof p.key === "string" && JIRA_KEY_RE.test(p.key) && !p.archived)
+    .map((p) => ({ id: p.key!, label: p.name || p.key!, detail: p.key }));
+}
+
+/** The project's issue types, "Bug" first; sub-tasks can't be filed alone. */
+async function jiraIssueTypes(auth: ResolvedAuth, key: string, signal?: AbortSignal): Promise<FieldOption[]> {
+  let list: JiraIssueType[] = [];
+  try {
+    // Cloud answers { issueTypes }, Data Center 8.4+ { values }.
+    const d = await jiraJson<{ issueTypes?: JiraIssueType[]; values?: JiraIssueType[] }>(
+      auth, `/rest/api/2/issue/createmeta/${key}/issuetypes?maxResults=100`, signal);
+    list = d.issueTypes || d.values || [];
+  } catch (err) {
+    if ((err as { status?: number }).status !== 404) throw err;
+    const p = await jiraJson<{ issueTypes?: JiraIssueType[] }>(auth, `/rest/api/2/project/${key}`, signal);
+    list = p.issueTypes || [];
+  }
+  const opts = list
+    .filter((t) => typeof t.id === "string" && JIRA_ID_RE.test(t.id) && t.name && t.subtask !== true)
+    .map((t) => ({ id: t.id!, label: t.name! }));
+  const bug = opts.findIndex((o) => o.label.toLowerCase() === "bug");
+  if (bug > 0) opts.unshift(opts.splice(bug, 1)[0]);
+  return opts;
+}
+
+/** Attach files to a filed issue, one request each. A failure is named; the issue stays. */
+export async function uploadJiraFiles(
+  auth: ResolvedAuth,
+  key: string,
+  files: IssueAttachment[],
+  signal?: AbortSignal,
+): Promise<{ attached: number; failed: Array<{ name: string; reason: string }> }> {
+  const out = { attached: 0, failed: [] as Array<{ name: string; reason: string }> };
+  let total = 0;
+  for (const f of files.slice(0, JIRA_ATTACH_LIMITS.files)) {
+    const size = f.data.byteLength;
+    if (size > JIRA_ATTACH_LIMITS.fileBytes || total + size > JIRA_ATTACH_LIMITS.totalBytes) {
+      out.failed.push({ name: f.name, reason: `too large (${(size / 1048576).toFixed(1)} MB)` });
+      continue;
+    }
+    try {
+      const form = new FormData();
+      form.append("file", new Blob([f.data as BlobPart], { type: f.type }), f.name);
+      const res = await jiraFetch(auth, `/rest/api/2/issue/${encodeURIComponent(key)}/attachments`, signal, { method: "POST", body: form });
+      if (!res.ok) {
+        throw new Error(res.status === 413 ? "larger than this Jira site allows"
+          : res.status === 403 ? "you can't attach files in this project"
+          : `upload refused (HTTP ${res.status})`);
+      }
+      total += size;
+      out.attached++;
+    } catch (err) {
+      out.failed.push({ name: f.name, reason: (err as Error).message || "upload failed" });
+    }
+  }
+  for (const f of files.slice(JIRA_ATTACH_LIMITS.files)) out.failed.push({ name: f.name, reason: "too many files" });
+  return out;
+}
+
 /**
  * Look for the issue an earlier, unclear attempt may have filed: once, then
  * once more after a short wait in case the tracker's listing lags.
@@ -596,7 +999,7 @@ export async function revokeLinearToken(token: string, hint: "access_token" | "r
 // against the API here BEFORE saving it. The answer never repeats the secret.
 
 export type SecretCheck =
-  | { ok: true; account: string }
+  | { ok: true; account: string; site?: string }
   | { ok: false; code: "invalid" | "bad_token" | "missing_scope" | "no_access" | "network" | "error"; error: string };
 
 /** A fine-grained personal access token: repository permissions, no scopes. */
@@ -616,7 +1019,10 @@ export async function checkTrackerSecret(
   secret: string,
   container?: string,
   signal?: AbortSignal,
+  /** Jira: the site and (Cloud) account email that go with the token. */
+  extra?: { site?: unknown; email?: unknown },
 ): Promise<SecretCheck> {
+  if (tracker === "jira") return checkJiraSecret(secret, extra || {}, container, signal);
   const label = tracker === "github" ? "GitHub" : "Linear";
   const noun = tracker === "github" ? "token" : "API key";
   if (!plausibleSecret(secret)) {
@@ -671,6 +1077,48 @@ export async function checkTrackerSecret(
   }
 }
 
+/**
+ * Jira: the site must be one, Cloud needs the account email, and the token
+ * must sign in (`/myself`). A project key, if given, must be visible. The
+ * answer names the account and the normalised site, never the token.
+ */
+async function checkJiraSecret(
+  secret: string,
+  extra: { site?: unknown; email?: unknown },
+  container?: string,
+  signal?: AbortSignal,
+): Promise<SecretCheck> {
+  const site = normalizeJiraSite(extra.site);
+  if (!site) return { ok: false, code: "invalid", error: "That isn't a Jira address. Use your site's address, like https://your-team.atlassian.net." };
+  const email = typeof extra.email === "string" ? extra.email.trim() : "";
+  const cloud = /\.atlassian\.net$/i.test(new URL(site).hostname);
+  if (email && !plausibleEmail(email)) return { ok: false, code: "invalid", error: "That doesn't look like an email address." };
+  if (cloud && !email) return { ok: false, code: "invalid", error: "Jira Cloud signs in with your Atlassian account email and an API token. Add the email." };
+  if (!plausibleJiraToken(secret)) {
+    return { ok: false, code: "invalid", error: "That doesn't look like a Jira token. Paste the whole token, with nothing around it." };
+  }
+  const auth: ResolvedAuth = email ? { via: "token", token: secret, site, email } : { via: "token", token: secret, site };
+  try {
+    const account = await jira.whoAmI(auth, signal);
+    const key = typeof container === "string" ? container.trim() : "";
+    if (key && JIRA_KEY_RE.test(key) && !(await containerAccessible("jira", auth, key, signal))) {
+      return { ok: false, code: "no_access", error: `This account can't see the Jira project ${key}.` };
+    }
+    return { ok: true, account, site };
+  } catch (err) {
+    const e = err as { name?: string; status?: number; message?: string };
+    if (e && e.status === 401) return { ok: false, code: "bad_token", error: "Jira didn't accept this token. Check the email and token, and that the token hasn't expired or been revoked." };
+    if (e && e.status === 403) {
+      return { ok: false, code: "bad_token", error: "Jira refused the sign-in. After a few failed tries Jira asks for a CAPTCHA: sign in to Jira in a tab once, then try again." };
+    }
+    if (e && (e.name === "TypeError" || /failed to fetch|networkerror/i.test(e.message || ""))) {
+      return { ok: false, code: "network", error: "Could not reach Jira at " + site + ". Check the address and your connection." };
+    }
+    const msg = String((e && e.message) || "Jira request failed.").split(secret).join("…");
+    return { ok: false, code: "error", error: msg };
+  }
+}
+
 /** Can this credential see this repository/team? For a remembered pick the
  *  list can't vouch for (it hit MAX_CONTAINERS): asked directly. */
 export async function containerAccessible(
@@ -679,6 +1127,17 @@ export async function containerAccessible(
   container: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
+  if (tracker === "jira") {
+    if (!JIRA_KEY_RE.test(container)) return false;
+    try {
+      await jiraJson(auth, `/rest/api/2/project/${encodeURIComponent(container)}`, signal);
+      return true;
+    } catch (err) {
+      const st = (err as { status?: number }).status;
+      if (st === 404 || st === 403) return false;
+      throw err;
+    }
+  }
   if (tracker === "github") {
     if (!REPO_RE.test(container)) return false;
     const res = await ghFetch(auth, `${GH_API}/repos/${container}`, signal);
@@ -691,7 +1150,7 @@ export async function containerAccessible(
   return !!(d.team && d.team.id);
 }
 
-export const TRACKER_ADAPTERS: Record<IssueTracker, TrackerAdapter> = { github, linear };
+export const TRACKER_ADAPTERS: Record<IssueTracker, TrackerAdapter> = { github, linear, jira };
 
 export function trackerAdapter(id: string): TrackerAdapter | null {
   return Object.prototype.hasOwnProperty.call(TRACKER_ADAPTERS, id) ? TRACKER_ADAPTERS[id as IssueTracker] : null;
@@ -701,13 +1160,39 @@ export function trackerAdapter(id: string): TrackerAdapter | null {
 export const ISSUE_URL_HOSTS: Record<IssueTracker, string[]> = {
   github: ["github.com"],
   linear: ["linear.app"],
+  // Jira's is the connected site's own host (siteHostOf), not a fixed one.
+  jira: [],
 };
 
-/** Only open https URLs on the tracker's own host — the URL came over the network. */
-export function isTrustedIssueUrl(tracker: IssueTracker, url: unknown): url is string {
+/** The host of the Jira site in a saved config, or "". */
+export function jiraSiteHost(integrations: LegacyIntegrations | null | undefined): string {
+  const site = normalizeJiraSite(integrations && integrations.jira && integrations.jira.site);
+  try { return site ? new URL(site).hostname : ""; } catch { return ""; }
+}
+
+/**
+ * Only open https URLs on the tracker's own host — the URL came over the
+ * network. Jira: exactly the connected site's host (no subdomains).
+ */
+export function isTrustedIssueUrl(tracker: IssueTracker, url: unknown, integrations?: LegacyIntegrations | null): url is string {
   if (typeof url !== "string") return false;
   let u: URL;
   try { u = new URL(url); } catch { return false; }
   if (u.protocol !== "https:") return false;
+  if (tracker === "jira") {
+    const host = jiraSiteHost(integrations);
+    return !!host && u.hostname === host;
+  }
   return (ISSUE_URL_HOSTS[tracker] || []).some((h) => u.hostname === h || u.hostname.endsWith("." + h));
+}
+
+/** The host permissions a tracker's API calls need. Jira: its saved site. */
+export function trackerHosts(tracker: IssueTracker, integrations: LegacyIntegrations | null | undefined): string[] {
+  if (tracker === "jira") {
+    const site = normalizeJiraSite(integrations && integrations.jira && integrations.jira.site);
+    const p = site ? jiraHostPattern(site) : "";
+    return p ? [p] : [];
+  }
+  const a = trackerAdapter(tracker);
+  return a ? a.apiHosts.slice() : [];
 }

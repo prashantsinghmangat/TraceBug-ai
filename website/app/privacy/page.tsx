@@ -5,9 +5,9 @@ import { social } from "@/lib/social";
 export const metadata = {
   title: "Privacy Policy — TraceBug",
   description:
-    "TraceBug privacy policy. Your bug reports never go to TraceBug. You choose what's sent to GitHub, Linear, Slack or your AI provider.",
+    "TraceBug privacy policy. Your bug reports never go to TraceBug. You choose what's sent to GitHub, Linear, Jira, Slack or your AI provider.",
   alternates: { canonical: "/privacy" },
-  ...social("TraceBug privacy policy", "Your bug reports never go to TraceBug. You choose what is sent to GitHub, Linear, Slack or your AI provider.", { url: "https://tracebug.dev/privacy" }),
+  ...social("TraceBug privacy policy", "Your bug reports never go to TraceBug. You choose what is sent to GitHub, Linear, Jira, Slack or your AI provider.", { url: "https://tracebug.dev/privacy" }),
 };
 
 export default function PrivacyPage() {
@@ -36,7 +36,7 @@ export default function PrivacyPage() {
               . There is no TraceBug server that receives your reports. A
               capture&apos;s content stays on your device until you choose to
               send it somewhere, and the only destinations are services you
-              configure yourself: GitHub, Linear, Slack, or an AI provider.
+              configure yourself: GitHub, Linear, Jira, Slack, or an AI provider.
             </p>
           </section>
 
@@ -151,7 +151,7 @@ export default function PrivacyPage() {
                 when&rdquo; below.
               </li>
               <li>
-                API tokens and keys you enter (GitHub, Linear, Slack, OpenAI,
+                API tokens and keys you enter (GitHub, Linear, Jira, Slack, OpenAI,
                 Anthropic, Ollama) are stored in{" "}
                 <code className="text-accent">chrome.storage.local</code> on
                 your own device, and are sent only to the service they belong
@@ -219,9 +219,10 @@ export default function PrivacyPage() {
                 <strong className="text-text-primary">
                   A report you send to an issue tracker or an AI provider
                 </strong>{" "}
-                — when you click Send for GitHub, Linear, Slack, or ask for AI
+                — when you click Send for GitHub, Linear, Jira, Slack, or ask for AI
                 analysis, the report content is sent directly from your browser
-                to that service, using the token you supplied. In the extension
+                to that service, using the token you supplied. For Jira that is
+                your own Jira site (the address you enter), and nowhere else. In the extension
                 you see the full report and the destination in a confirmation
                 window first, and nothing is sent until you approve it. Those
                 services then handle that data under their own privacy policies.
@@ -407,8 +408,8 @@ export default function PrivacyPage() {
                 — <strong className="text-text-primary">Not requested at
                 install.</strong> TraceBug captures the tab you are on from your
                 own click. It asks for access to one specific address only when
-                you save a GitHub, Linear, Slack, OpenAI, Anthropic or Ollama
-                integration. Older versions could also ask for access to all
+                you save a GitHub, Linear, Jira, Slack, OpenAI, Anthropic or Ollama
+                integration (for Jira, your own Jira site&apos;s address). Older versions could also ask for access to all
                 sites; if you granted that, you can remove it in TraceBug
                 settings.
               </div>

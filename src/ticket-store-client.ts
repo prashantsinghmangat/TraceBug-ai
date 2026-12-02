@@ -32,8 +32,9 @@ export interface TicketMeta {
   size: number;
   screenshotsDropped: boolean;
   thumbnail: string;
-  /** The GitHub issue filed from Home (written by the worker after Create). */
-  issue?: { url: string; ref: string; at: number };
+  /** The issue filed from this ticket (written by the worker after Create).
+   *  `tracker` is "jira" for a Jira issue; absent = GitHub. */
+  issue?: { url: string; ref: string; at: number; tracker?: "jira" };
   /** The screen recording saved with the ticket (owner, 2026-12-01). Set by the
    *  worker only once every piece is stored. */
   video?: { mimeType: string; sizeBytes: number; durationMs: number; pieces: number; at: number };

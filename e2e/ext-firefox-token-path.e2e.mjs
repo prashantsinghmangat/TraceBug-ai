@@ -54,6 +54,8 @@ if (existsSync(ffPath)) {
     ["provider-bridge.js", "tracebug-provider-api.js", "background.js"].every((f) => scripts.includes(f)), JSON.stringify(scripts));
   check("Firefox: no in-page Create panel (Chrome first) — not web-accessible, not packaged",
     !JSON.stringify(ff.web_accessible_resources || []).includes("create-issue.html") && !existsSync(join(FF_DIR, "create-issue.html")));
+  check("Firefox: <all_urls> stays an optional host, so one Jira site can be asked for at runtime",
+    (ff.optional_host_permissions || []).includes("<all_urls>") && !JSON.stringify(ff.host_permissions || []).includes("atlassian"));
   check("Firefox: the Create window and settings are packaged",
     ["confirm-send.html", "confirm-send.js", "options.html", "options.js"].every((f) => existsSync(join(FF_DIR, f))));
 }
@@ -78,6 +80,28 @@ const ctx = await chromium.launchPersistentContext(
   mkdtempSync(join(tmpdir(), "tb-firefox-shape-e2e-")),
   extensionLaunchOptions([`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`]),
 );
+
+// Jira (token path everywhere): a Cloud site stub, as Firefox would reach it.
+const JIRA = "https://jira-ff.atlassian.net";
+const JIRA_EMAIL = "ff@jira-ff.test";
+const JIRA_TOKEN = "ATATT3xFfGF0_FIREFOX_SHAPE=0F0F0F0F";
+let jiraPost = null;
+let jiraFiles = 0;
+await ctx.route(`${JIRA}/**`, async (route) => {
+  const req = route.request();
+  const url = new URL(req.url());
+  const reply = (status, body) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  if (url.pathname.startsWith("/browse/")) return route.fulfill({ status: 200, contentType: "text/html", body: "<h1>ENG-3</h1>" });
+  if (req.headers()["authorization"] !== "Basic " + Buffer.from(`${JIRA_EMAIL}:${JIRA_TOKEN}`).toString("base64")) return reply(401, {});
+  if (url.pathname === "/rest/api/2/myself") return reply(200, { displayName: "FF Tester" });
+  if (url.pathname === "/rest/api/2/project/search") return reply(200, { values: [{ key: "ENG", name: "Engineering" }], isLast: true });
+  if (url.pathname === "/rest/api/2/issue/createmeta/ENG/issuetypes") return reply(200, { issueTypes: [{ id: "10004", name: "Bug" }] });
+  if (url.pathname === "/rest/api/2/priority") return reply(200, []);
+  if (url.pathname === "/rest/api/2/user/assignable/search") return reply(200, []);
+  if (req.method() === "POST" && url.pathname === "/rest/api/2/issue") { jiraPost = JSON.parse(req.postData() || "{}"); return reply(201, { key: "ENG-3" }); }
+  if (req.method() === "POST" && url.pathname === "/rest/api/2/issue/ENG-3/attachments") { jiraFiles++; return reply(200, [{}]); }
+  return reply(404, {});
+});
 
 let issuePost = null;
 await ctx.route("https://api.github.com/**", async (route) => {
@@ -164,6 +188,57 @@ try {
     await opt.isVisible("#ghToken") && !(await opt.isVisible("#ghChooseSignIn")) && !(await opt.isVisible("#ghTokenBack")) &&
     (await opt.textContent("#dlgSub")) === "Personal access token");
   check("the worker reports no sign-in UI", status && status.oauthUi === false, JSON.stringify(status && status.oauthUi));
+  await opt.keyboard.press("Escape");
+
+  // ── Jira: the same three-field form, then Send to Jira through the window ──
+  await opt.click('.add-tile[data-tracker="jira"] .tile-connect');
+  await opt.waitForSelector('.pane[data-pane="jira"]:not([hidden]) #jiraSite', { timeout: 5000 });
+  await opt.fill("#jiraSite", JIRA);
+  await opt.fill("#jiraEmail", JIRA_EMAIL);
+  await opt.fill("#jiraToken", JIRA_TOKEN);
+  await opt.click("#jiraSave");
+  await opt.waitForFunction(() => /Jira/.test(document.getElementById("intStatus").textContent), null, { timeout: 8000 }).catch(() => {});
+  check("settings (Firefox shape): Jira connects with site, email and token",
+    /connected to Jira as FF Tester/.test(await opt.textContent("#intStatus")), (await opt.textContent("#intStatus")).trim());
+
+  await page.reload({ waitUntil: "load" });
+  await sleep(300);
+  await sw.evaluate(async (glob) => {
+    const [tab] = await chrome.tabs.query({ url: glob });
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["secret-migration.js", "content-script.js"] });
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["tracebug-sdk-ext.js"], world: "MAIN" });
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["tracebug-init.js"], world: "MAIN" });
+  }, GLOB);
+  await page.waitForFunction(() => !!window.__TraceBugExtensionSDK, null, { timeout: 15000 });
+  await sleep(500);
+  await page.evaluate(() => { try { window.__TraceBugExtension.startEventsCapture && window.__TraceBugExtension.startEventsCapture(); } catch (e) {} });
+  await page.fill("#coupon", "FF10");
+  await page.click("#applyBtn");
+  await sleep(400);
+  await page.keyboard.press("Control+Shift+KeyB");
+  await page.waitForSelector("#tracebug-quick-bug-modal", { timeout: 8000 });
+  await sleep(800);
+  const jiraBtn = page.locator('#tracebug-quick-bug-modal [data-action="jira-send"]').first();
+  check('the ticket offers "Send to Jira"', (await jiraBtn.innerText().catch(() => "")).trim() === "Send to Jira");
+  const jwP = ctx.waitForEvent("page", { predicate: (p) => p.url().includes("confirm-send.html"), timeout: 10000 });
+  await jiraBtn.click();
+  const jw = await jwP.catch(() => null);
+  if (jw) {
+    await jw.waitForSelector("#panel:not([hidden])", { timeout: 8000 });
+    check("the Jira window has no Connect button", !(await jw.isVisible("#connect")));
+    await jw.waitForFunction(() => document.querySelectorAll("#containerList option").length > 0, null, { timeout: 8000 });
+    await jw.fill("#container", "ENG");
+    await jw.dispatchEvent("#container", "change");
+    await jw.waitForSelector("#f_issuetype", { timeout: 8000 });
+    await jw.click("#send");
+    await jw.waitForSelector("#doneBox:not([hidden])", { timeout: 10000 }).catch(() => {});
+    check('the token files the Jira issue: "ENG-3"', (await jw.textContent("#doneBox")).includes("ENG-3"));
+    check("…as a Bug in ENG, with the report attached",
+      !!jiraPost && jiraPost.fields.project.key === "ENG" && jiraPost.fields.issuetype.id === "10004" && jiraFiles >= 1);
+    check("…and no Jira token or email reached the page", !(await page.content()).includes(JIRA_TOKEN) && !(await page.content()).includes(JIRA_EMAIL));
+  } else {
+    check("the Jira window opened", false);
+  }
 } finally {
   await ctx.close();
   server.close();

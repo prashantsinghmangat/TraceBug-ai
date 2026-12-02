@@ -133,7 +133,7 @@ export function renderConnections(content: HTMLElement): void {
       },
     });
   } else {
-    mountEl.appendChild(h("p", {}, "Manage GitHub, Linear and Slack in ", h("a", { href: "options.html#integrations", text: "Settings" }), "."));
+    mountEl.appendChild(h("p", {}, "Manage GitHub, Linear, Jira and Slack in ", h("a", { href: "options.html#integrations", text: "Settings" }), "."));
   }
 
   const agents = h("div", { class: "agents", "data-home": "agents" });
