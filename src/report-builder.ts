@@ -334,6 +334,7 @@ export function buildReport(
     comments: lastVideo.comments.slice(),
     startedAt: lastVideo.startedAt,
     rrwebEvents: lastVideo.rrwebEvents, // DOM replay stream — embedded by the .html exporter
+    endReason: lastVideo.endReason,
   } : getSessionDomReplay(session);
 
   // Auto-generate title

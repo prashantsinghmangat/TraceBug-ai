@@ -35,6 +35,20 @@ The model is asked to return concise markdown with five sections: **Root cause**
 - **Prompt is scrubbed.** Token shapes are redacted before the prompt leaves the page.
 - **You pay the provider directly.** No TraceBug metering, no per-analysis credits.
 
+## Write it for me (2.0)
+
+The ticket's **Write it for me** (next to Title) fills the title, the steps to reproduce, what you expected and what
+happened, from what was captured (`src/ai/ticket-writer.ts`):
+
+1. **Chrome's on-device AI** first, where your Chrome has the model (extension: run by TraceBug's worker; npm SDK:
+   the page's own Prompt API when the browser offers it). Nothing leaves the computer and nothing asks first.
+2. Otherwise **your own key** (this page's providers), through the same confirmation as AI analysis, with a writer's
+   system prompt asking for the fields as JSON.
+3. Neither: the ticket says how to set one up, or use Copy for agent.
+
+What it sees: the page path (no query), your steps, the first console errors, failed requests (method, path,
+status), your notes and voice-note text, token shapes scrubbed. **Undo** puts your title and description back.
+
 ## Programmatic use (SDK)
 
 ```ts

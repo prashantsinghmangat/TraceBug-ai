@@ -38,6 +38,12 @@ All notable changes to TraceBug are documented here.
 - **Errors from the very first scripts of a page** are caught on sites you've given TraceBug access to (it starts
   listening before the page's own scripts run, in the captured tab only).
 - The "Send to agent" card leads with Claude Code and Copy; other apps are under **More**.
+- **Site Audit accuracy is measured every release**: fixture pages with planted problems and clean look-alikes, scored
+  for precision and recall per category (all 1.00 today), plus W3C's before/after accessibility demo (33 findings
+  before the repair, 2 after). See docs/site-audit.md, "How accurate is it?".
+- **A recording that stops by itself says why**: Stop sharing in the browser's bar, the recorded tab closed, the
+  recorder window closed, the recorder failed, or TraceBug's 2-minute limit. The ticket says it when it opens, and the
+  export, the GitHub/Jira text and the agent's `get_bug_report` carry it.
 
 - **Home: every saved ticket in one place** (extension). The popup's new Home
   button, or the toolbar's **Saved tickets** button, opens a page with every ticket saved in this
@@ -95,6 +101,9 @@ All notable changes to TraceBug are documented here.
 
 ### Fixed
 
+- **Voice Note's privacy wording.** It said speech is recognised "by the browser's built-in" speech API. In Chrome
+  and Edge the browser sends your voice to Google's or Microsoft's speech service; the Voice Note dialog and the
+  privacy page now say so. TraceBug never receives the audio and keeps only the text.
 - **Exports of image-heavy pages are a fraction of the size.** The replay stored each page image as a lossless
   PNG at full size; a shop page exported at 37 MB. Images are now stored as WebP (2.1 MB for the same page).
 - **Console errors keep being recorded when the page swaps `console.error`.** Some ad and consent scripts put

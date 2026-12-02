@@ -439,6 +439,10 @@ export default function McpDocsPage() {
                   sig: "compare_audits",
                   desc: "Two audit exports of the same page, before and after a fix: fixed, still present, new, and regressed. Text from the audited page comes back marked untrusted.",
                 },
+                {
+                  sig: "mark_fixed",
+                  desc: "After the fix: records a short summary and the changed files in tracebug-fixes.json next to the report (the only file the server writes). The tester imports it in TraceBug Home and the ticket moves to Dev done.",
+                },
               ].map((tool) => (
                 <div
                   key={tool.sig}

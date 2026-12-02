@@ -1202,7 +1202,7 @@ function showVoiceDialog(sessionId: string, panel: HTMLElement, _session: Stored
   setInnerHTML(overlay, `
     <div style="background:var(--tb-bg-primary, #12121f);border:1px solid var(--tb-border, #2a2a3e);border-radius:var(--tb-radius-lg, 12px);padding:20px;width:100%;max-width:420px">
       <div style="font-size:14px;font-weight:700;color:var(--tb-text-primary, #fff);margin-bottom:4px;font-family:var(--tb-font-family, system-ui,sans-serif)">🎤 Voice Bug Description</div>
-      <div style="font-size:11px;color:var(--tb-text-muted, #666);margin-bottom:14px">Speak to describe the bug. Your words appear below in real-time.</div>
+      <div style="font-size:11px;color:var(--tb-text-muted, #666);margin-bottom:14px">Speak to describe the bug. Your words appear below in real-time. Your browser does the speech recognition: Chrome sends your voice to Google's speech service (Edge: Microsoft's). TraceBug keeps only the text.</div>
       <div id="bt-voice-status" style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
         <div id="bt-voice-dot" style="width:10px;height:10px;border-radius:50%;background:#666"></div>
         <span id="bt-voice-status-text" style="font-size:11px;color:var(--tb-text-muted, #888)">Click Start to begin recording</span>

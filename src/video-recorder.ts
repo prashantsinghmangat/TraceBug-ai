@@ -22,6 +22,7 @@ import { startDomRecording, stopDomRecording, snapshotDomEvents } from "./rrweb-
 // The page→content-script→background RPC helper moved to src/ext-rpc.ts in
 // Phase 2b so the provider bridge could share its id/timeout shape.
 import { rpcCall } from "./ext-rpc";
+import { isEndReason, type RecordingEndReason } from "./recording-end";
 import { showPickerHint, hidePickerHint } from "./ui/pre-record";
 import { isSystemPermissionDenial, explainCaptureFailure } from "./capture-errors";
 
@@ -49,6 +50,8 @@ export interface VideoRecording {
   /** rrweb DOM-replay event stream captured for this recording (in-page
    *  transport). Embedded in the .html export in place of the base64 video. */
   rrwebEvents?: unknown[];
+  /** Set when it stopped by itself, not from Stop (src/recording-end.ts). */
+  endReason?: RecordingEndReason;
 }
 
 // ── Extension wire formats ────────────────────────────────────────────────
@@ -64,6 +67,7 @@ interface RawRecording {
   comments?: VideoComment[];
   startedAt?: number;
   error?: string;
+  endReason?: string;
 }
 
 interface OffscreenStatus {
@@ -120,7 +124,7 @@ function scheduleDurationCap(): void {
   clearDurationCapTimers();
   _warnTimer = setTimeout(() => {
     if (!_active) return;
-    _onStatus?.("warning", `${MAX_CLOUD_RECORDING_S - WARN_AT_S} seconds left in recording — cloud share limit is ${MAX_CLOUD_RECORDING_S / 60} min`);
+    _onStatus?.("warning", `${MAX_CLOUD_RECORDING_S - WARN_AT_S} seconds left: recordings stop at ${MAX_CLOUD_RECORDING_S / 60} minutes`);
   }, WARN_AT_S * 1000);
   _finalWarnTimer = setTimeout(() => {
     if (!_active) return;
@@ -128,8 +132,10 @@ function scheduleDurationCap(): void {
   }, FINAL_WARN_AT_S * 1000);
   _autoStopTimer = setTimeout(async () => {
     if (!_active) return;
+    _lastEndReason = "time-limit";
     try {
       const recording = await stopVideoRecording();
+      if (recording) recording.endReason = "time-limit";
       _onAutoStop?.(recording);
     } catch {
       _onAutoStop?.(null);
@@ -152,6 +158,13 @@ let _stopping = false;
 // the finalized recording.
 
 let _onAutoStop: ((recording: VideoRecording | null) => void) | null = null;
+/** Why the last recording stopped by itself; null after a Stop. Read once by the ticket. */
+let _lastEndReason: RecordingEndReason | null = null;
+export function takeLastEndReason(): RecordingEndReason | null {
+  const r = _lastEndReason;
+  _lastEndReason = null;
+  return r;
+}
 
 export function setAutoStopHandler(cb: ((recording: VideoRecording | null) => void) | null): void {
   _onAutoStop = cb;
@@ -613,8 +626,11 @@ export function wireAutoStopListener(): void {
   _autoStopWired = true;
   window.addEventListener("tracebug-rec-auto-stopped", async (e: Event) => {
     const domEvents = stopDomRecording();
-    const detail = (e as CustomEvent<{ recording?: RawRecording } | undefined>).detail;
+    const detail = (e as CustomEvent<{ recording?: RawRecording; reason?: unknown } | undefined>).detail;
     const recRaw = detail?.recording;
+    // The recorder and the worker name the reason (recording-end.ts).
+    const reason = isEndReason(detail?.reason) ? detail!.reason as RecordingEndReason : "share-ended";
+    _lastEndReason = reason;
     let recording = recRaw ? hydrateRecording(recRaw) : null;
     // The broadcast can carry an empty stub if the offscreen finalized
     // before any chunks flushed, or if the IPC dropped the dataUrl. Fall
@@ -626,7 +642,7 @@ export function wireAutoStopListener(): void {
         if (isUsableRecording(pulled)) recording = pulled;
       } catch {}
     }
-    if (recording && isUsableRecording(recording)) { recording.rrwebEvents = domEvents; revokeAndStash(recording); }
+    if (recording && isUsableRecording(recording)) { recording.rrwebEvents = domEvents; recording.endReason = reason; revokeAndStash(recording); }
     finalizeStop(recording);
     _onAutoStop?.(recording);
   });
@@ -1068,6 +1084,7 @@ function hydrateRecording(raw: RawRecording): VideoRecording {
     sizeBytes: typeof raw?.sizeBytes === "number" ? raw.sizeBytes : blob.size,
     comments: Array.isArray(raw?.comments) ? raw.comments.slice() : [],
     startedAt: Number(raw?.startedAt) || Date.now(),
+    ...(isEndReason(raw?.endReason) ? { endReason: raw.endReason } : {}),
   };
 }
 

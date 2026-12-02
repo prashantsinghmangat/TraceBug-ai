@@ -125,6 +125,7 @@ async function buildReplayPayload(
           sizeBytes: v.sizeBytes,
           startedAt: v.startedAt,
           comments: v.comments.slice(),
+          ...(v.endReason ? { endReason: v.endReason } : {}),
         };
       } else {
         console.warn("[TraceBug] Video data URL unavailable at export time — recording will be missing from the .html");

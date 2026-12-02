@@ -4,6 +4,7 @@
 
 import { BugReport } from "./types";
 import { formatTimelineText } from "./timeline-builder";
+import { endReasonText } from "./recording-end";
 import { elementEvidenceLines } from "./agent-handoff";
 import { formatRootCauseLine, severityTitlePrefix, severityBadge } from "./report-builder";
 
@@ -243,6 +244,7 @@ export function generateGitHubIssue(
     md += filed
       ? `> A screen recording was captured (${formatVideoMeta(v)}). It isn't attached here — ask the reporter for it.\n\n`
       : `> Drag and drop the downloaded recording: \`${filename}\` (${formatVideoMeta(v)})\n\n`;
+    if (v.endReason) md += `> ${endReasonText(v.endReason)}\n\n`;
     if (v.comments.length > 0) {
       md += `**Timestamped comments:**\n\n`;
       for (const c of v.comments) {

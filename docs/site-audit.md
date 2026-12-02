@@ -170,6 +170,25 @@ AI it always offers "Agent not set up?" instead of claiming a connection.
 Text read from the audited page is marked untrusted in the MCP output, so
 the agent treats it as data, not instructions.
 
+## How accurate is it?
+
+Measured on every release by `npm run e2e:audit-bench` (`e2e/audit-benchmark.e2e.mjs`). Fixture pages hold
+planted problems next to clean look-alikes (a decorative image with empty alt, a visually hidden label, a focus
+style replaced by a box shadow, a centred column, a page with every SEO tag); the answer key is
+`e2e/fixtures/audit-bench/answers.json`. A planted problem not found is a miss; a finding on a clean look-alike is a
+false alarm. Each category must keep its bar (precision and recall) or the release gate fails.
+
+| Category | Planted | Found | False alarms | Precision | Recall |
+|---|---|---|---|---|---|
+| Accessibility | 5 | 5 | 0 | 1.00 | 1.00 |
+| Keyboard | 2 | 2 | 0 | 1.00 | 1.00 |
+| Layout | 3 | 3 | 0 | 1.00 | 1.00 |
+| SEO | 5 | 5 | 0 | 1.00 | 1.00 |
+
+First run 2026-12-02. With `--live` it also audits W3C's "BAD" demo before and after its accessibility repair:
+33 accessibility findings before, 2 after. The fixtures are small: they catch regressions and known noise, not
+everything a real site can do. Add a page to the key whenever a real-site false alarm or miss is fixed.
+
 ## Limits
 
 - One page, at the current window size (plus the 390px phone pass).

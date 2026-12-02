@@ -21665,6 +21665,32 @@ var TraceBugModule = (() => {
     }
   });
 
+  // src/recording-end.ts
+  function isEndReason(x) {
+    return typeof x === "string" && REASONS.includes(x);
+  }
+  function endReasonText(reason, limitMinutes = 2) {
+    switch (reason) {
+      case "share-ended":
+        return "The recording stopped when screen sharing ended (Stop sharing in the browser's bar, or the shared window or screen closed).";
+      case "tab-closed":
+        return "The recording stopped because the recorded tab was closed.";
+      case "recorder-closed":
+        return "The recording stopped because TraceBug's recorder window was closed.";
+      case "time-limit":
+        return `The recording stopped at TraceBug's ${limitMinutes}-minute limit.`;
+      case "error":
+        return "The recording stopped because the browser's recorder failed.";
+    }
+  }
+  var REASONS;
+  var init_recording_end = __esm({
+    "src/recording-end.ts"() {
+      "use strict";
+      REASONS = ["share-ended", "tab-closed", "recorder-closed", "time-limit", "error"];
+    }
+  });
+
   // src/dom-helpers.ts
   function isTraceBugUiElement(el) {
     var _a2;
@@ -22224,7 +22250,7 @@ var TraceBugModule = (() => {
     clearDurationCapTimers();
     _warnTimer = setTimeout(() => {
       if (!_active2) return;
-      _onStatus == null ? void 0 : _onStatus("warning", `${MAX_CLOUD_RECORDING_S - WARN_AT_S} seconds left in recording \u2014 cloud share limit is ${MAX_CLOUD_RECORDING_S / 60} min`);
+      _onStatus == null ? void 0 : _onStatus("warning", `${MAX_CLOUD_RECORDING_S - WARN_AT_S} seconds left: recordings stop at ${MAX_CLOUD_RECORDING_S / 60} minutes`);
     }, WARN_AT_S * 1e3);
     _finalWarnTimer = setTimeout(() => {
       if (!_active2) return;
@@ -22232,13 +22258,20 @@ var TraceBugModule = (() => {
     }, FINAL_WARN_AT_S * 1e3);
     _autoStopTimer = setTimeout(async () => {
       if (!_active2) return;
+      _lastEndReason = "time-limit";
       try {
         const recording2 = await stopVideoRecording();
+        if (recording2) recording2.endReason = "time-limit";
         _onAutoStop == null ? void 0 : _onAutoStop(recording2);
       } catch (e2) {
         _onAutoStop == null ? void 0 : _onAutoStop(null);
       }
     }, MAX_CLOUD_RECORDING_S * 1e3);
+  }
+  function takeLastEndReason() {
+    const r2 = _lastEndReason;
+    _lastEndReason = null;
+    return r2;
   }
   function setAutoStopHandler(cb) {
     _onAutoStop = cb;
@@ -22524,6 +22557,8 @@ var TraceBugModule = (() => {
       const domEvents = stopDomRecording();
       const detail = e2.detail;
       const recRaw = detail == null ? void 0 : detail.recording;
+      const reason = isEndReason(detail == null ? void 0 : detail.reason) ? detail.reason : "share-ended";
+      _lastEndReason = reason;
       let recording2 = recRaw ? hydrateRecording(recRaw) : null;
       if (!isUsableRecording(recording2)) {
         try {
@@ -22535,6 +22570,7 @@ var TraceBugModule = (() => {
       }
       if (recording2 && isUsableRecording(recording2)) {
         recording2.rrwebEvents = domEvents;
+        recording2.endReason = reason;
         revokeAndStash(recording2);
       }
       finalizeStop(recording2);
@@ -22860,7 +22896,8 @@ var TraceBugModule = (() => {
       mimeType,
       sizeBytes: typeof (raw == null ? void 0 : raw.sizeBytes) === "number" ? raw.sizeBytes : blob2.size,
       comments: Array.isArray(raw == null ? void 0 : raw.comments) ? raw.comments.slice() : [],
-      startedAt: Number(raw == null ? void 0 : raw.startedAt) || Date.now()
+      startedAt: Number(raw == null ? void 0 : raw.startedAt) || Date.now(),
+      ...isEndReason(raw == null ? void 0 : raw.endReason) ? { endReason: raw.endReason } : {}
     };
   }
   function dataUrlToBlob(dataUrl, fallbackMime) {
@@ -22891,12 +22928,13 @@ var TraceBugModule = (() => {
       return new Blob([], { type: mime });
     }
   }
-  var _active2, _startedAt, _mimeType, _mode, _comments, _capturesTaken, _lastRecording, _onStatus, MAX_CLOUD_RECORDING_S, WARN_AT_S, FINAL_WARN_AT_S, _warnTimer, _finalWarnTimer, _autoStopTimer, _recorder, _stream, _chunks, _stopping, _onAutoStop, _paused, _pausedAt, _pausedMs, VIDEO_ENABLED_IN_EXTENSION, _extMicIncluded, _extMicMuted, _liveAt, _onLive, LIVE_FALLBACK_MS, _startInFlight, _autoStopWired, _onStarted, _startedWired, _reloadGuardsInstalled;
+  var _active2, _startedAt, _mimeType, _mode, _comments, _capturesTaken, _lastRecording, _onStatus, MAX_CLOUD_RECORDING_S, WARN_AT_S, FINAL_WARN_AT_S, _warnTimer, _finalWarnTimer, _autoStopTimer, _recorder, _stream, _chunks, _stopping, _onAutoStop, _lastEndReason, _paused, _pausedAt, _pausedMs, VIDEO_ENABLED_IN_EXTENSION, _extMicIncluded, _extMicMuted, _liveAt, _onLive, LIVE_FALLBACK_MS, _startInFlight, _autoStopWired, _onStarted, _startedWired, _reloadGuardsInstalled;
   var init_video_recorder = __esm({
     "src/video-recorder.ts"() {
       "use strict";
       init_rrweb_recorder();
       init_ext_rpc();
+      init_recording_end();
       init_pre_record();
       init_capture_errors();
       _active2 = false;
@@ -22918,6 +22956,7 @@ var TraceBugModule = (() => {
       _chunks = [];
       _stopping = false;
       _onAutoStop = null;
+      _lastEndReason = null;
       _paused = false;
       _pausedAt = 0;
       _pausedMs = 0;
@@ -24681,8 +24720,9 @@ var TraceBugModule = (() => {
       sizeBytes: lastVideo.sizeBytes,
       comments: lastVideo.comments.slice(),
       startedAt: lastVideo.startedAt,
-      rrwebEvents: lastVideo.rrwebEvents
+      rrwebEvents: lastVideo.rrwebEvents,
       // DOM replay stream — embedded by the .html exporter
+      endReason: lastVideo.endReason
     } : getSessionDomReplay(session);
     const title = generateBugTitle(session);
     const sessionSteps = generateSessionSteps(events);
@@ -25713,6 +25753,9 @@ ${(req.response || "").replace(/```/g, "` ` `")}
 ` : `> Drag and drop the downloaded recording: \`${filename}\` (${formatVideoMeta(v2)})
 
 `;
+      if (v2.endReason) md += `> ${endReasonText(v2.endReason)}
+
+`;
       if (v2.comments.length > 0) {
         md += `**Timestamped comments:**
 
@@ -25813,6 +25856,7 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     "src/github-issue.ts"() {
       "use strict";
       init_timeline_builder();
+      init_recording_end();
       init_agent_handoff();
       init_report_builder();
       GITHUB_URL_BODY_LIMIT = 6e3;
@@ -25961,6 +26005,8 @@ Application throws error:
       desc += filed ? `_A recording was made (${formatJiraVideoMeta(v2)}). It stays in TraceBug: download it from the ticket to attach it._
 ` : `_Attach the downloaded recording: {{${filename}}} (${formatJiraVideoMeta(v2)})_
 `;
+      if (v2.endReason) desc += `_${endReasonText(v2.endReason)}_
+`;
       if (v2.comments.length > 0) {
         desc += `*Timestamped comments:*
 `;
@@ -26055,6 +26101,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
     "src/jira-issue.ts"() {
       "use strict";
       init_timeline_builder();
+      init_recording_end();
       init_report_builder();
     }
   });
@@ -30274,7 +30321,8 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
             durationMs: v2.durationMs,
             sizeBytes: v2.sizeBytes,
             startedAt: v2.startedAt,
-            comments: v2.comments.slice()
+            comments: v2.comments.slice(),
+            ...v2.endReason ? { endReason: v2.endReason } : {}
           };
         } else {
           console.warn("[TraceBug] Video data URL unavailable at export time \u2014 recording will be missing from the .html");
@@ -78916,7 +78964,7 @@ ${ticket.description}`;
     setInnerHTML(overlay, `
     <div style="background:var(--tb-bg-primary, #12121f);border:1px solid var(--tb-border, #2a2a3e);border-radius:var(--tb-radius-lg, 12px);padding:20px;width:100%;max-width:420px">
       <div style="font-size:14px;font-weight:700;color:var(--tb-text-primary, #fff);margin-bottom:4px;font-family:var(--tb-font-family, system-ui,sans-serif)">\u{1F3A4} Voice Bug Description</div>
-      <div style="font-size:11px;color:var(--tb-text-muted, #666);margin-bottom:14px">Speak to describe the bug. Your words appear below in real-time.</div>
+      <div style="font-size:11px;color:var(--tb-text-muted, #666);margin-bottom:14px">Speak to describe the bug. Your words appear below in real-time. Your browser does the speech recognition: Chrome sends your voice to Google's speech service (Edge: Microsoft's). TraceBug keeps only the text.</div>
       <div id="bt-voice-status" style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
         <div id="bt-voice-dot" style="width:10px;height:10px;border-radius:50%;background:#666"></div>
         <span id="bt-voice-status-text" style="font-size:11px;color:var(--tb-text-muted, #888)">Click Start to begin recording</span>
@@ -81289,6 +81337,7 @@ First element: \`${exampleSnippet}\``,
 
   // src/index.ts
   init_video_recorder();
+  init_recording_end();
   init_dev_api();
   init_scanner();
   init_audit();
@@ -83080,12 +83129,14 @@ First element: \`${exampleSnippet}\``,
       void recording2;
       const root2 = document.getElementById("tracebug-root");
       if (!root2) return;
+      const reason = takeLastEndReason();
       try {
         const m = await Promise.resolve().then(() => (init_quick_bug(), quick_bug_exports));
         if (!m.isQuickBugOpen()) await m.showQuickBugCapture(root2);
       } catch (err) {
         console.warn("[TraceBug] Failed to open ticket modal after auto-stop:", err);
       }
+      if (reason) showToast(endReasonText(reason), root2);
     }
     maybePromptErrorCapture(errorMessage, errorStack) {
       var _a2;

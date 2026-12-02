@@ -853,7 +853,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
       const hostAbsent = HAS_OFFSCREEN ? !(await offscreenDocumentExists()) : _recorderWindowId == null;
       if (!hostAbsent) {
         await new Promise((resolve) => {
-          chrome.runtime.sendMessage({ type: "tb:rec:stop", _toOffscreen: true }, () => {
+          chrome.runtime.sendMessage({ type: "tb:rec:stop", _toOffscreen: true, reason: "tab-closed" }, () => {
             void chrome.runtime.lastError; // no listener left to answer is fine — best-effort finalize
             resolve();
           });
@@ -1595,7 +1595,7 @@ if (chrome.windows?.onRemoved) {
     if (windowId !== _recorderWindowId) return;
     _recorderWindowId = null;
     if (_recordingTabId != null) {
-      forwardAutoStopToTabs({ type: "tb:rec:auto-stopped", recording: null });
+      forwardAutoStopToTabs({ type: "tb:rec:auto-stopped", recording: null, reason: "recorder-closed" });
       _recordingTabId = null;
     }
     persistState();

@@ -147,7 +147,7 @@ Screenshots are stored **in memory** (not localStorage) to avoid quota issues. T
 
 ## Voice Notes
 
-Describe bugs by speaking. Uses the Web Speech API — completely free, no API keys.
+Describe bugs by speaking. Uses the browser's Web Speech API (free, no API keys). The browser does the recognition: Chrome sends the audio to Google's speech service and Edge to Microsoft's while you speak. TraceBug keeps only the text and never receives the audio.
 
 ### How to Use
 

@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmark: layout</title>
+<meta name="description" content="A fixture page for TraceBug's audit benchmark with planted layout problems and clean look-alikes.">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; }
+  .clip { width: 80px; overflow: hidden; white-space: nowrap; }
+  .pair { position: relative; height: 40px; }
+  .pair button { position: absolute; top: 0; height: 36px; width: 120px; }
+  .pair .b2 { left: 60px; }
+  .centered { width: 300px; margin: 0 auto; }
+  .ellipsis { width: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .row { display: flex; gap: 8px; }
+</style></head><body>
+<main>
+<h1>Layout benchmark</h1>
+<div class="clip" id="bad-clip">Free delivery on every order over fifty pounds</div>
+<div class="pair"><button id="bad-overlap-a">Save</button><button class="b2" id="bad-overlap-b">Cancel</button></div>
+<img src="/missing-banner.png" alt="Spring sale" width="200" height="60" id="bad-broken">
+<div class="centered" id="ok-centered">A centred column of text</div>
+<div class="row"><button id="ok-row-a">Back</button><button id="ok-row-b">Next</button></div>
+<img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='60'/%3E" alt="Banner" width="200" height="60" id="ok-img">
+</main>
+</body></html>

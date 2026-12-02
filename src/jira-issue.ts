@@ -4,6 +4,7 @@
 
 import { BugReport } from "./types";
 import { formatTimelineText } from "./timeline-builder";
+import { endReasonText } from "./recording-end";
 import { formatRootCauseLine } from "./report-builder";
 
 export interface JiraTicket {
@@ -145,6 +146,7 @@ export function generateJiraTicket(report: BugReport, opts: { filed?: boolean; f
     desc += filed
       ? `_A recording was made (${formatJiraVideoMeta(v)}). It stays in TraceBug: download it from the ticket to attach it._\n`
       : `_Attach the downloaded recording: {{${filename}}} (${formatJiraVideoMeta(v)})_\n`;
+    if (v.endReason) desc += `_${endReasonText(v.endReason)}_\n`;
     if (v.comments.length > 0) {
       desc += `*Timestamped comments:*\n`;
       for (const c of v.comments) {

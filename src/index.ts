@@ -121,7 +121,8 @@ import { showRecordingHUD, hideRecordingHUD, flashRecordingHUD } from "./ui/reco
 import { startDomRecording, stopDomRecording, stashDomReplay, clearStashedDomReplay } from "./rrweb-recorder";
 import { showCaptureBlockedNotice, showActionToast, showToast } from "./ui/toast";
 import { eventsCaptureFidelityWarning, framesCaptureWarning } from "./replay-fidelity";
-import { isVideoOffered } from "./video-recorder";
+import { isVideoOffered, takeLastEndReason } from "./video-recorder";
+import { endReasonText } from "./recording-end";
 import {
   mark as _mark,
   assertCondition as _assertCondition,
@@ -2102,12 +2103,16 @@ class TraceBugSDK {
     void recording; // not used directly — getLastVideoRecording() pulls it
     const root = document.getElementById("tracebug-root");
     if (!root) return;
+    // Why it stopped by itself, said once (recording-end.ts): a stop nobody
+    // asked for used to open the ticket with no word on why.
+    const reason = takeLastEndReason();
     try {
       const m = await import("./ui/quick-bug");
       if (!m.isQuickBugOpen()) await m.showQuickBugCapture(root);
     } catch (err) {
       console.warn("[TraceBug] Failed to open ticket modal after auto-stop:", err);
     }
+    if (reason) showToast(endReasonText(reason), root);
   }
 
   private maybePromptErrorCapture(errorMessage?: string, errorStack?: string): void {

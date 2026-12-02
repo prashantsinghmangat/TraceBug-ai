@@ -92,8 +92,11 @@ export default function PrivacyPage() {
               <li>
                 <strong className="text-text-primary">Voice transcripts</strong>{" "}
                 — speech-to-text transcriptions when the user explicitly uses
-                the Voice Note feature, processed by the browser&apos;s built-in
-                Web Speech API
+                the Voice Note feature. The browser does the speech recognition
+                (the Web Speech API): in Chrome your voice is sent to Google&apos;s
+                speech service and in Edge to Microsoft&apos;s, under their
+                privacy policies. TraceBug never receives the audio and keeps
+                only the text
               </li>
             </ul>
           </section>
@@ -140,8 +143,11 @@ export default function PrivacyPage() {
                 computer; TraceBug sends it nowhere.
               </li>
               <li>
-                Voice-note transcripts are produced by your browser&apos;s
-                built-in speech recognition; TraceBug keeps only the text.
+                Voice-note transcripts come from your browser&apos;s speech
+                recognition, which in Chrome and Edge sends the audio to Google&apos;s
+                or Microsoft&apos;s speech service while you speak. TraceBug keeps
+                only the text, and never receives the audio. Don&apos;t use Voice
+                Note if that isn&apos;t acceptable for what you would say.
               </li>
               <li>
                 <strong className="text-text-primary">

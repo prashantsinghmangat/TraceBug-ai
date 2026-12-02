@@ -50,6 +50,8 @@ export interface BundlePayload {
     sizeBytes: number;
     startedAt: number;
     comments: Array<{ offsetMs: number; text: string }>;
+    /** Why it stopped by itself (recording-end.ts). */
+    endReason?: string;
   };
   /** rrweb DOM-replay event stream. When present (with the player runtime
    *  inlined), the export renders an interactive DOM replay instead of the

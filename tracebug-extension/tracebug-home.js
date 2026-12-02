@@ -478,6 +478,22 @@ var TraceBugHome = (() => {
   // src/ext-rpc.ts
   var TRACKER_TIMEOUT_MS = 10 * 60 * 1e3 + 3e4;
 
+  // src/recording-end.ts
+  function endReasonText(reason, limitMinutes = 2) {
+    switch (reason) {
+      case "share-ended":
+        return "The recording stopped when screen sharing ended (Stop sharing in the browser's bar, or the shared window or screen closed).";
+      case "tab-closed":
+        return "The recording stopped because the recorded tab was closed.";
+      case "recorder-closed":
+        return "The recording stopped because TraceBug's recorder window was closed.";
+      case "time-limit":
+        return `The recording stopped at TraceBug's ${limitMinutes}-minute limit.`;
+      case "error":
+        return "The recording stopped because the browser's recorder failed.";
+    }
+  }
+
   // src/ui/blur-tool.ts
   init_helpers();
 
@@ -2120,8 +2136,9 @@ var TraceBugHome = (() => {
       sizeBytes: lastVideo.sizeBytes,
       comments: lastVideo.comments.slice(),
       startedAt: lastVideo.startedAt,
-      rrwebEvents: lastVideo.rrwebEvents
+      rrwebEvents: lastVideo.rrwebEvents,
       // DOM replay stream — embedded by the .html exporter
+      endReason: lastVideo.endReason
     } : getSessionDomReplay(session);
     const title = generateBugTitle(session);
     const sessionSteps = generateSessionSteps(events);
@@ -4764,6 +4781,9 @@ ${(req.response || "").replace(/```/g, "` ` `")}
 ` : `> Drag and drop the downloaded recording: \`${filename}\` (${formatVideoMeta(v)})
 
 `;
+      if (v.endReason) md += `> ${endReasonText(v.endReason)}
+
+`;
       if (v.comments.length > 0) {
         md += `**Timestamped comments:**
 
@@ -5063,7 +5083,8 @@ ${(req.response || "").replace(/```/g, "` ` `")}
             durationMs: v.durationMs,
             sizeBytes: v.sizeBytes,
             startedAt: v.startedAt,
-            comments: v.comments.slice()
+            comments: v.comments.slice(),
+            ...v.endReason ? { endReason: v.endReason } : {}
           };
         } else {
           console.warn("[TraceBug] Video data URL unavailable at export time \u2014 recording will be missing from the .html");
@@ -5904,6 +5925,8 @@ Application throws error:
 `;
       desc += filed ? `_A recording was made (${formatJiraVideoMeta(v)}). It stays in TraceBug: download it from the ticket to attach it._
 ` : `_Attach the downloaded recording: {{${filename}}} (${formatJiraVideoMeta(v)})_
+`;
+      if (v.endReason) desc += `_${endReasonText(v.endReason)}_
 `;
       if (v.comments.length > 0) {
         desc += `*Timestamped comments:*

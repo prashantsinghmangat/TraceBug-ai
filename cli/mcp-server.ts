@@ -18,6 +18,7 @@ import * as os from "node:os";
 import { resolveStackWithMaps, type ResolvedFrame } from "./source-map";
 import { agentWorkflowSteps, auditFixWorkflowSteps, numberedSteps } from "../src/exporters/agent-workflow";
 import { FIXES_FILE, mergeFix } from "../src/agent-fixes";
+import { endReasonText, isEndReason } from "../src/recording-end";
 import type { AuditRun } from "./audit-tools";
 import { auditListing, toolCompareAudits, toolGetAudit, toolGetFinding, UNTRUSTED_NOTE } from "./audit-tools";
 
@@ -39,7 +40,7 @@ interface ReportPayload {
   description?: string;
   events?: Array<{ timestamp: number; type: string; description: string; elapsed: string; isError: boolean }>;
   screenshots?: Array<{ timestamp: number; dataUrl: string; filename: string }>;
-  video?: { mimeType: string; durationMs: number; sizeBytes: number; comments: Array<{ offsetMs: number; text: string }> };
+  video?: { mimeType: string; durationMs: number; sizeBytes: number; comments: Array<{ offsetMs: number; text: string }>; endReason?: string };
   info?: Array<{ k: string; v: string }>;
   consoleErrors?: Array<{ message: string; stack?: string; timestamp: number }>;
   consoleLogs?: Array<{ level: string; message: string; stack?: string; timestamp: number }>;
@@ -525,7 +526,9 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
     networkFailureCount: p.networkErrors?.length ?? 0,
     screenshotCount: p.screenshots?.length ?? 0,
     video: p.video
-      ? { durationMs: p.video.durationMs, comments: p.video.comments }
+      ? { durationMs: p.video.durationMs, comments: p.video.comments,
+          // Why it stopped by itself, in words (recording-end.ts); absent after a Stop.
+          ...(isEndReason(p.video.endReason) ? { ended: endReasonText(p.video.endReason) } : {}) }
       : null,
     investigationGuide: buildInvestigationGuide(p),
   };

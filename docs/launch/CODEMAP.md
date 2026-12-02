@@ -128,7 +128,9 @@ the same step.
   `[data-action="ai-write"]` · Report a problem — Home `#help` `renderHelp` (sections.ts), `src/home/report-problem.ts`,
   `diagnostics.js` on home.html · Share link — `trackers.ts` `createSecretGist`, worker `homeShareGist`
   (`tb:home:share-gist`), Home `askShare`/`shareGist` · demo guide — `website/public/try.html` `#guide`
-  (gate `e2e:demo-guide`) · Linear unfrozen — `issueTitle`/`issueBody` one style; store `cleanIssue` Linear links.
+  (gate `e2e:demo-guide`) · Linear unfrozen — `issueTitle`/`issueBody` one style; store `cleanIssue` Linear links ·
+  recording end reasons — `src/recording-end.ts`, offscreen `_endReason`, video-recorder `takeLastEndReason`, index
+  `_handleAutoStop` toast · audit benchmark — `e2e/audit-benchmark.e2e.mjs`, `e2e/fixtures/audit-bench/answers.json`.
   Tests `tests/tracker-{oauth,auth-store,adapters}.test.ts`; e2e `e2e/ext-tracker-create.e2e.mjs` (`e2e:tracker`,
   token path) and `e2e/ext-github-connect.e2e.mjs` (`e2e:github-connect`, device flow) stub GitHub with
   `context.route`, which reaches the worker's fetches but NOT tabs the extension opens.

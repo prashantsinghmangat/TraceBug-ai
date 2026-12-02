@@ -681,6 +681,8 @@ export interface VideoRecordingData {
    *  in place of the base64 video. Loose `unknown[]` so the public type surface
    *  never depends on rrweb's types. */
   rrwebEvents?: unknown[];
+  /** Why it stopped by itself (src/recording-end.ts); absent after a Stop. */
+  endReason?: import("./recording-end").RecordingEndReason;
 }
 
 // ── Timeline ──────────────────────────────────────────────────────────────

@@ -222,8 +222,9 @@ The modal:
 | **Export for AI (.html)** *(More)* | Tiny (~5 KB) text-only HTML report — paste/upload into a chat, no MCP needed. |
 | **Download report (.md)** *(More)* | Compact markdown report. |
 | **Download screenshots** *(More)* | Raw PNG(s) to attach alongside the `.md`. |
-| **Send to GitHub / Linear / Slack** *(More, when that provider's BYO token is configured)* | Files a real issue/message with the configured token ([integrations.md](integrations.md)). Unconfigured, these read "Open in …" (Linear) or "Copy … Issue/Message" (GitHub/Slack) instead. |
-| **Copy for Jira** *(More)* | Always copy-only — Jira's API is CORS-blocked for browser calls. |
+| **Send to GitHub / Linear / Jira / Slack** *(More, when that provider's BYO token is configured)* | Files a real issue/message with the configured token ([integrations.md](integrations.md)). Unconfigured, these read "Open in …" (Linear) or "Copy … Issue/Message" (GitHub/Slack) instead; Send to Jira appears only in the extension, once Jira is connected. |
+| **Copy for Jira** *(More)* | Copies the report as Jira markup to paste (the way into Jira without a connection, and the only one in the npm SDK: Jira refuses web pages' requests). |
+| **Write it for me** *(next to Title)* | Fills the title, steps, expected and actual result from the capture: Chrome's on-device AI where available (nothing leaves the computer), else the user's own AI key; **Undo** restores. |
 
 > A cloud **Share link** button exists in the code but is gated off by default (`PHASE2-CLOUD`).
 
@@ -318,7 +319,7 @@ TraceBug.addNote({
 
 ## Voice Recording
 
-Uses the Web Speech API (free, built into Chrome/Edge/Brave). No audio is stored — only text transcripts.
+Uses the browser's Web Speech API (free, no key). Chrome sends the audio to Google's speech service and Edge to Microsoft's while recognising it; TraceBug never receives or stores audio, only the text transcript. Not available in Firefox.
 
 ### `TraceBug.isVoiceSupported(): boolean`
 

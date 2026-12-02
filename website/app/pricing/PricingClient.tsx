@@ -16,7 +16,7 @@ const FREE_FEATURES = [
   "Unlimited offline .html exports",
   "All capture (clicks, network, console, screenshots, video, voice)",
   "Root-cause hints in every report",
-  "GitHub / Linear / Slack / PDF export",
+  "GitHub / Jira / Linear / Slack / PDF export",
   "Chrome and Firefox extension + npm SDK",
   "Local MCP server for AI coding agents",
   "Site Audit (may ask for a free email sign-in after 3 audits)",

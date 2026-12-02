@@ -99,18 +99,19 @@ element with **Locate** and **Copy selector**; **Needs a person to check**
 - **Exports**: replay `.html` (offline, no remote loads), Export for AI
   `.html`, Markdown, `.zip`, HAR, generated failing Playwright test.
 - **Issues**: real GitHub issues from the ticket's GitHub tab: one-time sign-in on GitHub's own page
-  (device flow, Chrome) or a personal access token (Firefox, or by choice). Linear and Slack with the
-  user's own key or webhook. Every send asks first. Docs: `docs/integrations.md`, ADR 010
-  (sent from the browser); Jira text to paste.
+  (device flow, Chrome) or a personal access token (Firefox, or by choice). Jira (Cloud or Data Center) with
+  the user's site and API token; Linear and Slack with the user's own key or webhook. Every send asks first (sent from the browser).
+  Without a connection, Copy for Jira pastes. Home's **Share link** makes a secret Gist in the user's GitHub.
+  Docs: `docs/integrations.md`, ADR 010.
 - **AI debugger**: bring-your-own-key root-cause analysis (Anthropic, OpenAI, Ollama).
 - **Playwright reporter**: failed tests become TraceBug reports.
 - **Privacy**: passwords, hidden fields, tokens and cookie values masked at
   capture; custom redaction rules; saved tickets are never evicted.
 
-## 5. MCP tools (12) and the prompt
+## 5. MCP tools (13) and the prompt
 
 Run `npx -y tracebug mcp` (native Windows: `cmd /c npx -y tracebug mcp`). It
-finds exports in the project, Downloads and Desktop.
+finds exports in the project, Downloads and Desktop. `npx -y tracebug check` shows which agents have it set up.
 
 | Tool | Use |
 | --- | --- |
@@ -126,6 +127,7 @@ finds exports in the project, Downloads and Desktop.
 | `get_audit` | Audit: checks that ran and their limits, scores, findings, `needsReview` |
 | `get_finding` | One finding: evidence, WCAG, fix, codebase search hints |
 | `compare_audits` | Before/after: fixed, still present, new, regressed |
+| `mark_fixed` | After the fix: writes `tracebug-fixes.json` next to the report (the only write); Home → Import agent fixes moves the ticket to Dev done (ADR 012) |
 
 Prompts: `debug_bug_report` and `fix_site_audit` (`/tracebug:<name>` in Claude Code). The audit panel's
 **Fix with AI** downloads the audit and copies "Fix the latest TraceBug site audit."; the agent then follows

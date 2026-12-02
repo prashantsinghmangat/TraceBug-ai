@@ -85,6 +85,20 @@ Every capture always records the console, the network, your clicks and an intera
 
 The toolbar icon shows a green **ON** badge while TraceBug is injected in the current tab, and switches to a red **REC** badge while a capture is actively running on that tab — so the icon alone tells you something is being recorded, even if the on-page HUD is scrolled out of view. Both clear automatically when you reload the page or stop the capture.
 
+### Home (2.0)
+
+The popup's house icon, the toolbar's **Saved tickets** button or **Save Ticket** open **Home**: every ticket saved
+in this browser, from every site, with its recording. Open one for Console, Network, Actions and the Agent tab.
+
+- **Create issue** opens the Create panel on your default tracker (GitHub, Linear or Jira); the issue's link then
+  shows on the ticket.
+- **Share link** makes a secret GitHub Gist with the ticket's `.html` replay ([integrations.md](integrations.md#share-link-home-from-200)).
+- **Import agent fixes…** (Captures) reads the `tracebug-fixes.json` your coding agent's MCP `mark_fixed` wrote and
+  moves those tickets to **Dev done** with the agent's note ([mcp.md](mcp.md)).
+- **Report a problem** sends TraceBug feedback as a GitHub issue or an email you send yourself, with scrubbed
+  diagnostics shown first.
+- **Usage** backs up and restores every ticket; **Connections** manages trackers and the coding-agent setup lines.
+
 ## How It Works
 
 Manifest V3 architecture with four extension contexts as of 1.11.2 (three while screen recording was paused, in 1.11/1.11.1):
@@ -137,6 +151,7 @@ needed, and the extension degrades gracefully if you decline:
 | `https://api.github.com/*` | You save a GitHub token in TraceBug settings |
 | `https://api.linear.app/*` | You save a Linear key |
 | `https://hooks.slack.com/*` | You save a Slack webhook (this one also lets TraceBug read Slack's real reply instead of guessing) |
+| Your Jira site (e.g. `https://your-team.atlassian.net/*`) | You save Jira in settings: that one site only, covered by the optional `<all_urls>` (no extra declaration) |
 | `https://api.openai.com/*`, `https://api.anthropic.com/*` | You save an AI key for that provider |
 | `http://localhost/*`, `http://127.0.0.1/*` | You point the AI debugger at a local model (Ollama) |
 
@@ -149,7 +164,7 @@ the same reason. The Firefox build doesn't include it (no tab-capture API there)
 Not present, and deliberately so: **`tabs`** (removed in 1.10.1 — it caused the "Read your browsing
 history" warning). `tabCapture` does not need `tabs` and does not cause that warning.
 
-Capture data stays in `chrome.storage.local` and the page's `localStorage`. **Nothing goes to TraceBug.** You choose what's sent to GitHub, Linear, Slack or your AI provider, and every send asks you first. See the [privacy policy](https://tracebug.dev/privacy).
+Capture data stays in `chrome.storage.local` and the page's `localStorage`. **Nothing goes to TraceBug.** You choose what's sent to GitHub, Linear, Jira, Slack or your AI provider, and every send asks you first. Where you already granted access to a site you capture on, TraceBug also starts listening for errors before the page's own scripts run, in the captured tab only. See the [privacy policy](https://tracebug.dev/privacy).
 
 ## Files
 

@@ -195,6 +195,7 @@ The Inspector opens a browser UI where you can call each tool against [`demo-bug
 
 | Symptom | Fix |
 |---|---|
+| Is it set up at all? | Run `npx -y tracebug check` in your project: it lists which agents (Claude Code, Cursor, VS Code, Windsurf, Codex) have TraceBug in their MCP config and how many reports the server can see from there. It only reads. |
 | `list_bug_reports` returns `count: 0` | If you registered the server with `--dir`, it only looks in that folder; re-add it without `--dir` so Downloads is scanned too. Otherwise the report is somewhere the server doesn't look (a custom download folder, or deeper than 3 levels in the project): move it into the project, or pass `--dir` pointing at it. |
 | Client says the server won't start | Requires Node ≥ 18. Test manually: `npx -y tracebug mcp --dir .` should print `TraceBug MCP server — reading bug reports from …` to stderr and then wait for input. |
 | Which package am I running? | The [`tracebug`](https://www.npmjs.com/package/tracebug) package is the standalone ~70 KB CLI (MCP server + `init`) — all a developer receiving reports needs. `tracebug-sdk` (the full capture SDK) bundles the same CLI, so inside a project with the SDK installed, `npx tracebug mcp` resolves locally. |

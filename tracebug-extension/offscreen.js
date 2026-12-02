@@ -108,6 +108,9 @@ let _liveTimer = null;
 let _mimeType = "";
 let _mode = "rolling";
 let _comments = [];
+// Why this recording stopped by itself ("share-ended", "tab-closed", "error";
+// src/recording-end.ts). null for a Stop. Stamped into the built recording.
+let _endReason = null;
 let _capturesTaken = 0;
 // Guards against double-finalization when both the video track's `ended`
 // event AND the MediaRecorder's own `stop` event fire on native "Stop
@@ -312,6 +315,7 @@ async function buildRecording(chunks) {
     comments: _comments.slice(),
     startedAt: _startedAt,
   };
+  if (_endReason) rec.endReason = _endReason;
   // Keep the "empty recording" warning — it tells QA whether the recorder
   // failed to capture anything when they report a missing video.
   if (blob.size === 0) {
@@ -348,6 +352,7 @@ function teardown() {
   _mimeType = "";
   _mode = "rolling";
   _comments = [];
+  _endReason = null;
   _capturesTaken = 0;
 }
 
@@ -549,6 +554,7 @@ async function _startRecordingImpl(options) {
   _chunksBytes = 0;
   _chunksWarned = false;
   _comments = [];
+  _endReason = null;
   _startedAt = Date.now();
   _capturesTaken = 0;
   _mode = options?.mode === "standard" ? "standard" : "rolling";
@@ -605,9 +611,12 @@ async function _startRecordingImpl(options) {
   // We listen to both and de-dup with `_autoStopBroadcast`. The recorder's
   // state may already be "inactive" by the time our handler runs, so we
   // never bail on isActive() — we just build from whatever chunks we have.
-  const finalizeAndBroadcast = async () => {
+  // `why`: "error" from the recorder; a track's `ended` Event otherwise.
+  const finalizeAndBroadcast = async (why) => {
     if (_autoStopBroadcast) return;
     _autoStopBroadcast = true;
+    _endReason = typeof why === "string" ? why : "share-ended";
+    const reason = _endReason;
     let recording = null;
     try {
       if (_recorder && _recorder.state !== "inactive") {
@@ -646,7 +655,7 @@ async function _startRecordingImpl(options) {
     // Strip the dataUrl from the broadcast — IPC can't carry the full
     // 17 MB+ payload reliably. Page reads it from chrome.storage.local
     // via the content-script.
-    broadcast({ type: "tb:rec:auto-stopped", recording: stripDataUrlForIpc(recording) });
+    broadcast({ type: "tb:rec:auto-stopped", recording: stripDataUrlForIpc(recording), reason });
   };
 
   displayStream.getVideoTracks().forEach(track => {
@@ -664,6 +673,9 @@ async function _startRecordingImpl(options) {
       finalizeAndBroadcast();
     }
   });
+
+  // The recorder itself failing ends it too, and says so.
+  _recorder.addEventListener("error", () => { finalizeAndBroadcast("error"); });
 
   _recorder.start(1000);
   _liveAt = 0;
@@ -751,6 +763,7 @@ async function captureRollingBuffer() {
       _capturesTaken += 1;
       // Reset comments — next capture from this session starts fresh.
       _comments = [];
+      _endReason = null;
       // The RPC response strips the dataUrl (_viaStorage marker) and the
       // content script reattaches it FROM STORAGE — persist this capture
       // first, or the page stitches on a stale/missing payload.
@@ -842,6 +855,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "tb:rec:start":
         return await startRecording(message.data || {});
       case "tb:rec:stop":
+        // The worker stops it when the recorded tab closes: say so in the recording.
+        if (message.reason === "tab-closed") _endReason = "tab-closed";
         return stripDataUrlForIpc(await stopAndBuildRecording());
       case "tb:rec:capture":
         return stripDataUrlForIpc(await captureRollingBuffer());

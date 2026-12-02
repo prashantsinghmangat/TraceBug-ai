@@ -102,7 +102,7 @@ const SHARE_ROWS: [string, string][] = [
   ["Fix with AI", "Copies a prompt that points your agent at the report."],
   ["GitHub", "Files a real issue from the ticket's GitHub tab. In Chrome you sign in once, no token to paste; in Firefox you use your own token. Sent straight from your browser, and every send asks first."],
   ["Linear, Slack", "Files an issue or posts a message with your own API key or webhook. Without one it opens a prefilled issue or copies the text."],
-  ["Jira", "Copies Jira-formatted ticket text to paste."],
+  ["Jira", "Files an issue on your own Jira site (Cloud or Data Center) with your API token, from the extension. Without one, copies Jira-formatted text to paste."],
   ["More", "AI report (small text-only .html for chat), Markdown, HAR."],
 ];
 

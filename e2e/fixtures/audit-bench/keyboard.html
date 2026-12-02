@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmark: keyboard</title>
+<meta name="description" content="A fixture page for TraceBug's audit benchmark with planted keyboard problems and clean look-alikes.">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; }
+  #bad-outline:focus { outline: none; }
+  #ok-outline:focus { outline: none; box-shadow: 0 0 0 3px #1d4ed8; }
+  button { margin: 4px; }
+</style></head><body>
+<main>
+<h1>Keyboard benchmark</h1>
+<button id="bad-outline">Apply coupon</button>
+<button id="bad-tabindex" tabindex="3">Skip ahead</button>
+<button id="ok-outline">Pay now</button>
+<button id="ok-tabindex" tabindex="0">Help</button>
+<a href="/terms" id="ok-plain-link">Terms</a>
+</main>
+</body></html>
