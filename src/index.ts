@@ -72,6 +72,7 @@ import {
   clearNetworkFailures,
   onNetworkFailure,
 } from "./collectors";
+import { drainEarlyCapture } from "./early-capture";
 import { setRedactRules } from "./sanitize/custom-redaction";
 import { setTransportMode } from "./ext-transport";
 import {
@@ -578,6 +579,17 @@ class TraceBugSDK {
     // have armed a brand-new session — clearing THAT killed the live session and
     // blanked the ticket the user just asked for.
     const restoredSessionId = this.sessionId;
+    // A capture that carried over from the last page: hook console.* NOW, not
+    // after the status ping below. Errors logged while the new page loads are
+    // often the bug itself, and the ping can take seconds; the real-site pass
+    // (2026-12) lost them on a page a click had reloaded. Unhooked again below
+    // if the ping says the capture is over.
+    // First take what the extension's early buffer caught while this page
+    // loaded (it stops its own hooks), then hook console.* ourselves.
+    if (restoredSessionId && this.recording) {
+      if (this._emit) drainEarlyCapture(this._emit);
+      this._attachConsoleCollectors();
+    }
     _restoreVideoState().then((wasActive) => {
       if (wasActive) {
         // Real recording is in progress in the offscreen — re-mount the HUD and
@@ -598,6 +610,7 @@ class TraceBugSDK {
           this.sessionId = null;
           this.recording = false;
           updateRecordingState(false);
+          this._detachConsoleCollectors();
           _restoreLastRecording().then((rec) => {
             if (rec) this._handleAutoStop(rec);
           }).catch(() => {});

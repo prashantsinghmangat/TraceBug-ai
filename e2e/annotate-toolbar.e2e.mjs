@@ -75,6 +75,14 @@ async function run(name) {
     });
     let s = await st();
     check("HUD pen opens the toolbar on the pen", s.open && s.tool === "pen" && s.hudPressed === "true", JSON.stringify(s));
+    // Owner, 2026-12-01: ink fades after 3 s unless switched off.
+    const fadeOn = await page.getAttribute('#tracebug-annot-toolbar [data-tb-annot="fade"]', "aria-pressed");
+    check("fade after 3 s is on by default", fadeOn === "true", String(fadeOn));
+    // The shape checks below need the ink to stay; with fade on they only
+    // passed when the run beat the 3 s timer (failed under load in Firefox).
+    await page.click('#tracebug-annot-toolbar [data-tb-annot="fade"]');
+    const fadeOff = await page.getAttribute('#tracebug-annot-toolbar [data-tb-annot="fade"]', "aria-pressed");
+    check("the fade button switches it off", fadeOff === "false", String(fadeOff));
 
     // Toolbar sits below the HUD, not on it.
     const pos = await page.evaluate(() => ({

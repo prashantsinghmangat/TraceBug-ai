@@ -136,7 +136,9 @@ let _s: State | null = null;
 // Remembered for the page's lifetime, so reopening keeps your tool and colour.
 let _tool: AnnotTool = "pen";
 let _color = ANNOT_COLORS[0].value;
-let _fade = false;
+// On by default (owner, 2026-12-01): ink fades 3 s after it is drawn, so the
+// recording shows the pointer-like mark, not a page covered in scribbles.
+let _fade = true;
 
 export function isAnnotateToolbarOpen(): boolean {
   return _s !== null;

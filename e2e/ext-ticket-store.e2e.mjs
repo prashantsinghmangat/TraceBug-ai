@@ -9,7 +9,9 @@
 //   • an extension page (options.html) sees both sites; a page sees only its own
 //   • site A can't read, list or delete site B's tickets, even if it asks for B
 //   • a page can't save as another site, and an extension page can't save at all
-//   • the Saved Tickets popover lists a ticket that exists only in the store,
+//   • the toolbar's Saved tickets button opens Home (owner, 2026-12-01); Save
+//     opens the saved ticket in Home; a ticket the store refuses keeps the popover
+//   • (before 2026-12-01) the Saved Tickets popover listed a ticket that exists only in the store,
 //     and Open, Export and Delete work on it
 //   • a refused write keeps the capture on the page and doesn't say "Saved"
 //   • an unreachable store falls back to saving on the page (as before 2.0)
@@ -126,6 +128,16 @@ const popover = (page) => page.evaluate(() => {
   return pop ? pop.textContent || "" : null;
 });
 
+/** Click Saved tickets and return the Home tab it opens, or null. */
+const ticketsOpensHome = async (page) => {
+  const next = ctx.waitForEvent("page", { timeout: 8000 }).catch(() => null);
+  await page.evaluate(() => document.getElementById("tracebug-toolbar-tickets-btn")?.click());
+  const p = await next;
+  if (p) { await p.waitForLoadState("load").catch(() => {}); await sleep(900); }
+  return p;
+};
+const homeTitles = (p) => p.evaluate(() => [...document.querySelectorAll('[data-home="grid"] .card-title')].map((a) => a.textContent));
+
 const toggleTickets = async (page) => {
   await page.evaluate(() => document.getElementById("tracebug-toolbar-tickets-btn")?.click());
   await sleep(1200);
@@ -136,7 +148,9 @@ try {
   const pA = await ctx.newPage();
   await pA.goto(`${A}/`, { waitUntil: "load" });
   await inject(pA, `${A}/*`);
+  const homeAfterSave = ctx.waitForEvent("page", { timeout: 10000 }).catch(() => null);
   const savedA = await captureAndSave(pA, "Ticket from A");
+  const hA = await homeAfterSave;
   check("Save on site A says Saved", savedA.saved, JSON.stringify(savedA.local));
   const aLocal = savedA.local.find((s) => s.title === "Ticket from A");
   check(
@@ -145,6 +159,9 @@ try {
     JSON.stringify(savedA.local),
   );
   const idA = aLocal?.id;
+  check("Save opens the saved ticket in Home, in a new tab",
+    !!hA && !!idA && hA.url().endsWith(`/home.html#capture/${encodeURIComponent(idA)}`), hA ? hA.url() : "no tab");
+  if (hA) await hA.close();
   await closeModal(pA);
 
   const pB = await ctx.newPage();
@@ -198,60 +215,20 @@ try {
   const usageA = await pageRpc(pA, "tb:tickets:usage", {});
   check("usage on site A counts only site A", usageA.result?.ok && usageA.result.count === 1, JSON.stringify(usageA.result));
 
-  // ── The popover: a ticket that exists only in the store ────────────────
-  // Clear the page's own copy so Open, Export and Delete must go to the store.
+  // ── Saved tickets opens Home (owner, 2026-12-01) ───────────────────────
+  // Clear the page's own copy: Home must show it from the store.
   await pA.evaluate(() => localStorage.removeItem("tracebug_sessions"));
   await pA.reload({ waitUntil: "load" });
   await inject(pA, `${A}/*`);
   await sleep(800);
-  await toggleTickets(pA);
-  const popText = await popover(pA);
-  check("the popover lists the stored ticket", !!popText && popText.includes("Ticket from A"), JSON.stringify(popText && popText.slice(0, 200)));
-  check("the popover says where tickets are kept", !!popText && /TraceBug's storage/.test(popText), JSON.stringify(popText && popText.slice(0, 300)));
-  check("the popover doesn't list site B's ticket", !!popText && !popText.includes("Ticket from B"));
-
-  // Open
-  await pA.evaluate(() => {
-    const pop = document.querySelector('[data-tracebug="offline-tickets-pop"]');
-    [...pop.querySelectorAll("button")].find((b) => b.textContent === "Open")?.click();
-  });
-  await pA.waitForSelector("#tracebug-quick-bug-modal", { timeout: 8000 }).catch(() => {});
-  await sleep(900);
-  const opened = await pA.evaluate(() => ({
-    modal: !!document.getElementById("tracebug-quick-bug-modal"),
-    title: document.getElementById("tb-qb-title")?.value || "",
-    savedBtn: !!document.querySelector('#tracebug-quick-bug-modal [data-action="save-ticket"].tb-qb-btn-saved'),
-  }));
-  check("Open shows the stored ticket in the modal", opened.modal && opened.title === "Ticket from A", JSON.stringify(opened));
-  check("an opened stored ticket shows as Saved", opened.savedBtn, JSON.stringify(opened));
-  await closeModal(pA);
-
-  // Export
-  await toggleTickets(pA);
-  const dl = pA.waitForEvent("download", { timeout: 10000 }).catch(() => null);
-  await pA.evaluate(() => {
-    const pop = document.querySelector('[data-tracebug="offline-tickets-pop"]');
-    [...pop.querySelectorAll("button")].find((b) => b.textContent === "Export")?.click();
-  });
-  const got = await dl;
-  check("Export downloads a replay of the stored ticket", !!got && /\.html$/i.test(got.suggestedFilename()), got ? got.suggestedFilename() : "no download");
-
-  // Delete (two clicks)
-  const clickDelete = () => pA.evaluate(() => {
-    const pop = document.querySelector('[data-tracebug="offline-tickets-pop"]');
-    [...pop.querySelectorAll("button")].find((b) => b.textContent === "Delete" || b.textContent === "Sure?")?.click();
-  });
-  if ((await popover(pA)) === null) await toggleTickets(pA);
-  await clickDelete();
-  await sleep(200);
-  await clickDelete();
-  await sleep(1500);
-  const afterDel = await popover(pA);
-  check("Delete removes it from the popover", afterDel !== null && !afterDel.includes("Ticket from A"), JSON.stringify(afterDel && afterDel.slice(0, 200)));
-  const storeAfterDel = await extRpc("tb:tickets:list", {});
-  const idsAfterDel = storeAfterDel.tickets.map((t) => t.id);
-  check("Delete removes it from the store, and only it", !idsAfterDel.includes(idA) && idsAfterDel.includes(idB), JSON.stringify(idsAfterDel));
-  await pA.evaluate(() => document.querySelector('[data-tracebug="offline-tickets-pop"]')?._tbClose?.());
+  const tip = await pA.evaluate(() => document.getElementById("tracebug-toolbar-tickets-btn")?.getAttribute("title") || document.getElementById("tracebug-toolbar-tickets-btn")?.getAttribute("aria-label") || "");
+  const h1 = await ticketsOpensHome(pA);
+  check("the Saved tickets button opens Home in a new tab", !!h1 && /\/home\.html$/.test(h1.url().split("#")[0]), h1 ? h1.url() : "no tab");
+  check("its tooltip says so", /Home/.test(tip), tip);
+  const t1 = h1 ? await homeTitles(h1) : [];
+  check("Home lists the ticket from the store (both sites)", t1.includes("Ticket from A") && t1.includes("Ticket from B"), JSON.stringify(t1));
+  check("no popover opens on the page", (await popover(pA)) === null);
+  if (h1) await h1.close();
 
   // ── A refused write keeps the capture on the page ──────────────────────
   // The worker resolves handleTicketMessage by name on each message, so
@@ -266,7 +243,7 @@ try {
   const refusedLocal = refused.local.find((s) => !s.saved && !s.inStore);
   check("a refused write does not say Saved", !refused.saved, JSON.stringify(refused.local));
   check("a refused write tells the user", /Could not save/.test(refused.modalText), JSON.stringify(refused.modalText.slice(-200)));
-  check("the capture stays on the page, unsaved", refused.local.length === 1 && !!refusedLocal, JSON.stringify(refused.local));
+  check("the capture stays on the page, unsaved", refused.local.filter((x) => !x.inStore).length === 1 && !!refusedLocal, JSON.stringify(refused.local));
   await closeModal(pA);
 
   // ── An unreachable store falls back to the page ────────────────────────
@@ -278,9 +255,10 @@ try {
   await closeModal(pA);
   await sw.evaluate(() => { globalThis.handleTicketMessage = globalThis.__tbRealTicketHandler; });
 
-  await toggleTickets(pA);
-  const mixed = await popover(pA);
-  check("the popover lists a ticket saved on the page as well", !!mixed && mixed.includes("Fallback ticket"), JSON.stringify(mixed && mixed.slice(0, 200)));
+  const h2 = await ticketsOpensHome(pA);
+  const t2 = h2 ? await homeTitles(h2) : [];
+  check("Saved tickets first moves a ticket saved on the page, so Home lists it", t2.includes("Fallback ticket"), JSON.stringify(t2));
+  if (h2) await h2.close();
 
   // ── Migration: tickets saved on the page move into the store ───────────
   // The fallback ticket above is saved in site A's localStorage. The next
@@ -325,7 +303,7 @@ try {
     JSON.stringify(refusedMove && { saved: refusedMove.saved, inStore: refusedMove.inStore }));
   await toggleTickets(pB2);
   const popB = await popover(pB2);
-  check("and still lists it", !!popB && popB.includes("Old ticket from B"), JSON.stringify(popB && popB.slice(0, 200)));
+  check("and Saved tickets shows the popover listing it (Home can't, yet)", !!popB && popB.includes("Old ticket from B"), JSON.stringify(popB && popB.slice(0, 200)));
   await pB2.evaluate(() => document.querySelector('[data-tracebug="offline-tickets-pop"]')?._tbClose?.());
 
   await sw.evaluate(() => { globalThis.handleTicketMessage = globalThis.__tbRealTicketHandler; });
@@ -342,10 +320,10 @@ try {
   // second saved copy on the page is not.
   check("and the page no longer holds it as saved (a working copy, or trimmed)", !movedLocal || (movedLocal.inStore === true && !movedLocal.saved),
     JSON.stringify(movedLocal && { saved: movedLocal.saved, inStore: movedLocal.inStore }));
-  await toggleTickets(pB2);
-  const popB2 = await popover(pB2);
-  const listedOnce = popB2 ? popB2.split("Old ticket from B").length - 1 : 0;
-  check("the popover lists it once, not twice", listedOnce === 1, JSON.stringify(popB2 && popB2.slice(0, 300)));
+  const h3 = await ticketsOpensHome(pB2);
+  const t3 = h3 ? await homeTitles(h3) : [];
+  check("once moved, Saved tickets opens Home and lists it once", t3.filter((t) => t === "Old ticket from B").length === 1, JSON.stringify(t3));
+  if (h3) await h3.close();
 } catch (err) {
   failures++;
   console.log("FAIL  harness error —", err && err.message);

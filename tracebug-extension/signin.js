@@ -147,6 +147,12 @@ async function verify() {
     } else {
       await writeGate({ account: { email, userId: String(r.body.userId || ""), verifiedAt: Date.now() }, graceUntil: 0 });
       renderSignedIn(email);
+      show("stepDone");
+      // A fresh sign-in goes on to Home's Account page (owner, 2026-12-01), where
+      // the account lives. Only here: opening this page while signed in (Home →
+      // Account → Manage) stays, so it can sign out or delete.
+      setTimeout(() => { location.replace("home.html?signedin=1#account"); }, 1200);
+      return;
     }
     show("stepDone");
     return;

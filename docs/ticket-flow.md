@@ -133,6 +133,10 @@ The screenshots live in an in-memory ring buffer (cap: 50) accessible via `Trace
 
 Other capture surfaces during the same window:
 - **Click / input / navigation** → tracked automatically by the SDK collectors
+- **Page change mid-capture** → the SDK comes back once the new page has loaded; until then the extension's
+  early buffer (`tracebug-extension/early-capture.js`, injected as the page starts loading) holds console
+  errors/warnings and uncaught errors, and the SDK drains them into the session with their original times
+  (`data.early: true`, `src/early-capture.ts`). A `<head>` script can run before the buffer lands.
 - **Voice notes** → `TraceBug.startVoiceRecording(...)` (Web Speech API, transcript only)
 - **Element annotations / draw mode** → toolbar buttons; live alongside screenshots in the ticket
 
@@ -211,9 +215,9 @@ After a successful export, the modal closes after 300ms and the draft is cleared
   only after the store verified its copy; a refused or too-large ticket stays saved on the page (screenshots are never
   dropped to force a move), and the next load tries again. A copy already in the store as new or newer is not overwritten.
 
- Saved tickets appear in the toolbar's **Saved Tickets** popover with thumbnail, event/screenshot counts, per-ticket size, an **Export** action (self-contained `.html` replay), and a two-click **Delete**. In the extension the popover lists this site's tickets and links to **Home** (`home.html`), which lists every site's, with search, a detail view (Info, Console, Network, Actions, Agent), Create GitHub issue, Export and Delete. Home reads through the worker and never saves a ticket itself.
+ **npm SDK:** saved tickets appear in the toolbar's **Saved Tickets** popover with thumbnail, event/screenshot counts, per-ticket size, an **Export** action (self-contained `.html` replay), and a two-click **Delete**. **Extension:** a save that reached the store opens that ticket in **Home** (`home.html#capture/<id>`) in a new tab, and the toolbar's Saved tickets button opens Home (owner, 2026-12-01). Home lists every site's tickets, with search, a detail view (Info, Console, Network, Actions, Agent), Create GitHub issue, Export and Delete; it reads through the worker and never saves a ticket itself. The button first moves any ticket saved on the page into the store; if one can't move (or the store can't be reached), it shows the popover instead, which lists the page's tickets too.
 
-What gets saved: events (≤200), annotations, environment, error/repro metadata, priority, and up to 5 screenshots. Video is **not** persisted locally.
+What gets saved: events (≤200), annotations, environment, error/repro metadata, priority, and up to 5 screenshots. **Video:** the npm SDK doesn't persist it; the extension (2.0, owner 2026-12-01) saves the live ticket's recording after the ticket itself, in ~6 MB base64 pieces (`saveTicketVideo` → `tb:tickets:video-put` → `ticket_video` store), and sets `meta.video` only once every piece reads back. A failed video leaves the ticket saved and says so. Over 50 MB, Save first offers **Trim video / Save full video / Cancel**; there is no limit. Deleting the ticket deletes its video.
 
 The popover footer shows a storage meter: usage against the ~5 MB localStorage budget, plus an estimate of how many more tickets fit (based on the median size of your own saved tickets). **Known limitation (npm SDK):** the meter counts only TraceBug's data, but the ~5 MB quota is per-origin and shared with the host page's own localStorage — on sites that store a lot themselves, writes can fail earlier than the meter suggests. The extension (2.0) doesn't share the site's quota; Home's **Usage** shows its storage and room left.
 

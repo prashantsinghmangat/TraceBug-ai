@@ -5,8 +5,8 @@
 import { downloadScreenshot, getScreenshots, removeScreenshot, updateScreenshot, pushScreenshot, isExtensionContext } from "../screenshot";
 import { captureRegionScreenshot } from "../region-screenshot";
 import { showAnnotationEditor } from "../dashboard";
-import { getAllSessions, getCachedSessions, setSessionPriority, markSessionSaved, markSessionInStore, recordStorageStat } from "../storage";
-import { usesTicketStore, saveTicketToStore } from "../ticket-store-client";
+import { getAllSessions, getCachedSessions, setSessionPriority, setSessionAttachedVideo, markSessionSaved, markSessionInStore, recordStorageStat } from "../storage";
+import { usesTicketStore, saveTicketToStore, saveTicketVideo, LARGE_VIDEO_BYTES } from "../ticket-store-client";
 import { maybeShowMilestoneAsk } from "./milestone-ask";
 import { signalSuccess } from "../success-signal";
 import { recordExport, showReviewAsk } from "./review-ask";
@@ -15,7 +15,7 @@ import { getLastVideoRecording, downloadVideoRecording, restoreLastRecordingFrom
 import { mountTrimBar, cutVideo, trimComments, trimBarCss, type TrimBarHandle, type TrimMedia } from "./video-trim";
 import { renderMarkdownView, mdViewCss } from "./md-view";
 import type { VideoRecording } from "../video-recorder";
-/*  */import { buildReport, getSessionVideo, formatRootCauseLine, severityBadge, priorityLabel } from "../report-builder";
+/*  */import { buildReport, getSessionVideo, getUnattachedVideo, formatRootCauseLine, severityBadge, priorityLabel } from "../report-builder";
 import { generateGitHubIssue, openGitHubIssue } from "../github-issue";
 import { generateJiraTicket } from "../jira-issue";
 import { generateBugTitle, generateFlowSummary, isPlaceholderTitle } from "../title-generator";
@@ -26,7 +26,7 @@ import { captureEnvironment } from "../environment";
 import { redactUrl } from "../url-hygiene";
 import { ScreenshotData, StoredSession, BugReport } from "../types";
 import { showToast, showActionToast } from "./toast";
-import { escapeHtml, tbIsolationCss, setInnerHTML, createStyleTag } from "./helpers";
+import { escapeHtml, tbIsolationCss, setInnerHTML, createStyleTag, setInlineStyle } from "./helpers";
 import { mountReplayScrubber } from "./replay-scrubber";
 import { getBlurEvents } from "./blur-tool";
 import { buildReplayBlob, exportSessionAsHtml, triggerDownload } from "../exporters/html-replay";
@@ -37,7 +37,7 @@ import { exportSessionAsHar } from "../exporters/har-export";
 import { MCP_SETUP } from "../exporters/agent-setup";
 // PHASE2-CLOUD: import { shareSessionAsLink, MAX_SCREENSHOTS_PER_SHARE } from "../exporters/share-link";
 // PHASE2-CLOUD: import { resolveCloudEndpoint, DEFAULT_CLOUD_ENDPOINT } from "../cloud-endpoint";
-import { generateAIPrompt, generateMcpPrompt, openInClaude, openInChatGPT, exportReportAsMarkdown, exportReportAsAiHtml } from "../exporters/ai-prompt";
+import { generateAIPrompt, generateMcpPrompt, openInClaude, openInChatGPT, openInClaudeCode, openInClaudeApp, CLAUDE_CODE_HINT, exportReportAsMarkdown, exportReportAsAiHtml } from "../exporters/ai-prompt";
 import {
   runLLMAnalysis, getAIConfig, setAIConfig, clearAIConfig,
   PROVIDER_LABELS, DEFAULT_MODELS, ANTHROPIC_MODEL_CHOICES,
@@ -364,10 +364,71 @@ export async function refreshQuickBugCapture(root: HTMLElement): Promise<void> {
  * - the extension unreachable (reloaded, old worker): fall back to saving on
  *   this site, so Save never silently fails. Those tickets move on migration.
  */
+/**
+ * A small JPEG of the frame the ticket's player shows, for Home's card. "" when
+ * there's no in-page player (strict-CSP sites play it in the extension frame)
+ * or the frame isn't decoded yet. Never blocks Save.
+ */
+function _videoPoster(modal: HTMLElement): string {
+  try {
+    const v = modal.querySelector<HTMLVideoElement>("#tb-qb-video");
+    if (!v || !v.videoWidth || !v.videoHeight || v.readyState < 2) return "";
+    const w = Math.min(480, v.videoWidth);
+    const h = Math.max(1, Math.round((v.videoHeight / v.videoWidth) * w));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    ctx.drawImage(v, 0, 0, w, h);
+    const url = canvas.toDataURL("image/jpeg", 0.7);
+    return url.startsWith("data:image/jpeg") && url.length < 350 * 1024 ? url : "";
+  } catch { return ""; }
+}
+
+/**
+ * A recording over LARGE_VIDEO_BYTES: offer to trim before saving. Resolves
+ * "trim", "save" (keep the whole video) or "cancel". A dialog inside the
+ * ticket, built as nodes (the page's CSP and Trusted Types never see markup).
+ */
+function _askTrimBeforeSave(modal: HTMLElement, sizeBytes: number): Promise<"trim" | "save" | "cancel"> {
+  return new Promise((resolve) => {
+    modal.querySelector("[data-tb-big-video]")?.remove();
+    const box = document.createElement("div");
+    box.setAttribute("data-tb-big-video", "");
+    box.setAttribute("role", "alertdialog");
+    box.setAttribute("aria-labelledby", "tb-big-video-text");
+    setInlineStyle(box, "position:absolute;left:50%;bottom:72px;transform:translateX(-50%);z-index:10;max-width:420px;width:calc(100% - 32px);padding:14px 16px;border-radius:12px;background:var(--tb-bg-modal,#151821);color:var(--tb-text-primary,#eef0f5);border:1px solid var(--tb-border-hover,#3a3a5e);box-shadow:0 12px 32px rgba(0,0,0,.35);font:13px/1.45 system-ui,sans-serif");
+    const p = document.createElement("p");
+    p.id = "tb-big-video-text";
+    setInlineStyle(p, "margin:0 0 10px");
+    p.textContent = `This recording is ${_formatBytes(sizeBytes)}. Trim it to the part that shows the bug before saving? You can also keep the whole video.`;
+    const row = document.createElement("div");
+    setInlineStyle(row, "display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap");
+    const done = (v: "trim" | "save" | "cancel") => { box.remove(); document.removeEventListener("keydown", onKey, true); resolve(v); };
+    const mk = (text: string, act: "trim" | "save" | "cancel", primary: boolean) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.setAttribute("data-tb-big-video-act", act);
+      b.className = primary ? "tb-qb-btn tb-qb-btn-primary" : "tb-qb-btn";
+      b.addEventListener("click", () => done(act));
+      return b;
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done("cancel"); } };
+    document.addEventListener("keydown", onKey, true);
+    const trimBtn = mk("Trim video", "trim", true);
+    row.append(mk("Cancel", "cancel", false), mk("Save full video", "save", false), trimBtn);
+    box.append(p, row);
+    (modal.querySelector(".tb-qb-shell") || modal).appendChild(box);
+    trimBtn.focus();
+  });
+}
+
 async function _saveTicketViaStore(
   session: StoredSession,
   mayDropShots: boolean,
-): Promise<{ ok: boolean; withoutShots: boolean; message?: string }> {
+): Promise<{ ok: boolean; withoutShots: boolean; inStore?: boolean; message?: string }> {
   let res = await saveTicketToStore(session);
   if (!res.ok && (res.code === "too_large" || res.code === "storage_full") && mayDropShots && session.screenshots?.length) {
     const originalShots = session.screenshots;
@@ -377,14 +438,14 @@ async function _saveTicketViaStore(
     if (res.ok) {
       recordStorageStat("screenshots_dropped");
       markSessionInStore(session.sessionId);
-      return { ok: true, withoutShots: true };
+      return { ok: true, withoutShots: true, inStore: true };
     }
     session.screenshots = originalShots;
     delete session.screenshotsDropped;
   }
   if (res.ok) {
     markSessionInStore(session.sessionId);
-    return { ok: true, withoutShots: false };
+    return { ok: true, withoutShots: false, inStore: true };
   }
   if (res.code === "transport" || res.code === "unavailable") {
     return { ok: markSessionSaved(session.sessionId), withoutShots: false };
@@ -676,6 +737,9 @@ function _openModal(
   // (data.suppressVideo) since the last recording is global and would bleed
   // into older tickets.
   const video = !data.suppressVideo ? getSessionVideo(data.currentSession) : null;
+  // A recording that isn't this capture's (it started before it: the page
+  // changed, or a new capture began, mid-recording). Say so, never hide it.
+  const unattached = !data.suppressVideo && !video ? getUnattachedVideo(data.currentSession, getCachedSessions()) : null;
 
   // Severity badge \u2014 colors match SEVERITY_COLORS in issues-panel.
   // Priority is the tester's call \u2014 the dropdown starts as an unset
@@ -708,6 +772,7 @@ function _openModal(
         <option value="" disabled hidden${userPriority ? "" : " selected"}>${data.report?.priority ? `Priority (auto: ${priorityLabel(data.report.priority)})` : "Priority"}</option>
         ${(["high", "medium", "low"] as const).map((p) => `<option value="${p}"${userPriority === p ? " selected" : ""}>${priorityLabel(p)}</option>`).join("")}
       </select>
+      ${usesTicketStore() ? `<button data-action="open-home" class="tb-qb-theme-toggle" aria-label="Open Home" title="Home: every ticket you saved"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg></button>` : ""}
       <button data-action="theme-toggle" class="tb-qb-theme-toggle" aria-label="Toggle theme" title="Toggle theme (light / dark / auto)">${_themeIcon()}</button>
       <button data-action="help-toggle" class="tb-qb-theme-toggle" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
       <button data-action="close" class="tb-qb-close" aria-label="Close">\u2715</button>
@@ -719,8 +784,8 @@ function _openModal(
       <!-- LEFT: title + replay preview + scrubber + thumbs + description -->
       <div class="tb-qb-left">
 
-        <div style="display:flex;align-items:center;gap:8px">
-          <label class="tb-qb-lbl" style="margin:0">Title</label>${data.draftRestored ? `
+        <div class="tb-qb-lbl-row" style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+          <label class="tb-qb-lbl" for="tb-qb-title" style="margin:0">Title</label>${data.draftRestored ? `
           <!-- Sibling of the label, NOT inside it: a button nested in a label
                becomes its implicit control, so clicking the word "Title"
                would fire Discard. -->
@@ -728,6 +793,11 @@ function _openModal(
         </div>
         <input id="tb-qb-title" type="text" value="${escapeHtml(data.title)}" class="tb-qb-input" />
 
+        ${unattached ? `
+          <div class="tb-qb-unattached" data-tb-unattached role="note">
+            <div><strong>A recording isn't attached to this ticket.</strong> It started at ${escapeHtml(new Date(unattached.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}, before this capture (${_formatVideoTime(unattached.durationMs)} · ${_formatBytes(unattached.sizeBytes)}), so it was kept aside, not lost.</div>
+            <div class="tb-qb-unattached-row"><button type="button" class="tb-qb-btn tb-qb-btn-primary" data-action="attach-recording">Attach to this ticket</button><button type="button" class="tb-qb-btn" data-action="download-unattached">Download it</button></div>
+          </div>` : ""}
         ${video ? `
           <div class="tb-qb-preview">
             <video id="tb-qb-video" controls preload="auto" playsinline src="${video.url || video.dataUrl}" class="tb-qb-video"></video>
@@ -1175,6 +1245,11 @@ function _openModal(
   });
 
   // Theme toggle: cycle light → dark → auto and refresh the icon.
+  // Home (extension): every saved ticket, in a new tab. Saved or not, this
+  // ticket stays open here.
+  modal.querySelector('[data-action="open-home"]')?.addEventListener("click", () => {
+    try { window.dispatchEvent(new CustomEvent("tracebug-open-home")); } catch { /* no bridge */ }
+  });
   modal.querySelector('[data-action="theme-toggle"]')?.addEventListener("click", () => {
     _cycleTheme();
     const btn = modal.querySelector<HTMLButtonElement>('[data-action="theme-toggle"]');
@@ -1374,6 +1449,26 @@ function _openModal(
     saveTicketBtn.addEventListener("click", async () => {
       const sid = data.currentSession?.sessionId;
       if (!sid) return;
+      // Extension (owner, 2026-12-01): the recording is saved with the ticket.
+      // A big one gets an offer to trim first; never a limit.
+      const saveVideo = !data.suppressVideo && usesTicketStore() ? getSessionVideo(data.currentSession) : null;
+      if (saveVideo && saveVideo.sizeBytes > LARGE_VIDEO_BYTES && saveTicketBtn.dataset.tbBigOk !== String(saveVideo.sizeBytes)) {
+        const choice = await _askTrimBeforeSave(modal, saveVideo.sizeBytes);
+        if (choice === "trim") {
+          const trim = modal.querySelector<HTMLElement>("#tb-qb-trim");
+          trim?.scrollIntoView({ block: "center" });
+          trim?.querySelector<HTMLElement>("button, [tabindex='0'], input")?.focus();
+          return;
+        }
+        if (choice !== "save") return;
+        saveTicketBtn.dataset.tbBigOk = String(saveVideo.sizeBytes);
+      }
+      // A frame of the video for Home's card (the first screenshot wins there).
+      if (data.currentSession) {
+        const poster = saveVideo ? _videoPoster(modal) : "";
+        if (poster) data.currentSession.videoPoster = poster;
+        else delete data.currentSession.videoPoster;
+      }
       // Persist this ticket's screenshots onto the session record NOW.
       // Without this they were only stashed when the NEXT session started,
       // so a saved ticket lost its thumbnails if the SDK was torn down first
@@ -1399,6 +1494,7 @@ function _openModal(
       }
       let savedOk = false;
       let withoutShots = false;
+      let savedInStore = false;
       let failMessage = "\u26a0 Could not save \u2014 browser storage is full. Delete old saved tickets and try again.";
       if (usesTicketStore() && data.currentSession) {
         // ADR 011: the saved copy goes to the extension's store. "Saved" is
@@ -1407,6 +1503,7 @@ function _openModal(
         const out = await _saveTicketViaStore(data.currentSession, !data.suppressVideo);
         saveTicketBtn.disabled = false;
         savedOk = out.ok;
+        savedInStore = !!out.inStore;
         withoutShots = out.withoutShots;
         if (out.message) failMessage = out.message;
       } else {
@@ -1442,9 +1539,37 @@ function _openModal(
       setInnerHTML(saveTicketBtn, `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Saved`);
       saveTicketBtn.classList.add("tb-qb-btn-saved");
       saveTicketBtn.disabled = true;
+      // The recording goes in after the ticket (which is already saved), piece
+      // by piece; a failure leaves the ticket saved without it, and says so.
+      let videoNote = "";
+      if (savedInStore && saveVideo && data.currentSession) {
+        const label = saveTicketBtn.innerHTML;
+        saveTicketBtn.textContent = "Saving video…";
+        const vres = await saveTicketVideo(data.currentSession.sessionId, saveVideo, (f) => {
+          saveTicketBtn.textContent = `Saving video ${Math.round(f * 100)}%`;
+        });
+        setInnerHTML(saveTicketBtn, label);
+        videoNote = vres.ok ? " with its video" : " (its video couldn't be saved: " + (vres.error || "unknown error") + ")";
+      }
+      // Extension (owner, 2026-12-01): a ticket that reached TraceBug's store
+      // opens in Home, in a new tab, so the user sees where it lives. A
+      // fallback save on this page stays here (Home can't list it yet).
+      if (savedInStore && data.currentSession) {
+        try {
+          window.dispatchEvent(new CustomEvent("tracebug-open-home", {
+            // A string, not an object: Firefox content scripts can't read a
+            // page object's fields through its Xray wrapper.
+            detail: "#capture/" + encodeURIComponent(data.currentSession.sessionId),
+          }));
+        } catch { /* the toast still says where it is */ }
+      }
       showToast(withoutShots
-        ? "\u2713 Ticket saved without screenshots (storage full) \u2014 find it under Saved tickets on the toolbar"
-        : "\u2713 Ticket saved \u2014 find it under Saved tickets on the toolbar", root);
+        ? (savedInStore
+          ? "\u2713 Ticket saved without screenshots (storage full) \u2014 opened in Home"
+          : "\u2713 Ticket saved without screenshots (storage full) \u2014 find it under Saved tickets on the toolbar")
+        : (savedInStore
+          ? "\u2713 Ticket saved" + videoNote + " \u2014 opened in Home"
+          : "\u2713 Ticket saved \u2014 find it under Saved tickets on the toolbar"), root);
       // One-time OPTIONAL email ask at the 5th saved ticket \u2014 an ask, never a
       // wall (see milestone-ask.ts guardrails). Delayed so the toast lands
       // first; the card sits bottom-right, away from the toast. Both the card
@@ -2434,6 +2559,19 @@ ${report.steps}` : userDesc)
       if (!_blockedShown && videoEl.readyState === 0) showBlockedNotice();
     }, 2500);
   }
+  // A recording from before this capture: attach it, or download it.
+  modal.querySelector('[data-action="attach-recording"]')?.addEventListener("click", () => {
+    const v = getLastVideoRecording();
+    const sid = data.currentSession?.sessionId;
+    if (!v || !sid || !data.currentSession) return;
+    data.currentSession.attachedVideoAt = v.startedAt;
+    setSessionAttachedVideo(sid, v.startedAt);
+    refreshQuickBugCapture(root).catch(() => {});
+  });
+  modal.querySelector('[data-action="download-unattached"]')?.addEventListener("click", () => {
+    const v = getLastVideoRecording();
+    if (v) downloadVideoRecording(v, _videoFilename(v));
+  });
   const videoDownloadBtn = modal.querySelector<HTMLButtonElement>('[data-action="download-video"]');
   if (videoDownloadBtn && video) {
     videoDownloadBtn.addEventListener("click", () => {
@@ -3801,7 +3939,8 @@ function _injectStyles(): void {
     #${MODAL_ID} .tb-qb-right { display:flex; flex-direction:column; min-width:0; overflow:hidden; background:var(--tb-bg-secondary); }
 
     /* ── Left pane ──────────────────────────────────── */
-    #${MODAL_ID} .tb-qb-lbl { font-size:10px; color:var(--tb-text-muted); display:block; margin-bottom:6px; text-transform:uppercase; letter-spacing:0.6px; font-weight:700; }
+    #${MODAL_ID} .tb-qb-lbl-row { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+    #${MODAL_ID} .tb-qb-lbl { font-size:12px; color:var(--tb-text-secondary); display:block; margin-bottom:10px; text-transform:uppercase; letter-spacing:0.5px; font-weight:700; }
     #${MODAL_ID} .tb-qb-input { width:100%; background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); color:var(--tb-text-primary); padding:10px 14px; font-size:14px; font-weight:500; font-family:inherit; margin-bottom:14px; outline:none; transition:border-color 0.15s, box-shadow 0.15s; }
     #${MODAL_ID} .tb-qb-input:hover { border-color:var(--tb-border-hover); }
     #${MODAL_ID} .tb-qb-preview { position:relative; border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); overflow:hidden; margin-bottom:8px; background:#000; display:flex; align-items:center; justify-content:center; }
@@ -3816,6 +3955,8 @@ function _injectStyles(): void {
     #${MODAL_ID} .tb-qb-grab-frame:hover { filter:brightness(1.25); transform:translateY(-1px); }
     #${MODAL_ID} .tb-qb-grab-frame svg { flex-shrink:0; }
     #${MODAL_ID} .tb-qb-video { display:block; width:100%; max-height:380px; background:#000; }
+    #${MODAL_ID} .tb-qb-unattached { margin:10px 0; padding:10px 12px; border-radius:10px; border:1px solid var(--tb-border-hover,#3a3a5e); background:var(--tb-bg-secondary,rgba(255,255,255,0.04)); font-size:12.5px; line-height:1.5; }
+    #${MODAL_ID} .tb-qb-unattached-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
     #${MODAL_ID} .tb-qb-img { display:block; max-width:100%; max-height:380px; width:auto; margin:0 auto; }
     ${trimBarCss(`#${MODAL_ID}`)}
     #${MODAL_ID} .tb-qb-vidmeta { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11px; color:var(--tb-text-muted); margin-bottom:12px; }
@@ -4319,22 +4460,26 @@ function showAIPromptPopover(_anchor: HTMLElement, prompt: string, _root: HTMLEl
     ">${escaped}</pre>
 
     <div style="padding:12px 14px;display:flex;gap:8px;flex-wrap:wrap;background:#11151A">
-      <button data-ai-action="claude" style="
-        flex:1 1 140px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+      <button data-ai-action="claude-code" title="Opens Claude Code in a terminal with the prompt filled in (claude-cli://)" style="
+        flex:1 1 150px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
         padding:10px 14px;border:0;border-radius:8px;cursor:pointer;
         background:#CC785C;color:#fff;font:600 13px system-ui,-apple-system,sans-serif;
-      ">
-        <span style="width:18px;height:18px;border-radius:4px;background:rgba(255,255,255,0.18);display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700">C</span>
-        Open in Claude
-      </button>
-      <button data-ai-action="chatgpt" style="
-        flex:1 1 140px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
-        padding:10px 14px;border:0;border-radius:8px;cursor:pointer;
-        background:#10A37F;color:#fff;font:600 13px system-ui,-apple-system,sans-serif;
-      ">
-        <span style="width:18px;height:18px;border-radius:50%;background:rgba(255,255,255,0.18);display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:700">AI</span>
-        Open in ChatGPT
-      </button>
+      ">Claude Code</button>
+      <button data-ai-action="claude-app" title="Opens the Claude desktop app on a new chat (claude://)" style="
+        flex:1 1 110px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+        padding:10px 14px;border:1px solid rgba(204,120,92,0.6);border-radius:8px;cursor:pointer;
+        background:transparent;color:#F2B8A3;font:600 13px system-ui,-apple-system,sans-serif;
+      ">Claude app</button>
+      <button data-ai-action="claude" title="Opens claude.ai in a new tab" style="
+        flex:1 1 110px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+        padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
+        background:transparent;color:#FAFAFA;font:600 13px system-ui,-apple-system,sans-serif;
+      ">Claude web</button>
+      <button data-ai-action="chatgpt" title="Opens ChatGPT in a new tab" style="
+        flex:1 1 110px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+        padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
+        background:transparent;color:#FAFAFA;font:600 13px system-ui,-apple-system,sans-serif;
+      ">ChatGPT</button>
       <button data-ai-action="copy" style="
         display:inline-flex;align-items:center;justify-content:center;gap:6px;
         padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
@@ -4346,6 +4491,7 @@ function showAIPromptPopover(_anchor: HTMLElement, prompt: string, _root: HTMLEl
         background:transparent;color:#A1A1AA;font:600 14px system-ui,-apple-system,sans-serif;
       ">✕</button>
     </div>
+    <div style="padding:0 14px 12px;background:#11151A;font-size:11px;color:#8A8F98">${escapeHtml(CLAUDE_CODE_HINT)}</div>
   `);
   overlay.appendChild(card);
   // Append INSIDE the open ticket modal so it shares the same stacking context
@@ -4365,7 +4511,11 @@ function showAIPromptPopover(_anchor: HTMLElement, prompt: string, _root: HTMLEl
   overlay.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
     const action = target.closest("[data-ai-action]")?.getAttribute("data-ai-action");
-    if (action === "claude") { openInClaude(prompt); close(); }
+    // Desktop apps first (owner, 2026-12-01). The prompt is already on the
+    // clipboard, so a long one that doesn't fit the link can be pasted.
+    if (action === "claude-code") { openInClaudeCode(prompt); close(); }
+    else if (action === "claude-app") { openInClaudeApp(prompt); close(); }
+    else if (action === "claude") { openInClaude(prompt); close(); }
     else if (action === "chatgpt") { openInChatGPT(prompt); close(); }
     else if (action === "copy") {
       void _copyToClipboard(prompt);

@@ -1963,6 +1963,7 @@ var TraceBugHome = (() => {
     if (!session) return null;
     const v = getLastVideoRecording();
     if (!v) return null;
+    if (session.attachedVideoAt && session.attachedVideoAt === v.startedAt) return v;
     return v.startedAt >= (session.createdAt || 0) - VIDEO_SESSION_GRACE_MS ? v : null;
   }
   function getSessionDomReplay(session) {
@@ -2796,6 +2797,12 @@ body { min-height: 100vh; }
 /* \u2500\u2500 Layout \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */
 .tb-vmain { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 22px; padding: 22px 24px; max-width: 1400px; margin: 0 auto; }
 @media (max-width: 900px) { .tb-vmain { grid-template-columns: 1fr; } }
+/* No video, screenshots or replay (an audit export, say): no empty box; the
+   tabs (Audit, Info, ...) get the width instead. */
+:root[data-no-media="1"] #preview-wrap, :root[data-no-media="1"] #scrubber, :root[data-no-media="1"] #ssmeta,
+:root[data-no-media="1"] #rrweb-wrap, :root[data-no-media="1"] .tb-vleft > .tb-vh2:first-child { display: none !important; }
+:root[data-no-media="1"] .tb-vmain { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+@media (max-width: 900px) { :root[data-no-media="1"] .tb-vmain { grid-template-columns: 1fr; } }
 .tb-vh2 { font-size: 10px; color: var(--tb-text-3); text-transform: uppercase; letter-spacing: .6px; margin: 14px 0 10px; font-weight: 700; }
 .tb-vh2:first-child { margin-top: 0; }
 /* The page a per-page DOM replay covers. Same size as the heading, dropped to
@@ -3961,6 +3968,9 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     });
   }
 
+  // Nothing to show on the left: hide the empty box, widen the tabs.
+  function noMedia() { document.documentElement.setAttribute("data-no-media", "1"); }
+
   // A real screen recording comes first: the reporter chose to record it, and
   // it is the only surface with sound. The DOM replay is then one click away.
   if (hasVideo) {
@@ -3970,7 +3980,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     startDomReplay(function () {
       var pv = document.getElementById("preview-wrap"); if (pv) pv.style.display = "";
       if (screenshots.length > 0) { img.src = screenshots[0].dataUrl; img.style.display = "block"; buildScreenshotGallery(); }
-      else { img.style.display = "none"; emptyMsg.style.display = "block"; }
+      else { img.style.display = "none"; emptyMsg.style.display = "block"; noMedia(); }
     });
   } else if (screenshots.length > 0) {
     img.src = screenshots[0].dataUrl;
@@ -3979,6 +3989,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   } else {
     img.style.display = "none";
     emptyMsg.style.display = "block";
+    noMedia();
   }
 
   // Screenshot gallery \u2014 with no video/DOM-replay, show ALL screenshots as
@@ -5021,7 +5032,7 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     return { filename, blob, url, sizeBytes: blob.size };
   }
   async function buildReplayPayload(session, report, options) {
-    var _a, _b, _c, _d, _e, _f, _g, _h;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     const rrwebEvents = (_a = report.video) == null ? void 0 : _a.rrwebEvents;
     const hasRrweb = Array.isArray(rrwebEvents) && rrwebEvents.length > 0;
     const hasRealVideo = !!(report.video && (report.video.dataUrl || report.video.url));
@@ -5158,7 +5169,7 @@ ${(req.response || "").replace(/```/g, "` ` `")}
         environment: formatEnv(report),
         durationMs: estimateDuration(report.session, report)
       },
-      description: withElementEvidence((_h = (_g = options == null ? void 0 : options.descriptionOverride) != null ? _g : report.steps) != null ? _h : "", report),
+      description: withVoiceNotes(withElementEvidence((_h = (_g = options == null ? void 0 : options.descriptionOverride) != null ? _g : report.steps) != null ? _h : "", report), report),
       events: timeline,
       screenshots: report.screenshots.map((s) => ({
         timestamp: s.timestamp,
@@ -5198,6 +5209,7 @@ ${(req.response || "").replace(/```/g, "` ` `")}
         styles: a.styles,
         component: a.component
       })),
+      voiceTranscripts: ((_i = report.voiceTranscripts) == null ? void 0 : _i.length) ? report.voiceTranscripts.map((v) => ({ timestamp: v.timestamp, text: v.text, durationMs: v.duration })) : void 0,
       rootCauseHint: report.rootCause ? {
         hint: report.rootCause.hint,
         confidence: report.rootCause.confidence
@@ -5254,6 +5266,13 @@ ${(req.response || "").replace(/```/g, "` ` `")}
       lines.push(`- [${a.intent}/${a.severity}] \`${a.selector}\` \u2014 ${a.comment}`);
       for (const line of elementEvidenceLines(a, false)) lines.push(`  ${line}`);
     }
+    return lines.join("\n").trimStart();
+  }
+  function withVoiceNotes(description, report) {
+    const notes = (report.voiceTranscripts || []).filter((v) => v.text && v.text.trim());
+    if (!notes.length) return description;
+    const lines = [description.trimEnd(), "", "**Voice notes:**"];
+    for (const v of notes) lines.push(`- "${v.text.trim()}"`);
     return lines.join("\n").trimStart();
   }
   function buildPlaywrightPayload(report) {
@@ -5504,6 +5523,211 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     if (s.length <= max) return s;
     return s.slice(0, max - 1) + "\u2026";
   }
+  function generateMcpPrompt(filename) {
+    return [
+      `This is a TraceBug bug report export: ${filename}`,
+      ``,
+      numberedSteps(agentWorkflowSteps(filename)),
+      ``,
+      `If the tracebug MCP server isn't connected yet, register it first \u2014 it auto-finds reports in your Downloads/Desktop folders, so no path setup is needed:`,
+      CLAUDE_MCP_ADD,
+      `(If the report was saved somewhere else, move it into this project; the server also scans the project.)`
+    ].join("\n");
+  }
+  var URL_PREFILL_LIMIT = 6e3;
+  function openInClaude(prompt) {
+    if (typeof window === "undefined") return;
+    if (prompt.length <= URL_PREFILL_LIMIT) {
+      window.open(`https://claude.ai/new?q=${encodeURIComponent(prompt)}`, "_blank", "noopener");
+    } else {
+      window.open("https://claude.ai/new", "_blank", "noopener");
+    }
+  }
+  var CLAUDE_CODE_PROMPT_MAX = 5e3;
+  var CLAUDE_APP_PROMPT_MAX = 14e3;
+  var PASTE_PROMPT = "A TraceBug bug report is on your clipboard. Paste it here, then find the root cause in this codebase and propose a fix.";
+  var CLAUDE_CODE_HINT = "Nothing opens? Run claude once and send any message: that sets up the link.";
+  function launchApp(url) {
+    if (typeof document === "undefined") return;
+    const a = document.createElement("a");
+    a.href = url;
+    a.rel = "noopener";
+    a.style.display = "none";
+    (document.body || document.documentElement).appendChild(a);
+    a.click();
+    a.remove();
+  }
+  function fitPrompt(prompt, max) {
+    return prompt.length <= max ? { q: prompt, fits: true } : { q: PASTE_PROMPT, fits: false };
+  }
+  function claudeCodeUrl(prompt) {
+    return `claude-cli://open?q=${encodeURIComponent(fitPrompt(prompt, CLAUDE_CODE_PROMPT_MAX).q)}`;
+  }
+  function claudeAppUrl(prompt) {
+    return `claude://claude.ai/new?q=${encodeURIComponent(fitPrompt(prompt, CLAUDE_APP_PROMPT_MAX).q)}`;
+  }
+  function openInClaudeCode(prompt) {
+    launchApp(claudeCodeUrl(prompt));
+    return prompt.length <= CLAUDE_CODE_PROMPT_MAX;
+  }
+  function openInClaudeApp(prompt) {
+    launchApp(claudeAppUrl(prompt));
+    return prompt.length <= CLAUDE_APP_PROMPT_MAX;
+  }
+  function openInChatGPT(prompt) {
+    if (typeof window === "undefined") return;
+    if (prompt.length <= URL_PREFILL_LIMIT) {
+      window.open(`https://chat.openai.com/?q=${encodeURIComponent(prompt)}`, "_blank", "noopener");
+    } else {
+      window.open("https://chat.openai.com/", "_blank", "noopener");
+    }
+  }
+  function exportReportAsMarkdown(report, options = {}) {
+    var _a, _b;
+    const hasShots = ((_b = (_a = report.screenshots) == null ? void 0 : _a.length) != null ? _b : 0) > 0;
+    const md = runExportPlugins("markdown", generateAIPrompt(report, { ...options, screenshotsAttached: hasShots }));
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const filename = options.filename || defaultMarkdownFilename(report);
+    triggerDownload2(url, filename);
+    return { filename, blob, url, sizeBytes: blob.size };
+  }
+  function defaultMarkdownFilename(report) {
+    var _a, _b;
+    const sid = ((_b = (_a = report.session) == null ? void 0 : _a.sessionId) == null ? void 0 : _b.slice(0, 8)) || "session";
+    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    return `tracebug-report-${sid}-${stamp}.md`;
+  }
+  function generateAiHtml(report, options = {}) {
+    const md = generateAIPrompt(report, { ...options, screenshotsAttached: false });
+    const title = report.title ? `Bug report \u2014 ${report.title}` : "Bug report";
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${escHtml(title)}</title>
+<style>${AI_HTML_CSS}</style>
+</head>
+<body>
+<article class="tb-ai">
+${renderMarkdownLite(md)}
+</article>
+<footer class="tb-ai-foot">Captured with <a href="https://tracebug.dev/?ref=ai-report" target="_blank" rel="noopener">TraceBug</a> \u2014 free \xB7 local-first \xB7 text-only AI report, safe to paste into a chat</footer>
+</body>
+</html>`;
+  }
+  function exportReportAsAiHtml(report, options = {}) {
+    var _a, _b;
+    const html = runExportPlugins("ai-html", generateAiHtml(report, options));
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const sid = ((_b = (_a = report.session) == null ? void 0 : _a.sessionId) == null ? void 0 : _b.slice(0, 8)) || "session";
+    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const filename = options.filename || `tracebug-ai-${sid}-${stamp}.html`;
+    triggerDownload2(url, filename);
+    return { filename, blob, url, sizeBytes: blob.size };
+  }
+  var AI_HTML_CSS = `
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#111113;font:14px/1.6 ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+@media(prefers-color-scheme:dark){body{background:#0B0B10;color:#FAFAFA}}
+.tb-ai{max-width:760px;margin:0 auto;padding:40px 24px}
+.tb-ai h1{font-size:22px;font-weight:650;letter-spacing:-0.02em;margin:0 0 6px}
+.tb-ai h2{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.6px;color:#82828C;margin:26px 0 8px;padding-bottom:6px;border-bottom:1px solid #E4E4E7}
+@media(prefers-color-scheme:dark){.tb-ai h2{color:#A1A1AA;border-color:#26262E}}
+.tb-ai p{margin:6px 0}
+.tb-ai ul,.tb-ai ol{margin:6px 0;padding-left:22px}
+.tb-ai li{margin:3px 0}
+.tb-ai strong{font-weight:650}
+.tb-ai code{font-family:ui-monospace,'SF Mono',Consolas,monospace;font-size:12.5px;background:#F4F4F5;padding:1px 5px;border-radius:5px}
+@media(prefers-color-scheme:dark){.tb-ai code{background:#14141F}}
+.tb-ai pre{font-family:ui-monospace,'SF Mono',Consolas,monospace;font-size:12px;background:#F4F4F5;color:#2A2A35;padding:10px 12px;border-radius:8px;overflow:auto;margin:6px 0;white-space:pre-wrap;word-break:break-word}
+@media(prefers-color-scheme:dark){.tb-ai pre{background:#14141F;color:#d4d4d8}}
+.tb-ai-foot{max-width:760px;margin:0 auto;padding:0 24px 40px;font-size:11px;color:#82828C}
+`;
+  function renderMarkdownLite(md) {
+    const lines = md.split("\n");
+    const out = [];
+    let list = null;
+    let pre = null;
+    const closeList = () => {
+      if (list) {
+        out.push(`</${list}>`);
+        list = null;
+      }
+    };
+    const closePre = () => {
+      if (pre) {
+        out.push(`<pre>${pre.join("\n")}</pre>`);
+        pre = null;
+      }
+    };
+    const inline2 = (s) => escHtml(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+    for (const raw of lines) {
+      if (/^\s{2,}\S/.test(raw)) {
+        closeList();
+        (pre || (pre = [])).push(escHtml(raw.replace(/^\s+/, "")));
+        continue;
+      }
+      closePre();
+      const line = raw.trim();
+      if (!line) {
+        closeList();
+        continue;
+      }
+      const h2 = /^##\s+(.*)$/.exec(line);
+      const h1 = /^#\s+(.*)$/.exec(line);
+      const ol = /^(\d+)\.\s+(.*)$/.exec(line);
+      const ul = /^[-*]\s+(.*)$/.exec(line);
+      if (h2) {
+        closeList();
+        out.push(`<h2>${inline2(h2[1])}</h2>`);
+      } else if (h1) {
+        closeList();
+        out.push(`<h1>${inline2(h1[1])}</h1>`);
+      } else if (ol) {
+        if (list !== "ol") {
+          closeList();
+          out.push("<ol>");
+          list = "ol";
+        }
+        out.push(`<li>${inline2(ol[2])}</li>`);
+      } else if (ul) {
+        if (list !== "ul") {
+          closeList();
+          out.push("<ul>");
+          list = "ul";
+        }
+        out.push(`<li>${inline2(ul[1])}</li>`);
+      } else {
+        closeList();
+        out.push(`<p>${inline2(line)}</p>`);
+      }
+    }
+    closePre();
+    closeList();
+    return out.join("\n");
+  }
+  function escHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function triggerDownload2(url, filename) {
+    if (typeof document === "undefined") return;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => {
+      try {
+        URL.revokeObjectURL(url);
+      } catch (e) {
+      }
+    }, 3e4);
+  }
 
   // src/exporters/agent-setup.ts
   var MCP_JSON = '{"mcpServers":{"tracebug":{"command":"npx","args":["-y","tracebug","mcp"]}}}';
@@ -5680,7 +5904,148 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     }
   }
 
+  // src/home/icons.ts
+  var NS = "http://www.w3.org/2000/svg";
+  var STROKES = {
+    download: [["path", { d: "M12 4v12" }], ["path", { d: "M6 11l6 6 6-6" }], ["path", { d: "M4 20h16" }]],
+    upload: [["path", { d: "M12 16V4" }], ["path", { d: "M6 9l6-6 6 6" }], ["path", { d: "M4 20h16" }]],
+    trash: [["path", { d: "M3 6h18" }], ["path", { d: "M8 6V4h8v2" }], ["path", { d: "M6 6l1 14h10l1-14" }], ["path", { d: "M10 11v6M14 11v6" }]],
+    copy: [["rect", { x: "9", y: "9", width: "12", height: "12", rx: "2" }], ["path", { d: "M5 15V5a2 2 0 0 1 2-2h10" }]],
+    external: [["path", { d: "M14 4h6v6" }], ["path", { d: "M20 4l-9 9" }], ["path", { d: "M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" }]],
+    pencil: [["path", { d: "M4 20h4l11-11-4-4L4 16v4z" }], ["path", { d: "M14 6l4 4" }]],
+    check: [["path", { d: "M5 12l5 5 9-10" }]],
+    chevron: [["path", { d: "M6 9l6 6 6-6" }]],
+    close: [["path", { d: "M6 6l12 12M18 6L6 18" }]],
+    terminal: [["rect", { x: "3", y: "4", width: "18", height: "16", rx: "2" }], ["path", { d: "M7 9l3 3-3 3" }], ["path", { d: "M12 15h5" }]],
+    sparkle: [["path", { d: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" }]]
+  };
+  var MARKS = {
+    "claude": {
+      "d": "m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z",
+      "color": "#D97757"
+    },
+    "cursor": {
+      "d": "M11.503.131 1.891 5.678a.84.84 0 0 0-.42.726v11.188c0 .3.162.575.42.724l9.609 5.55a1 1 0 0 0 .998 0l9.61-5.55a.84.84 0 0 0 .42-.724V6.404a.84.84 0 0 0-.42-.726L12.497.131a1.01 1.01 0 0 0-.996 0M2.657 6.338h18.55c.263 0 .43.287.297.515L12.23 22.918c-.062.107-.229.064-.229-.06V12.335a.59.59 0 0 0-.295-.51l-9.11-5.257c-.109-.063-.064-.23.061-.23",
+      "color": null
+    },
+    "windsurf": {
+      "d": "M23.55 5.067c-1.2038-.002-2.1806.973-2.1806 2.1765v4.8676c0 .972-.8035 1.7594-1.7597 1.7594-.568 0-1.1352-.286-1.4718-.7659l-4.9713-7.1003c-.4125-.5896-1.0837-.941-1.8103-.941-1.1334 0-2.1533.9635-2.1533 2.153v4.8957c0 .972-.7969 1.7594-1.7596 1.7594-.57 0-1.1363-.286-1.4728-.7658L.4076 5.1598C.2822 4.9798 0 5.0688 0 5.2882v4.2452c0 .2147.0656.4228.1884.599l5.4748 7.8183c.3234.462.8006.8052 1.3509.9298 1.3771.313 2.6446-.747 2.6446-2.0977v-4.893c0-.972.7875-1.7593 1.7596-1.7593h.003a1.798 1.798 0 0 1 1.4718.7658l4.9723 7.0994c.4135.5905 1.05.941 1.8093.941 1.1587 0 2.1515-.9645 2.1515-2.153v-4.8948c0-.972.7875-1.7594 1.7596-1.7594h.194a.22.22 0 0 0 .2204-.2202v-4.622a.22.22 0 0 0-.2203-.2203Z",
+      "color": null
+    },
+    "vscode": {
+      "d": "M23.15 2.587L18.21.21a1.494 1.494 0 0 0-1.705.29l-9.46 8.63-4.12-3.128a.999.999 0 0 0-1.276.057L.327 7.261A1 1 0 0 0 .326 8.74L3.899 12 .326 15.26a1 1 0 0 0 .001 1.479L1.65 17.94a.999.999 0 0 0 1.276.057l4.12-3.128 9.46 8.63a1.492 1.492 0 0 0 1.704.29l4.942-2.377A1.5 1.5 0 0 0 24 20.06V3.939a1.5 1.5 0 0 0-.85-1.352zm-5.146 14.861L10.826 12l7.178-5.448v10.896z",
+      "color": "#007ACC"
+    },
+    "github": {
+      "d": "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12",
+      "color": null
+    }
+  };
+  function svg(size) {
+    const el = document.createElementNS(NS, "svg");
+    el.setAttribute("width", String(size));
+    el.setAttribute("height", String(size));
+    el.setAttribute("viewBox", "0 0 24 24");
+    el.setAttribute("aria-hidden", "true");
+    el.setAttribute("focusable", "false");
+    return el;
+  }
+  function icon(name, size = 16) {
+    const el = svg(size);
+    el.setAttribute("fill", "none");
+    el.setAttribute("stroke", "currentColor");
+    el.setAttribute("stroke-width", "2");
+    el.setAttribute("stroke-linecap", "round");
+    el.setAttribute("stroke-linejoin", "round");
+    for (const [tag, attrs] of STROKES[name] || []) {
+      const s = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) s.setAttribute(k, v);
+      el.appendChild(s);
+    }
+    return el;
+  }
+  function mark(id, size = 16) {
+    const m = MARKS[id];
+    if (!m) return icon("terminal", size);
+    const el = svg(size);
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", m.d);
+    p.setAttribute("fill", m.color || "currentColor");
+    el.appendChild(p);
+    return el;
+  }
+
+  // src/home/backup.ts
+  var BACKUP_FORMAT = "tracebug-backup";
+  var BACKUP_VERSION = 1;
+  function backupFilename(now) {
+    const p = (n) => String(n).padStart(2, "0");
+    return `tracebug-backup-${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}.json`;
+  }
+  function isOrigin(o) {
+    if (typeof o !== "string" || !o) return false;
+    try {
+      return new URL(o).origin === o && /^https?:$/.test(new URL(o).protocol);
+    } catch (e) {
+      return false;
+    }
+  }
+  function readBackup(parsed) {
+    const f = parsed;
+    if (!f || typeof f !== "object" || f.format !== BACKUP_FORMAT) return { ok: false, error: "This isn't a TraceBug backup file." };
+    if (typeof f.version !== "number" || f.version > BACKUP_VERSION) return { ok: false, error: "This backup was made by a newer TraceBug. Update the extension first." };
+    if (!Array.isArray(f.tickets)) return { ok: false, error: "The backup has no tickets." };
+    const tickets = [];
+    let skipped = 0;
+    for (const t of f.tickets) {
+      const ok = t && typeof t === "object" && isOrigin(t.origin) && t.ticket && typeof t.ticket === "object" && typeof t.ticket.sessionId === "string" && t.ticket.sessionId.length > 0 && t.ticket.sessionId.length <= 128;
+      if (!ok) {
+        skipped++;
+        continue;
+      }
+      const v = t.video;
+      const video = v && typeof v.data === "string" && v.data.length > 0 && typeof v.mimeType === "string" && /^video\/(webm|mp4)/i.test(v.mimeType) ? { mimeType: v.mimeType, sizeBytes: Number(v.sizeBytes) || 0, durationMs: Number(v.durationMs) || 0, data: v.data } : void 0;
+      tickets.push({ origin: t.origin, ticket: t.ticket, status: typeof t.status === "string" ? t.status : void 0, issue: t.issue, video });
+    }
+    return { ok: true, tickets, skipped };
+  }
+  function base64Pieces(b64, pieceChars = 8 * 1024 * 1024) {
+    const step = Math.max(4, pieceChars - pieceChars % 4);
+    const out = [];
+    for (let i = 0; i < b64.length; i += step) out.push(b64.slice(i, i + step));
+    return out.length ? out : [""];
+  }
+  function restoreSummary(c) {
+    const parts = [];
+    parts.push(`Restored ${c.restored} ticket${c.restored === 1 ? "" : "s"}${c.withVideo ? ` (${c.withVideo} with video)` : ""}`);
+    if (c.kept) parts.push(`${c.kept} already here (kept as they are)`);
+    if (c.failed) parts.push(`${c.failed} couldn't be restored`);
+    if (c.skipped) parts.push(`${c.skipped} unreadable, left out`);
+    return parts.join(" \xB7 ");
+  }
+
   // src/home/model.ts
+  var STATUSES = [
+    { id: "open", label: "Open" },
+    { id: "in_progress", label: "In progress" },
+    { id: "dev_done", label: "Dev done" },
+    { id: "qa_ready", label: "QA ready" },
+    { id: "uat_ready", label: "UAT ready" },
+    { id: "closed", label: "Closed" }
+  ];
+  function statusOf2(m) {
+    return STATUSES.some((s) => s.id === m.status) ? m.status : "open";
+  }
+  function statusLabel(id) {
+    var _a;
+    return ((_a = STATUSES.find((s) => s.id === id)) == null ? void 0 : _a.label) || "Open";
+  }
+  var SORTS = [
+    { id: "newest", label: "Newest first" },
+    { id: "oldest", label: "Oldest first" },
+    { id: "status", label: "By status" },
+    { id: "site", label: "By site" }
+  ];
   var DEFAULT_FILTER = { site: "", date: "all", query: "" };
   var DAY = 24 * 60 * 60 * 1e3;
   function captureTime(m) {
@@ -5706,11 +6071,42 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
   function filterCaptures(list, f, now) {
     const from = rangeStart(f.date, now);
     const words = f.query.toLowerCase().split(/\s+/).filter(Boolean);
-    return list.filter((m) => !f.site || m.origin === f.site).filter((m) => !from || captureTime(m) >= from).filter((m) => {
+    return list.filter((m) => !f.site || m.origin === f.site).filter((m) => !f.status || statusOf2(m) === f.status).filter((m) => !from || captureTime(m) >= from).filter((m) => {
       if (!words.length) return true;
       const hay = [m.title, hostOf(m.origin), m.url || "", m.errorSummary].join(" ").toLowerCase();
       return words.every((w) => hay.includes(w));
-    }).slice().sort((a, b) => captureTime(b) - captureTime(a));
+    }).filter((m) => !f.group || errorKey(m) === f.group).slice().sort(sorter(f.sort || "newest"));
+  }
+  function sorter(sort) {
+    const newest = (a, b) => captureTime(b) - captureTime(a);
+    if (sort === "oldest") return (a, b) => -newest(a, b);
+    if (sort === "status") {
+      const rank = (m) => STATUSES.findIndex((x) => x.id === statusOf2(m));
+      return (a, b) => rank(a) - rank(b) || newest(a, b);
+    }
+    if (sort === "site") return (a, b) => hostOf(a.origin).localeCompare(hostOf(b.origin)) || newest(a, b);
+    return newest;
+  }
+  function statusCounts(list) {
+    return STATUSES.map((s) => ({ ...s, count: list.filter((m) => statusOf2(m) === s.id).length }));
+  }
+  function errorKey(m) {
+    const e = (m.errorSummary || "").trim().toLowerCase();
+    if (!e || /^no errors?\b/.test(e)) return "";
+    return e.replace(/https?:\/\/\S+/g, "<url>").replace(/["'`][^"'`]{0,80}["'`]/g, "<str>").replace(/\b[0-9a-f]{8,}\b/g, "<id>").replace(/\d+/g, "<n>").replace(/\s+/g, " ").slice(0, 160);
+  }
+  function repeatGroups(list) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const m of list) {
+      const k = errorKey(m);
+      if (k) counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    for (const [k, n] of counts) if (n < 2) counts.delete(k);
+    return counts;
+  }
+  function staleClosed(list, days, now) {
+    const before = now - days * DAY;
+    return list.filter((m) => statusOf2(m) === "closed" && (m.statusAt || m.updatedAt || 0) < before);
   }
   function siteOptions(list) {
     const counts = /* @__PURE__ */ new Map();
@@ -5727,6 +6123,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     const parts = [];
     if (m.eventsCount > 0) parts.push(`${m.eventsCount} event${m.eventsCount === 1 ? "" : "s"}`);
     if (m.shotsCount > 0) parts.push(`${m.shotsCount} shot${m.shotsCount === 1 ? "" : "s"}`);
+    if (m.video) parts.push(`video${m.video.sizeBytes ? " " + formatSize(m.video.sizeBytes) : ""}`);
     const size = formatSize(m.size);
     if (size) parts.push(size);
     return parts.length ? parts.join(" \xB7 ") : "No events or screenshots";
@@ -6053,7 +6450,7 @@ ${link}`)}`;
     const score = typeof a.overall === "number" ? h("span", { class: `score s-${band(a.overall)}`, title: "Overall score", text: String(a.overall) }) : h("span", { class: "score s-none", title: "No scored checks ran", text: "\u2013" });
     const chips = h("div", { class: "chips" });
     for (const c of categoryScores(a)) chips.appendChild(h("span", { class: `chip s-${c.band}`, text: `${c.name} ${c.score}` }));
-    const open = place.link ? h("a", { class: "btn secondary small-btn", href: place.link, target: "_blank", rel: "noopener noreferrer", "data-action": "open-audit-page", text: "Open page" }) : null;
+    const open2 = place.link ? h("a", { class: "btn secondary small-btn", href: place.link, target: "_blank", rel: "noopener noreferrer", "data-action": "open-audit-page", text: "Open page" }) : null;
     const del = h("button", { type: "button", class: "secondary small", "data-action": "delete-audit", text: "Delete" });
     twoClick(del, "Click again to delete", async () => {
       const res = await send("tb:audits:delete", { id: a.id });
@@ -6071,7 +6468,7 @@ ${link}`)}`;
         h("div", { class: "capture-meta", text: `${scanLabel(a.scan)} \xB7 ${formatWhen(a.scannedAt, Date.now())} \xB7 ${findingsText(a.counts, a.truncated)}` }),
         chips.childElementCount ? chips : null
       ),
-      h("div", { class: "audit-actions" }, open, del)
+      h("div", { class: "audit-actions" }, open2, del)
     );
   }
   function renderConnections(content2) {
@@ -6097,7 +6494,7 @@ ${link}`)}`;
       agents.appendChild(h(
         "div",
         { class: "agent", "data-agent": id },
-        h("h3", { text: s.label }),
+        h("h3", {}, mark(id, 16), s.label),
         copyRow(`${s.label} setup`, s.cmd, `copy-mcp-${id}`, () => {
           void setChecklistFlag("agentCopied");
         }),
@@ -6118,7 +6515,7 @@ ${link}`)}`;
       return null;
     }
   }
-  async function renderUsage(content2, isCurrent) {
+  async function renderUsage(content2, isCurrent, onRestored) {
     const head = sectionHead("Usage", "What TraceBug keeps in this browser. Nothing counts against an account; there isn't one unless you sign in.");
     loading(content2, head);
     const [u, log, est, p] = await Promise.all([
@@ -6153,6 +6550,7 @@ ${link}`)}`;
     const dl = h("dl", { class: "env", "data-home": "counts" });
     const rows = [
       ["Saved tickets", u.ok ? `${input.tickets}${input.ticketBytes ? ` \xB7 ${formatSize(input.ticketBytes)}` : ""}` : "Couldn't read"],
+      ["Videos saved with tickets", u.ok ? `${u.videos || 0}${u.videoBytes ? ` \xB7 ${formatSize(u.videoBytes)}` : ""}` : "Couldn't read"],
       ["Site Audits kept", String(input.audits)],
       ["Site Audit allowance", allowanceText(p)]
     ];
@@ -6163,8 +6561,185 @@ ${link}`)}`;
     content2.appendChild(section(
       "Counts",
       dl,
-      h("p", { class: "muted", text: "Screen recordings aren't saved with tickets. Export a ticket from the page while it's open to keep its video." })
+      h("p", { class: "muted", text: "A ticket's screen recording is saved with it. Over 50 MB, Save offers to trim it first." })
     ));
+    content2.appendChild(backupSection(u.ok ? u.videoBytes || 0 : 0, onRestored));
+    const list = await send("tb:tickets:list");
+    if (list.ok && isCurrent()) content2.appendChild(cleanupSection(list.tickets || [], () => {
+      void renderUsage(content2, isCurrent, onRestored);
+      onRestored == null ? void 0 : onRestored();
+    }));
+  }
+  var CLEANUP_DAYS = 30;
+  function cleanupSection(tickets, onDone) {
+    const stale = staleClosed(tickets, CLEANUP_DAYS, Date.now());
+    const bytes = stale.reduce((n, m) => {
+      var _a;
+      return n + (m.size || 0) + (((_a = m.video) == null ? void 0 : _a.sizeBytes) || 0);
+    }, 0);
+    const sec = h("section", { class: "card detail-sec", "data-home": "cleanup" }, h("h2", { text: "Clean up" }));
+    if (!stale.length) {
+      sec.appendChild(h("p", { class: "muted", "data-home": "cleanup-text", text: `No closed tickets older than ${CLEANUP_DAYS} days.` }));
+      return sec;
+    }
+    sec.appendChild(h("p", { "data-home": "cleanup-text", text: `${stale.length} closed ticket${stale.length === 1 ? " hasn't" : "s haven't"} changed in ${CLEANUP_DAYS} days (${formatSize(bytes) || "0 KB"}). Back up first if you might want them again.` }));
+    const btn = h("button", { type: "button", class: "secondary", "data-action": "cleanup" }, icon("trash"), h("span", { text: `Delete ${stale.length} closed ticket${stale.length === 1 ? "" : "s"}` }));
+    twoClick(btn, `Click again to delete ${stale.length}`, async () => {
+      btn.disabled = true;
+      let gone = 0;
+      for (const m of stale) {
+        const res = await send("tb:tickets:delete", { id: m.id });
+        if (res.ok || res.code === "not_found") gone++;
+      }
+      announce(`Deleted ${gone} closed ticket${gone === 1 ? "" : "s"}`);
+      onDone();
+    });
+    sec.appendChild(h("div", { class: "actions" }, btn));
+    return sec;
+  }
+  function backupSection(videoBytes, onRestored) {
+    const status = h("p", { class: "muted", "data-home": "backup-status", role: "status" });
+    const withVideo = h("input", { type: "checkbox", id: "backupVideo", checked: true, "data-home": "backup-video" });
+    const backupBtn = h("button", { type: "button", "data-action": "backup" }, icon("download"), h("span", { text: "Back up all tickets" }));
+    const restoreBtn = h("button", { type: "button", class: "secondary", "data-action": "restore" }, icon("upload"), h("span", { text: "Restore from a backup\u2026" }));
+    const file = h("input", { type: "file", accept: ".json,application/json", hidden: true, "data-home": "restore-file", "aria-label": "Backup file to restore" });
+    backupBtn.addEventListener("click", () => {
+      void runBackup(backupBtn, status, withVideo.checked);
+    });
+    restoreBtn.addEventListener("click", () => file.click());
+    file.addEventListener("change", () => {
+      const f = file.files && file.files[0];
+      file.value = "";
+      if (f) void runRestore(f, restoreBtn, status, onRestored);
+    });
+    return h(
+      "section",
+      { class: "card detail-sec", id: "backup", "data-home": "backup" },
+      h("h2", { text: "Backup" }),
+      h("p", { text: "Your tickets live only in this browser: removing TraceBug removes them. Keep a backup file somewhere safe, and restore it here (or in another browser) any time." }),
+      h(
+        "label",
+        { class: "check-row", for: "backupVideo" },
+        withVideo,
+        h("span", { text: `Include videos${videoBytes ? ` (${formatSize(videoBytes)})` : ""}` })
+      ),
+      h("div", { class: "actions" }, backupBtn, restoreBtn),
+      file,
+      status
+    );
+  }
+  async function runBackup(btn, status, includeVideo) {
+    btn.disabled = true;
+    try {
+      const list = await send("tb:tickets:list");
+      if (!list.ok) throw new Error(list.error || "Couldn't read your tickets.");
+      const metas = list.tickets || [];
+      if (!metas.length) {
+        status.textContent = "There are no tickets to back up yet.";
+        return;
+      }
+      const parts = [`{"format":"${BACKUP_FORMAT}","version":${BACKUP_VERSION},"exportedAt":${Date.now()},"tickets":[`];
+      let n = 0, videos = 0;
+      for (const m of metas) {
+        status.textContent = `Backing up ${n + 1} of ${metas.length}\u2026`;
+        const got = await send("tb:tickets:get", { id: m.id });
+        if (!got.ok) continue;
+        const item = { origin: got.meta.origin, ticket: got.ticket };
+        if (got.meta.status) item.status = got.meta.status;
+        if (got.meta.issue) item.issue = { url: got.meta.issue.url, ref: got.meta.issue.ref };
+        const v = got.meta.video;
+        if (includeVideo && v) {
+          let data = "";
+          for (let i = 0; i < v.pieces; i++) {
+            const piece = await send("tb:tickets:video-get", { id: m.id, i });
+            if (!piece.ok) {
+              data = "";
+              break;
+            }
+            data += piece.data;
+          }
+          if (data) {
+            item.video = { mimeType: v.mimeType, sizeBytes: v.sizeBytes, durationMs: v.durationMs, data };
+            videos++;
+          }
+        }
+        parts.push((n ? "," : "") + JSON.stringify(item));
+        n++;
+      }
+      parts.push("]}");
+      const blob = new Blob(parts, { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = h("a", { href: url, download: backupFilename(/* @__PURE__ */ new Date()) });
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 6e4);
+      status.textContent = `Backed up ${n} ticket${n === 1 ? "" : "s"}${videos ? ` and ${videos} video${videos === 1 ? "" : "s"}` : ""} (${formatSize(blob.size)}). Keep the file somewhere safe.`;
+      announce("Backup downloaded");
+    } catch (err) {
+      status.textContent = err.message || "The backup failed.";
+      announce("The backup failed");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  async function runRestore(f, btn, status, onRestored) {
+    btn.disabled = true;
+    try {
+      status.textContent = "Reading the backup\u2026";
+      let parsed;
+      try {
+        parsed = JSON.parse(await f.text());
+      } catch (e) {
+        throw new Error("This file isn't a TraceBug backup (it isn't valid JSON).");
+      }
+      const r = readBackup(parsed);
+      if (!r.ok) throw new Error(r.error);
+      const c = { restored: 0, withVideo: 0, kept: 0, failed: 0, skipped: r.skipped };
+      let i = 0;
+      for (const t of r.tickets) {
+        status.textContent = `Restoring ${++i} of ${r.tickets.length}\u2026`;
+        const res = await send("tb:tickets:import", {
+          origin: t.origin,
+          ticket: t.ticket,
+          extras: { status: t.status, issue: t.issue }
+        });
+        if (!res.ok) {
+          c.failed++;
+          continue;
+        }
+        if (res.kept) {
+          c.kept++;
+          continue;
+        }
+        c.restored++;
+        if (t.video) {
+          const pieces = base64Pieces(t.video.data);
+          let ok = true;
+          for (let p = 0; p < pieces.length && ok; p++) {
+            const vr = await send("tb:tickets:video-import", {
+              id: t.ticket.sessionId,
+              i: p,
+              total: pieces.length,
+              data: pieces[p],
+              mimeType: t.video.mimeType,
+              sizeBytes: t.video.sizeBytes,
+              durationMs: t.video.durationMs
+            });
+            ok = vr.ok;
+          }
+          if (ok) c.withVideo++;
+        }
+      }
+      status.textContent = restoreSummary(c);
+      announce(restoreSummary(c));
+      onRestored == null ? void 0 : onRestored();
+    } catch (err) {
+      status.textContent = err.message || "The restore failed.";
+      announce("The restore failed");
+    } finally {
+      btn.disabled = false;
+    }
   }
   async function renderAccount(content2, isCurrent) {
     const head = sectionHead("Account", "Optional. It only lifts the Site Audit limit. Capture, tickets, export and MCP never need it.");
@@ -6174,6 +6749,18 @@ ${link}`)}`;
     content2.textContent = "";
     content2.appendChild(head);
     const signedIn = !!email;
+    if (signedIn && /[?&]signedin=1\b/.test(location.search)) {
+      content2.appendChild(h(
+        "div",
+        { class: "note ok-note", "data-home": "signed-in-note", role: "status" },
+        h("strong", { text: "You're signed in. " }),
+        "Site Audit is unlocked: go back to your tab and press Re-scan."
+      ));
+      try {
+        history.replaceState(null, "", location.pathname + location.hash);
+      } catch (e) {
+      }
+    }
     content2.appendChild(h(
       "section",
       { class: "card detail-sec", "data-home": "account" },
@@ -6282,11 +6869,225 @@ ${link}`)}`;
     slot.appendChild(list);
   }
 
+  // src/home/issue-panel.ts
+  var PANEL_PAGE = "create-issue.html";
+  var READY_MS = 3500;
+  function panelCapable() {
+    try {
+      const war = chrome.runtime.getManifest().web_accessible_resources || [];
+      return war.some((e) => !!e && Array.isArray(e.resources) && e.resources.includes(PANEL_PAGE));
+    } catch (e) {
+      return false;
+    }
+  }
+  var open = null;
+  var probeWired = false;
+  function theme() {
+    const t = document.documentElement.getAttribute("data-theme");
+    return t === "light" || t === "dark" ? t : "auto";
+  }
+  function closeIssuePanel() {
+    var _a;
+    const p = open;
+    if (!p) return;
+    open = null;
+    window.removeEventListener("message", p.onMessage);
+    document.removeEventListener("keydown", p.onKey, true);
+    clearTimeout(p.timer);
+    p.wrap.remove();
+    try {
+      (_a = p.opener) == null ? void 0 : _a.focus();
+    } catch (e) {
+    }
+    onClosed == null ? void 0 : onClosed();
+  }
+  var onClosed = null;
+  function openIssuePanel(id, nonce, opts) {
+    closeIssuePanel();
+    onClosed = opts.onClose;
+    const src = chrome.runtime.getURL(PANEL_PAGE);
+    let extOrigins;
+    try {
+      extOrigins = [new URL(src).origin, "chrome-extension://" + chrome.runtime.id];
+    } catch (e) {
+      opts.onFallback();
+      return;
+    }
+    const frame = document.createElement("iframe");
+    frame.src = src;
+    frame.title = "Create a GitHub issue";
+    frame.className = "issue-frame";
+    frame.setAttribute("allow", "clipboard-write *");
+    const wrap = document.createElement("div");
+    wrap.className = "issue-panel";
+    wrap.setAttribute("role", "dialog");
+    wrap.setAttribute("aria-label", "Create a GitHub issue");
+    wrap.dataset.home = "issue-panel";
+    wrap.appendChild(frame);
+    document.body.appendChild(wrap);
+    const p = {
+      id,
+      wrap,
+      frame,
+      opener: opts.opener,
+      timer: 0,
+      ready: false,
+      onMessage: (e) => {
+        if (open !== p || e.source !== frame.contentWindow || !extOrigins.includes(e.origin)) return;
+        const d = e.data;
+        if (!d || typeof d !== "object" || Array.isArray(d) || typeof d.type !== "string") return;
+        if (d.type === "tb-panel-ready" && Object.keys(d).length === 1) {
+          p.ready = true;
+          clearTimeout(p.timer);
+          try {
+            frame.focus();
+          } catch (e2) {
+          }
+        } else if (d.type === "tb-panel-close" && Object.keys(d).length === 1) {
+          closeIssuePanel();
+        }
+      },
+      onKey: (e) => {
+        if (e.key === "Escape" && open === p && document.activeElement !== frame) {
+          e.preventDefault();
+          closeIssuePanel();
+        }
+      }
+    };
+    window.addEventListener("message", p.onMessage);
+    document.addEventListener("keydown", p.onKey, true);
+    frame.addEventListener("load", () => {
+      if (open !== p) return;
+      const win = frame.contentWindow;
+      if (!win) return;
+      for (const o of extOrigins) {
+        try {
+          win.postMessage({ type: "tb-panel-init", id, nonce, theme: theme(), focus: "create" }, o);
+        } catch (e) {
+        }
+      }
+    });
+    p.timer = window.setTimeout(() => {
+      if (open !== p || p.ready) return;
+      closeIssuePanel();
+      opts.onFallback();
+    }, READY_MS);
+    open = p;
+    wireProbe();
+  }
+  function wireProbe() {
+    if (probeWired) return;
+    probeWired = true;
+    try {
+      chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+        const m = msg;
+        if (!m || m.type !== "tb:panel:probe") return;
+        const p = open;
+        if (!p || m.id !== p.id || !m.rect) {
+          reply({ ok: false, reason: "gone" });
+          return;
+        }
+        const fr = p.frame.getBoundingClientRect();
+        const x = fr.left + m.rect.left + m.rect.width / 2;
+        const y = fr.top + m.rect.top + m.rect.height / 2;
+        reply(document.elementFromPoint(x, y) === p.frame ? { ok: true } : { ok: false, reason: "covered" });
+      });
+    } catch (e) {
+    }
+  }
+
+  // src/ui/md-view.ts
+  var esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  function inline(escaped) {
+    return escaped.replace(/`([^`]+)`/g, (_m, c) => `<code>${c}</code>`).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_]+)__/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\s][^*]*)\*(?!\*)/g, "$1<em>$2</em>").replace(/(^|[\s(])_([^_\s][^_]*)_(?=$|[\s.,:;!?)])/g, "$1<em>$2</em>").replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
+  }
+  function renderMarkdownView(md) {
+    const lines = String(md || "").replace(/\r\n?/g, "\n").split("\n");
+    const out = [];
+    let list = null;
+    let inCode = false;
+    let code = [];
+    let para = [];
+    const flushPara = () => {
+      if (para.length) out.push(`<p>${para.join("<br>")}</p>`);
+      para = [];
+    };
+    const closeList = () => {
+      if (list) {
+        out.push(`</${list}>`);
+        list = null;
+      }
+    };
+    for (const raw of lines) {
+      if (/^\s*```/.test(raw)) {
+        if (inCode) {
+          out.push(`<pre><code>${code.map(esc).join("\n")}</code></pre>`);
+          code = [];
+          inCode = false;
+        } else {
+          flushPara();
+          closeList();
+          inCode = true;
+        }
+        continue;
+      }
+      if (inCode) {
+        code.push(raw);
+        continue;
+      }
+      const line = raw.trimEnd();
+      if (!line.trim()) {
+        flushPara();
+        closeList();
+        continue;
+      }
+      const h2 = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (h2) {
+        flushPara();
+        closeList();
+        out.push(`<div class="md-h md-h${Math.min(h2[1].length, 3)}">${inline(esc(h2[2]))}</div>`);
+        continue;
+      }
+      const q2 = /^\s*>\s?(.*)$/.exec(line);
+      if (q2) {
+        flushPara();
+        closeList();
+        out.push(`<div class="md-quote">${inline(esc(q2[1]))}</div>`);
+        continue;
+      }
+      const ul = /^\s*[-*+]\s+(.*)$/.exec(line);
+      const ol = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+      if (ul || ol) {
+        flushPara();
+        const kind = ul ? "ul" : "ol";
+        if (list !== kind) {
+          closeList();
+          out.push(`<${kind}>`);
+          list = kind;
+        }
+        out.push(`<li>${inline(esc((ul || ol)[1]))}</li>`);
+        continue;
+      }
+      if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        flushPara();
+        closeList();
+        out.push("<hr>");
+        continue;
+      }
+      closeList();
+      para.push(inline(esc(line)));
+    }
+    if (inCode) out.push(`<pre><code>${code.map(esc).join("\n")}</code></pre>`);
+    flushPara();
+    closeList();
+    return out.join("");
+  }
+
   // src/home/app.ts
   var THEME_KEY = "tracebug_popup_theme";
   var DEMO_URL = "https://tracebug.dev/try.html?utm_source=home";
   var SECTION_TITLES = { audits: "Site Audits", connections: "Connections", usage: "Usage", account: "Account", share: "Share TraceBug" };
-  var state = { tickets: null, loadError: "", filter: { ...DEFAULT_FILTER } };
+  var state = { tickets: null, loadError: "", filter: { ...DEFAULT_FILTER }, selected: /* @__PURE__ */ new Set() };
   var content;
   var countEl;
   async function loadTickets() {
@@ -6314,35 +7115,102 @@ ${link}`)}`;
 ${report.steps}`;
     return report;
   }
-  async function exportTicket(id, btn) {
-    const label = btn.textContent;
+  var _videoUrl = "";
+  function dropVideoUrl() {
+    if (_videoUrl) {
+      try {
+        URL.revokeObjectURL(_videoUrl);
+      } catch (e) {
+      }
+      _videoUrl = "";
+    }
+  }
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  async function loadTicketVideo(id, v) {
+    const parts = [];
+    for (let i = 0; i < v.pieces; i++) {
+      const res = await send("tb:tickets:video-get", { id, i });
+      if (!res.ok || typeof res.data !== "string") return null;
+      try {
+        parts.push(b64ToBytes(res.data));
+      } catch (e) {
+        return null;
+      }
+    }
+    return new Blob(parts, { type: v.mimeType || "video/webm" });
+  }
+  function iconButton(glyph, label, attrs, labelVisible = true) {
+    const b = h("button", { type: "button", title: label, ...attrs });
+    b.appendChild(glyph);
+    b.appendChild(h("span", { class: labelVisible ? "btn-label" : "sr-only", text: label }));
+    if (!labelVisible) b.classList.add("icon-only");
+    return b;
+  }
+  function swapLabel(btn, text) {
+    const kids = Array.from(btn.childNodes);
+    const wasIcon = btn.classList.contains("icon-only");
+    btn.classList.remove("icon-only");
+    btn.textContent = text;
+    return () => {
+      btn.replaceChildren(...kids);
+      if (wasIcon) btn.classList.add("icon-only");
+    };
+  }
+  async function exportTicket(id, btn, filename) {
+    var _a, _b;
     btn.disabled = true;
-    btn.textContent = "Exporting\u2026";
+    const restore = swapLabel(btn, "Exporting\u2026");
     let name = "";
     try {
       const got = await loadTicket(id);
       if (!got) throw new Error("not found");
       const report = ticketReport(got.ticket);
-      report.video = void 0;
-      name = (await exportSessionAsHtml(got.ticket, report, { includeVideo: false })).filename;
+      const v = got.meta.video;
+      const blob = v ? await loadTicketVideo(id, v) : null;
+      if (v && blob) {
+        const url = URL.createObjectURL(blob);
+        try {
+          report.video = {
+            ...report.video || {},
+            url,
+            dataUrl: void 0,
+            mimeType: v.mimeType,
+            durationMs: v.durationMs,
+            sizeBytes: v.sizeBytes || blob.size,
+            comments: ((_a = report.video) == null ? void 0 : _a.comments) || [],
+            startedAt: ((_b = report.video) == null ? void 0 : _b.startedAt) || got.ticket.createdAt
+          };
+          name = (await exportSessionAsHtml(got.ticket, report, { includeVideo: true, filename })).filename;
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(url), 6e4);
+        }
+      } else {
+        report.video = void 0;
+        name = (await exportSessionAsHtml(got.ticket, report, { includeVideo: false, filename })).filename;
+      }
       announce("Replay exported (.html)");
     } catch (e) {
       announce("Export failed");
     }
     btn.disabled = false;
-    btn.textContent = label;
+    restore();
     return name;
   }
   async function armedDelete(id, btn) {
     if (btn.dataset.armed !== "true") {
       btn.dataset.armed = "true";
-      btn.textContent = "Click again to delete";
+      const restore = swapLabel(btn, "Click again to delete");
       btn.classList.add("danger");
       btn.classList.remove("secondary");
       setTimeout(() => {
         if (!btn.isConnected || btn.dataset.armed !== "true") return;
         btn.dataset.armed = "false";
-        btn.textContent = "Delete";
+        restore();
         btn.classList.remove("danger");
         btn.classList.add("secondary");
       }, 3e3);
@@ -6397,10 +7265,35 @@ ${report.steps}`;
       return;
     }
     content.appendChild(renderFilters());
-    const shown = filterCaptures(state.tickets, state.filter, Date.now());
+    const all = state.tickets;
+    for (const id of [...state.selected]) if (!all.some((t) => t.id === id)) state.selected.delete(id);
+    const shown = filterCaptures(all, state.filter, Date.now());
+    const groups = repeatGroups(all);
     const summary = h("p", { class: "muted result-count", "data-home": "result-count", "aria-live": "polite" });
-    summary.textContent = shown.length === state.tickets.length ? `${shown.length} ticket${shown.length === 1 ? "" : "s"}` : `${shown.length} of ${state.tickets.length} tickets`;
-    content.appendChild(summary);
+    summary.textContent = shown.length === all.length ? `${shown.length} ticket${shown.length === 1 ? "" : "s"}` : `${shown.length} of ${all.length} tickets`;
+    const selAll = h("input", { type: "checkbox", id: "sel-all", "data-home": "select-all" });
+    selAll.checked = shown.length > 0 && shown.every((m) => state.selected.has(m.id));
+    selAll.indeterminate = !selAll.checked && shown.some((m) => state.selected.has(m.id));
+    selAll.addEventListener("change", () => {
+      for (const m of shown) {
+        if (selAll.checked) state.selected.add(m.id);
+        else state.selected.delete(m.id);
+      }
+      rerenderGridOnly();
+    });
+    content.appendChild(h(
+      "div",
+      { class: "result-row" },
+      h(
+        "div",
+        { class: "result-left" },
+        h("label", { class: "check-row select-all", for: "sel-all" }, selAll, h("span", { text: "Select all" })),
+        statusStrip(all)
+      ),
+      summary
+    ));
+    const bar = bulkBar();
+    if (bar) content.appendChild(bar);
     if (shown.length === 0) {
       const clear = h("button", { type: "button", class: "secondary", text: "Clear filters" });
       clear.addEventListener("click", () => {
@@ -6416,7 +7309,7 @@ ${report.steps}`;
       return;
     }
     const grid = h("ul", { class: "grid", "data-home": "grid", "aria-label": "Saved tickets" });
-    for (const m of shown) grid.appendChild(renderCard(m));
+    for (const m of shown) grid.appendChild(renderCard(m, groups));
     content.appendChild(grid);
   }
   function renderFilters() {
@@ -6449,7 +7342,35 @@ ${report.steps}`;
       state.filter = { ...state.filter, date: date.value };
       rerenderGridOnly();
     });
-    return h("div", { class: "filters", role: "search" }, search, site, date);
+    const status = h("select", { id: "status-filter", "aria-label": "Status" });
+    status.appendChild(h("option", { value: "", text: "Any status" }));
+    for (const s of STATUSES) {
+      const o = h("option", { value: s.id, text: s.label });
+      if (s.id === f.status) o.selected = true;
+      status.appendChild(o);
+    }
+    status.addEventListener("change", () => {
+      state.filter = { ...state.filter, status: status.value };
+      rerenderGridOnly();
+    });
+    const sort = h("select", { id: "sort", "aria-label": "Sort" });
+    for (const s of SORTS) {
+      const o = h("option", { value: s.id, text: s.label });
+      if (s.id === (f.sort || "newest")) o.selected = true;
+      sort.appendChild(o);
+    }
+    sort.addEventListener("change", () => {
+      state.filter = { ...state.filter, sort: sort.value };
+      rerenderGridOnly();
+    });
+    const row = h("div", { class: "filters", role: "search" }, search, site, status, date, sort);
+    if (!f.group) return row;
+    const clearGroup = h("button", { type: "button", class: "secondary small", id: "group-clear", "data-action": "group-clear", text: "Show all" });
+    clearGroup.addEventListener("click", () => {
+      state.filter = { ...state.filter, group: "" };
+      rerenderGridOnly();
+    });
+    return h("div", {}, row, h("p", { class: "note group-note", "data-home": "group-note" }, "Showing tickets with the same error. ", clearGroup));
   }
   function rerenderGridOnly() {
     const active = document.activeElement;
@@ -6469,17 +7390,75 @@ ${report.steps}`;
       }
     }
   }
-  function renderCard(m) {
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  function mediaIcon(kind, size = 14) {
+    const svg2 = document.createElementNS(SVG_NS, "svg");
+    svg2.setAttribute("width", String(size));
+    svg2.setAttribute("height", String(size));
+    svg2.setAttribute("viewBox", "0 0 24 24");
+    svg2.setAttribute("fill", "none");
+    svg2.setAttribute("stroke", "currentColor");
+    svg2.setAttribute("stroke-width", "2");
+    svg2.setAttribute("stroke-linecap", "round");
+    svg2.setAttribute("stroke-linejoin", "round");
+    svg2.setAttribute("aria-hidden", "true");
+    const shapes = kind === "image" ? [["rect", { x: "3", y: "3", width: "18", height: "18", rx: "2" }], ["circle", { cx: "8.5", cy: "8.5", r: "1.5" }], ["path", { d: "M21 15l-5-5L5 21" }]] : [["polygon", { points: "6 4 20 12 6 20 6 4", fill: "currentColor" }]];
+    for (const [tag, attrs] of shapes) {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      svg2.appendChild(el);
+    }
+    return svg2;
+  }
+  function mediaBadges(m) {
+    const wrap = h("div", { class: "thumb-badges", "data-home": "media-badges" });
+    if (m.shotsCount > 0) {
+      const n = m.shotsCount;
+      wrap.appendChild(h(
+        "span",
+        { class: "media-badge", "data-media": "shots", title: `${n} screenshot${n === 1 ? "" : "s"}` },
+        mediaIcon("image"),
+        String(n),
+        h("span", { class: "sr-only", text: ` screenshot${n === 1 ? "" : "s"}` })
+      ));
+    }
+    if (m.video) {
+      const secs = Math.round((m.video.durationMs || 0) / 1e3);
+      const len = secs ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "Video";
+      wrap.appendChild(h(
+        "span",
+        { class: "media-badge", "data-media": "video", title: secs ? `Video, ${len}` : "Video" },
+        mediaIcon("play", 12),
+        h("span", { class: "sr-only", text: "video " }),
+        len
+      ));
+    }
+    return wrap.childElementCount ? wrap : null;
+  }
+  function renderCard(m, groups = /* @__PURE__ */ new Map()) {
     const title = displayTitle(m);
-    const thumb = h("div", { class: "thumb", "aria-hidden": "true" });
+    const thumb = h("div", { class: "thumb" });
+    const pick = h("input", { type: "checkbox", id: `sel-${m.id}`, "data-home": "select" });
+    pick.checked = state.selected.has(m.id);
+    pick.addEventListener("change", () => {
+      if (pick.checked) state.selected.add(m.id);
+      else state.selected.delete(m.id);
+      rerenderGridOnly();
+    });
+    thumb.appendChild(h("label", { class: "pick", for: `sel-${m.id}`, title: "Select" }, pick, h("span", { class: "sr-only", text: `Select ${title}` })));
     if (m.thumbnail && m.thumbnail.startsWith("data:image/")) {
       thumb.appendChild(h("img", { src: m.thumbnail, alt: "", loading: "lazy" }));
+    } else if (m.video) {
+      thumb.classList.add("thumb-video");
+      thumb.appendChild(mediaIcon("play", 34));
     } else {
-      thumb.textContent = "\u{1F4CB}";
+      thumb.appendChild(h("span", { "aria-hidden": "true", text: "\u{1F4CB}" }));
     }
-    const open = h("a", { class: "card-title", href: captureHash(m.id), text: title, title });
-    const exportBtn = h("button", { type: "button", class: "secondary small", "data-action": "export", text: "Export" });
-    const delBtn = h("button", { type: "button", class: "secondary small", "data-action": "delete", text: "Delete" });
+    const badges = mediaBadges(m);
+    if (badges) thumb.appendChild(badges);
+    const open2 = h("a", { class: "card-title", href: captureHash(m.id), text: title, title });
+    const exportBtn = iconButton(icon("download"), "Export .html", { class: "secondary small", "data-action": "export" }, false);
+    const delBtn = iconButton(icon("trash"), "Delete", { class: "secondary small", "data-action": "delete" }, false);
     exportBtn.addEventListener("click", () => {
       void exportTicket(m.id, exportBtn);
     });
@@ -6488,24 +7467,33 @@ ${report.steps}`;
     });
     const li = h(
       "li",
-      { class: "capture card", "data-id": m.id },
+      { class: "capture card clickable", "data-id": m.id },
       thumb,
       h(
         "div",
         { class: "capture-body" },
-        open,
-        h("div", { class: "capture-site", text: hostOf(m.origin) }),
+        open2,
+        h("div", { class: "capture-site" }, statusChip(m), hostOf(m.origin)),
         h("div", { class: "capture-meta" }, formatWhen(captureTime(m), Date.now()), " \xB7 ", statsLine(m)),
         m.screenshotsDropped ? h("div", { class: "warn-text", text: "Saved without screenshots (storage was full)" }) : null,
-        issueBadge(m)
+        issueBadge(m),
+        repeatBadge(m, groups)
       ),
       h("div", { class: "capture-actions" }, exportBtn, delBtn)
     );
+    li.addEventListener("click", (e) => {
+      var _a;
+      const t = e.target;
+      if (t.closest("button, a, input, label, select")) return;
+      if (String(((_a = window.getSelection) == null ? void 0 : _a.call(window)) || "")) return;
+      location.hash = captureHash(m.id);
+    });
     return li;
   }
   var detail = null;
   async function renderCapture(id, tab) {
     var _a;
+    dropVideoUrl();
     content.textContent = "";
     const back = h("a", { href: "#", class: "back", text: "\u2190 All captures" });
     content.appendChild(back);
@@ -6546,34 +7534,41 @@ ${report.steps}`;
     const { meta, ticket } = d;
     const title = ticket.title || displayTitle(meta) || (report == null ? void 0 : report.title) || "Untitled ticket";
     const link = safeHttpUrl(((_a = ticket.environment) == null ? void 0 : _a.url) || meta.url || "");
-    const issueBtn = h("button", { type: "button", class: "secondary", "data-action": "create-issue", text: "Create GitHub issue" });
+    const issueBtn = iconButton(mark("github"), "Create GitHub issue", { class: "secondary", "data-action": "create-issue" });
     issueBtn.addEventListener("click", () => {
       void createIssue(d, issueBtn);
     });
-    const agentBtn = h("button", { type: "button", class: "secondary", "data-action": "copy-agent", text: "Copy for agent" });
-    agentBtn.addEventListener("click", () => {
-      void copyForAgent(d);
-    });
-    const exportBtn = h("button", { type: "button", "data-action": "export", text: "Export .html" });
+    const exportBtn = iconButton(icon("download"), "Export .html", { "data-action": "export" });
     exportBtn.addEventListener("click", () => {
       void exportTicket(id, exportBtn);
     });
-    const delBtn = h("button", { type: "button", class: "secondary", "data-action": "delete", text: "Delete" });
+    const agentBtn = sendToAgent(d, exportBtn);
+    const delBtn = iconButton(icon("trash"), "Delete", { class: "secondary", "data-action": "delete" }, false);
     delBtn.addEventListener("click", async () => {
       if (await armedDelete(id, delBtn)) location.hash = "";
     });
-    const openSite = link ? h("a", { class: "btn secondary", href: link, target: "_blank", rel: "noopener noreferrer", "data-action": "open-site", text: "Open site" }) : null;
+    const openSite = link ? h(
+      "a",
+      { class: "btn secondary icon-only", href: link, target: "_blank", rel: "noopener noreferrer", "data-action": "open-site", title: "Open site" },
+      icon("external"),
+      h("span", { class: "sr-only", text: "Open site" })
+    ) : null;
     content.appendChild(h(
       "div",
       { class: "detail-head", "data-home": "detail" },
       h(
         "div",
         { class: "detail-title" },
-        h("h1", { text: title, tabindex: "-1", id: "pageTitle" }),
-        h("p", { class: "muted" }, hostOf(meta.origin), " \xB7 ", formatWhen(captureTime(meta), Date.now()), " \xB7 ", statsLine(meta)),
-        h("div", { "data-home": "issue-slot" }, issueBadge(meta))
+        h("div", { class: "title-row" }, h("h1", { text: title, tabindex: "-1", id: "pageTitle" }), renameButton(d)),
+        h(
+          "div",
+          { class: "meta-row" },
+          statusPicker(d),
+          h("span", { class: "muted" }, hostOf(meta.origin), " \xB7 ", formatWhen(captureTime(meta), Date.now()), " \xB7 ", statsLine(meta)),
+          h("span", { "data-home": "issue-slot" }, issueBadge(meta))
+        )
       ),
-      h("div", { class: "actions" }, exportBtn, issueBtn, agentBtn, openSite, delBtn)
+      h("div", { class: "actions" }, exportBtn, moreExports(d), issueBtn, agentBtn, openSite, delBtn)
     ));
     content.appendChild(h("div", { class: "note", "data-home": "issue-note", hidden: true }));
     const list = h("div", { class: "tabs", role: "tablist", "aria-label": "Capture details" });
@@ -6653,6 +7648,27 @@ ${report.steps}`;
   function renderInfo(panel, d) {
     var _a;
     const { meta, ticket, report } = d;
+    if (meta.video) {
+      const v = meta.video;
+      const player = h("video", { controls: true, preload: "metadata", playsinline: true, class: "ticket-video", "data-home": "ticket-video" });
+      const note = h("p", { class: "muted", "data-home": "video-note", text: "Loading the recording\u2026" });
+      const secs = Math.round((v.durationMs || 0) / 1e3);
+      const len = secs ? ` \xB7 ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "";
+      panel.appendChild(section(`Recording (${formatSize(v.sizeBytes) || "video"}${len})`, player, note));
+      void (async () => {
+        const blob = _videoUrl && player.dataset.src === _videoUrl ? null : await loadTicketVideo(d.id, v);
+        if (!player.isConnected) return;
+        if (!blob) {
+          note.textContent = "The recording couldn't be read.";
+          return;
+        }
+        dropVideoUrl();
+        _videoUrl = URL.createObjectURL(blob);
+        player.src = _videoUrl;
+        player.dataset.src = _videoUrl;
+        note.remove();
+      })();
+    }
     const errorText = ticket.errorSummary || ticket.errorMessage || "";
     if ((report == null ? void 0 : report.summary) || errorText) {
       panel.appendChild(section(
@@ -6661,7 +7677,7 @@ ${report.steps}`;
         errorText ? h("pre", { class: "error-box", text: errorText }) : null
       ));
     }
-    if (ticket.description) panel.appendChild(section("Description", h("p", { class: "pre", text: ticket.description })));
+    panel.appendChild(descriptionSection(d));
     const steps = (report == null ? void 0 : report.steps) || "";
     if (steps) panel.appendChild(section("Steps to reproduce", h("pre", { class: "steps-box", text: steps })));
     const shots = (ticket.screenshots || []).filter((s) => typeof s.dataUrl === "string" && s.dataUrl.startsWith("data:image/"));
@@ -6697,10 +7713,72 @@ ${report.steps}`;
       panel.appendChild(section("Environment", dl));
     }
   }
+  function descriptionSection(d) {
+    const view = h("div", { class: "desc-view", "data-home": "desc-view" });
+    const paint = () => {
+      const md = d.ticket.description || "";
+      view.textContent = "";
+      if (md.trim()) {
+        const doc = new DOMParser().parseFromString(`<body>${renderMarkdownView(md)}</body>`, "text/html");
+        view.append(...Array.from(doc.body.childNodes));
+      }
+      if (!md.trim()) view.appendChild(h("p", { class: "muted", text: "No description yet." }));
+    };
+    paint();
+    const edit = iconButton(icon("pencil", 14), "Edit markdown", { class: "secondary small", "data-action": "edit-desc" });
+    const sec = section("Description", view);
+    const hdr = sec.querySelector("h2");
+    if (hdr) {
+      const row = h("div", { class: "sec-row" });
+      hdr.replaceWith(row);
+      row.append(hdr, edit);
+    }
+    edit.addEventListener("click", () => {
+      const area = h("textarea", { class: "desc-edit", "data-home": "desc-edit", "aria-label": "Description (markdown)", rows: "12" });
+      area.value = d.ticket.description || "";
+      const save = iconButton(icon("check", 14), "Save", { class: "small", "data-action": "save-desc" });
+      const cancel = iconButton(icon("close", 14), "Cancel", { class: "secondary small", "data-action": "cancel-desc" });
+      const box = h("div", { class: "desc-editor" }, area, h("div", { class: "actions" }, save, cancel));
+      view.replaceWith(box);
+      edit.hidden = true;
+      area.focus();
+      const close = () => {
+        box.replaceWith(view);
+        edit.hidden = false;
+        edit.focus();
+      };
+      cancel.addEventListener("click", close);
+      area.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          close();
+        }
+      });
+      save.addEventListener("click", async () => {
+        save.disabled = true;
+        const res = await send("tb:tickets:set-description", { id: d.id, description: area.value });
+        save.disabled = false;
+        if (res.ok && res.ticket) {
+          d.ticket = res.ticket;
+          if (res.meta) d.meta = res.meta;
+          try {
+            d.report = ticketReport(d.ticket);
+          } catch (e) {
+          }
+          paint();
+          close();
+          announce("Description saved");
+        } else {
+          announce(res.ok ? "Couldn't save the description" : res.error || "Couldn't save the description");
+        }
+      });
+    });
+    return sec;
+  }
   function segmented(label, options, value, set) {
     const g = h("div", { class: "seg", role: "group", "aria-label": label });
-    for (const [v, text] of options) {
-      const b = h("button", { type: "button", class: "seg-btn", "data-filter": v, "aria-pressed": v === value ? "true" : "false", text });
+    for (const [v, text, glyph] of options) {
+      const b = h("button", { type: "button", class: "seg-btn", "data-filter": v, "aria-pressed": v === value ? "true" : "false" }, glyph || null, text);
       b.addEventListener("click", () => {
         var _a;
         set(v);
@@ -6820,7 +7898,7 @@ ${report.steps}`;
   function renderAgent(panel, d) {
     const tools = Object.entries(MCP_SETUP);
     const setup = MCP_SETUP[d.agentTool] || MCP_SETUP.claude;
-    const picker = segmented("Your coding agent", tools.map(([k, v]) => [k, v.label]), d.agentTool, (v) => {
+    const picker = segmented("Your coding agent", tools.map(([k, v]) => [k, v.label, mark(k, 14)]), d.agentTool, (v) => {
       d.agentTool = v;
     });
     panel.appendChild(section(
@@ -6850,6 +7928,330 @@ ${report.steps}`;
       copyRow("Prompt", agentPrompt(d.exportedAs || void 0), "copy-prompt"),
       h("p", { class: "muted", text: "Using a chat instead of a coding agent? Copy for agent (at the top) copies the whole report as text." })
     ));
+  }
+  function statusStrip(list) {
+    const strip = h("div", { class: "status-strip", role: "group", "aria-label": "Tickets by status", "data-home": "status-strip" });
+    for (const s of statusCounts(list)) {
+      if (!s.count) continue;
+      const on = state.filter.status === s.id;
+      const b = h("button", {
+        type: "button",
+        class: `count-btn st-${s.id}`,
+        id: `cnt-${s.id}`,
+        "data-status": s.id,
+        "aria-pressed": on ? "true" : "false",
+        title: on ? "Show every status" : `Show only ${s.label}`
+      }, h("strong", { text: String(s.count) }), " ", s.label);
+      b.addEventListener("click", () => {
+        state.filter = { ...state.filter, status: on ? "" : s.id };
+        rerenderGridOnly();
+      });
+      strip.appendChild(b);
+    }
+    return strip;
+  }
+  function repeatBadge(m, groups) {
+    const key = errorKey(m);
+    const n = key ? groups.get(key) || 0 : 0;
+    if (n < 2 || state.filter.group === key) return null;
+    const b = h(
+      "button",
+      { type: "button", class: "repeat-badge", "data-home": "repeat-badge", title: "Show the tickets with this error" },
+      `Seen in ${n} tickets`
+    );
+    b.addEventListener("click", () => {
+      state.filter = { ...state.filter, group: key };
+      rerenderGridOnly();
+    });
+    return b;
+  }
+  function bulkBar() {
+    const ids = [...state.selected];
+    if (!ids.length || !state.tickets) return null;
+    const n = ids.length;
+    const statusSel = h("select", { id: "bulk-status", "data-home": "bulk-status", "aria-label": "Set status of the selected tickets" });
+    statusSel.appendChild(h("option", { value: "", text: "Set status\u2026" }));
+    for (const s of STATUSES) statusSel.appendChild(h("option", { value: s.id, text: s.label }));
+    statusSel.addEventListener("change", async () => {
+      const want = statusSel.value;
+      if (!want) return;
+      statusSel.disabled = true;
+      let done = 0;
+      for (const id of ids) {
+        const res = await send("tb:tickets:set-status", { id, status: want });
+        if (res.ok && res.meta && state.tickets) {
+          state.tickets = state.tickets.map((t) => t.id === id ? res.meta : t);
+          done++;
+        }
+      }
+      announce(`${done} ticket${done === 1 ? "" : "s"} set to ${statusLabel(want)}`);
+      rerenderGridOnly();
+    });
+    const exp = iconButton(icon("download"), "Export", { class: "secondary small", id: "bulk-export", "data-action": "bulk-export" });
+    exp.addEventListener("click", async () => {
+      exp.disabled = true;
+      let i = 0;
+      for (const id of ids) {
+        exp.textContent = `Exporting ${++i} of ${n}\u2026`;
+        await exportTicket(id, h("button"));
+      }
+      announce(`Exported ${n} ticket${n === 1 ? "" : "s"}`);
+      rerenderGridOnly();
+    });
+    const del = iconButton(icon("trash"), `Delete ${n}`, { class: "secondary small", id: "bulk-delete", "data-action": "bulk-delete" });
+    let armed = false;
+    del.addEventListener("click", async () => {
+      if (!armed) {
+        armed = true;
+        del.classList.add("danger");
+        del.textContent = `Delete ${n} ticket${n === 1 ? "" : "s"}? Click again`;
+        setTimeout(() => {
+          if (del.isConnected && armed) rerenderGridOnly();
+        }, 4e3);
+        return;
+      }
+      del.disabled = true;
+      let gone = 0;
+      for (const id of ids) {
+        const res = await send("tb:tickets:delete", { id });
+        if (res.ok || res.code === "not_found") gone++;
+      }
+      state.selected.clear();
+      await loadTickets();
+      announce(`Deleted ${gone} ticket${gone === 1 ? "" : "s"}`);
+      renderCaptures();
+    });
+    const clear = h("button", { type: "button", class: "secondary small", id: "bulk-clear", "data-action": "bulk-clear", text: "Clear" });
+    clear.addEventListener("click", () => {
+      state.selected.clear();
+      rerenderGridOnly();
+    });
+    return h(
+      "div",
+      { class: "bulk-bar card", role: "region", "aria-label": "Selected tickets", "data-home": "bulk-bar" },
+      h("strong", { text: `${n} selected` }),
+      statusSel,
+      exp,
+      del,
+      clear
+    );
+  }
+  function renameButton(d) {
+    const btn = iconButton(icon("pencil", 14), "Rename", { class: "secondary small", "data-action": "rename" }, false);
+    btn.addEventListener("click", () => {
+      const h1 = document.getElementById("pageTitle");
+      const row = btn.parentElement;
+      if (!h1 || !row) return;
+      const input = h("input", { type: "text", class: "title-input", "data-home": "title-input", "aria-label": "Ticket title", maxlength: "300" });
+      input.value = d.ticket.title || d.meta.title || "";
+      const save = iconButton(icon("check", 14), "Save", { class: "small", "data-action": "save-title" });
+      const cancel = iconButton(icon("close", 14), "Cancel", { class: "secondary small", "data-action": "cancel-title" });
+      const editor = h("div", { class: "title-editor" }, input, save, cancel);
+      row.replaceWith(editor);
+      input.focus();
+      input.select();
+      const close = () => {
+        editor.replaceWith(row);
+        btn.focus();
+      };
+      const commit = async () => {
+        save.disabled = true;
+        const res = await send("tb:tickets:set-title", { id: d.id, title: input.value });
+        save.disabled = false;
+        if (!res.ok || !res.meta) {
+          announce(res.ok ? "Couldn't rename it" : res.error || "Couldn't rename it");
+          return;
+        }
+        d.meta = res.meta;
+        if (res.ticket) d.ticket = res.ticket;
+        if (state.tickets) state.tickets = state.tickets.map((t) => t.id === d.id ? res.meta : t);
+        h1.textContent = d.ticket.title || displayTitle(d.meta);
+        close();
+        announce("Renamed");
+      };
+      save.addEventListener("click", () => {
+        void commit();
+      });
+      cancel.addEventListener("click", close);
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void commit();
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          close();
+        }
+      });
+    });
+    return btn;
+  }
+  function dropMenu(btn, items, hint) {
+    btn.setAttribute("aria-haspopup", "menu");
+    btn.setAttribute("aria-expanded", "false");
+    const menu = h("div", { class: "menu", role: "menu", hidden: true });
+    for (const it of items) {
+      const b = h(
+        "button",
+        { type: "button", role: "menuitem", class: "menu-item", "data-action": it.action },
+        h("span", { text: it.label }),
+        it.sub ? h("span", { class: "menu-sub", text: it.sub }) : null
+      );
+      b.addEventListener("click", () => {
+        close();
+        it.run();
+      });
+      menu.appendChild(b);
+    }
+    if (hint) menu.appendChild(h("p", { class: "menu-hint", text: hint }));
+    const wrap = h("div", { class: "menu-wrap" }, btn, menu);
+    const onDoc = (e) => {
+      if (!wrap.contains(e.target)) close();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        close();
+        btn.focus();
+      }
+    };
+    function close() {
+      menu.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    }
+    btn.addEventListener("click", () => {
+      var _a;
+      if (!menu.hidden) {
+        close();
+        return;
+      }
+      menu.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+      (_a = menu.querySelector("button")) == null ? void 0 : _a.focus();
+      document.addEventListener("mousedown", onDoc);
+      document.addEventListener("keydown", onKey);
+    });
+    return wrap;
+  }
+  function sendToAgent(d, exportBtn) {
+    const btn = h(
+      "button",
+      { type: "button", class: "secondary", "data-action": "send-agent", title: "Send this ticket to an AI agent" },
+      icon("sparkle"),
+      h("span", { class: "btn-label", text: "Send to agent" }),
+      icon("chevron", 14)
+    );
+    const chatPrompt = () => d.report ? generateAIPrompt(d.report, { reporterNotes: d.ticket.description || void 0 }) : "";
+    const viaChat = (open2, where) => () => {
+      const p = chatPrompt();
+      if (!p) {
+        announce("This ticket's data couldn't be read.");
+        return;
+      }
+      open2(p);
+      void copyText(p).then((ok) => announce(ok ? `Opened ${where}; the report is also on your clipboard` : `Opened ${where}`));
+    };
+    return dropMenu(btn, [
+      { label: "Claude Code", sub: "terminal", action: "agent-claude-code", run: () => {
+        const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        const file = `tracebug-replay-${d.id.slice(0, 8)}-${stamp}.html`;
+        openInClaudeCode(generateMcpPrompt(file));
+        void exportTicket(d.id, exportBtn, file).then((name) => announce(name ? "Opened Claude Code; the report is in Downloads" : "Opened Claude Code, but the export failed"));
+      } },
+      { label: "Claude", sub: "desktop app", action: "agent-claude-app", run: viaChat(openInClaudeApp, "the Claude app") },
+      { label: "Claude", sub: "web", action: "agent-claude-web", run: viaChat(openInClaude, "claude.ai") },
+      { label: "ChatGPT", sub: "web", action: "agent-chatgpt", run: viaChat(openInChatGPT, "ChatGPT") },
+      { label: "Copy prompt", action: "copy-agent", run: () => {
+        void copyForAgent(d);
+      } }
+    ], CLAUDE_CODE_HINT);
+  }
+  function moreExports(d) {
+    const btn = iconButton(icon("chevron", 14), "More exports", { class: "secondary icon-only-sm", "data-action": "more-exports", "aria-haspopup": "menu", "aria-expanded": "false" }, false);
+    const menu = h("div", { class: "menu", role: "menu", "data-home": "export-menu", hidden: true });
+    const item = (label, action, run) => {
+      const b = h("button", { type: "button", role: "menuitem", class: "menu-item", "data-action": action, text: label });
+      b.addEventListener("click", () => {
+        close();
+        try {
+          run();
+          announce(`${label} downloaded`);
+        } catch (e) {
+          announce("Export failed");
+        }
+      });
+      menu.appendChild(b);
+    };
+    const report = () => {
+      const r = ticketReport(d.ticket);
+      return r;
+    };
+    item("Report (.md)", "export-md", () => {
+      exportReportAsMarkdown(report(), { reporterNotes: d.ticket.description || void 0 });
+    });
+    item("AI report (.html)", "export-ai", () => {
+      exportReportAsAiHtml(report(), { reporterNotes: d.ticket.description || void 0 });
+    });
+    const onDoc = (e) => {
+      if (!wrap.contains(e.target)) close();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        close();
+        btn.focus();
+      }
+    };
+    function close() {
+      menu.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    }
+    btn.addEventListener("click", () => {
+      var _a;
+      if (!menu.hidden) {
+        close();
+        return;
+      }
+      menu.hidden = false;
+      btn.setAttribute("aria-expanded", "true");
+      (_a = menu.firstElementChild) == null ? void 0 : _a.focus();
+      document.addEventListener("mousedown", onDoc);
+      document.addEventListener("keydown", onKey);
+    });
+    const wrap = h("div", { class: "menu-wrap" }, btn, menu);
+    return wrap;
+  }
+  function statusChip(m) {
+    const s = statusOf2(m);
+    return h("span", { class: `status-chip st-${s}`, "data-home": "status-chip", "data-status": s, text: statusLabel(s) });
+  }
+  function statusPicker(d) {
+    const sel = h("select", { class: "status-select", "data-home": "status-select", "aria-label": "Status" });
+    const cur = statusOf2(d.meta);
+    for (const s of STATUSES) {
+      const o = h("option", { value: s.id, text: s.label });
+      if (s.id === cur) o.selected = true;
+      sel.appendChild(o);
+    }
+    sel.dataset.status = cur;
+    sel.addEventListener("change", async () => {
+      const want = sel.value;
+      sel.disabled = true;
+      const res = await send("tb:tickets:set-status", { id: d.id, status: want });
+      sel.disabled = false;
+      if (res.ok && res.meta) {
+        d.meta = res.meta;
+        sel.dataset.status = want;
+        if (state.tickets) state.tickets = state.tickets.map((t) => t.id === d.id ? res.meta : t);
+        announce(`Status: ${statusLabel(want)}`);
+      } else {
+        sel.value = statusOf2(d.meta);
+        announce(res.ok ? "Couldn't change the status" : res.error || "Couldn't change the status");
+      }
+    });
+    return h("label", { class: "status-label" }, h("span", { class: "sr-only", text: "Status" }), sel);
   }
   function issueBadge(meta) {
     const link = issueLink(meta.issue);
@@ -6889,8 +8291,27 @@ ${report.steps}`;
     const payload = { title: issueTitle(report, true), body: issueBody(report, true) };
     if (files.length) payload.attachments = files;
     btn.disabled = true;
-    const res = await send("tb:home:create-issue", { ticketId: d.id, payload });
+    const inPage = panelCapable();
+    const res = await send(
+      "tb:home:create-issue",
+      { ticketId: d.id, payload, panel: inPage }
+    );
     btn.disabled = false;
+    if (res.ok && res.panel && typeof res.panel.id === "string" && typeof res.panel.nonce === "string") {
+      showIssueNote();
+      const { id, nonce } = res.panel;
+      openIssuePanel(id, nonce, {
+        opener: btn,
+        onClose: () => {
+          void refresh();
+        },
+        onFallback: () => {
+          void fallbackToWindow(id, nonce);
+        }
+      });
+      announce("Create issue panel opened");
+      return;
+    }
     if (res.ok) {
       showIssueNote("Pick the repository and press Create in the TraceBug window. The issue link shows here afterwards.");
       announce("Opened the Create issue window");
@@ -6907,6 +8328,11 @@ ${report.steps}`;
     }
     showIssueNote(res.error || "Couldn't start the issue.");
     announce(res.error || "Couldn't start the issue.");
+  }
+  async function fallbackToWindow(id, nonce) {
+    const res = await ask({ type: "tb:panel:fallback", id, nonce });
+    if (res && res.ok) showIssueNote("Pick the repository and press Create in the TraceBug window. The issue link shows here afterwards.");
+    else showIssueNote(res && res.error || "Couldn't open the Create issue window.");
   }
   function refreshDetailIssue() {
     var _a, _b;
@@ -6940,7 +8366,9 @@ ${report.steps}`;
       document.title = `TraceBug Home \u2014 ${SECTION_TITLES[r.view]}`;
       if (r.view === "audits") await renderAudits(content, current("audits"));
       else if (r.view === "connections") renderConnections(content);
-      else if (r.view === "usage") await renderUsage(content, current("usage"));
+      else if (r.view === "usage") await renderUsage(content, current("usage"), () => {
+        void loadTickets();
+      });
       else if (r.view === "share") renderShare(content);
       else await renderAccount(content, current("account"));
     } else {
@@ -6961,7 +8389,9 @@ ${report.steps}`;
     const v = parseRoute(location.hash).view;
     const current = () => parseRoute(location.hash).view === v;
     if (v === "audits") void renderAudits(content, current);
-    else if (v === "usage") void renderUsage(content, current);
+    else if (v === "usage") void renderUsage(content, current, () => {
+      void loadTickets();
+    });
     else if (v === "account") void renderAccount(content, current);
   }
   function applyTheme() {

@@ -267,11 +267,12 @@ export function mountCompactToolbar(
   auditBtn.setAttribute("aria-pressed", "false");
   toolbar.appendChild(auditBtn);
 
-  // View saved tickets — opens the offline Saved Tickets popover.
+  // View saved tickets. Extension: opens Home, which lists every site's
+  // tickets (owner, 2026-12-01). npm SDK: the offline Saved Tickets popover.
   toolbar.appendChild(_createToolbarBtn(
-    "Saved tickets (and your last unsaved one)",
+    usesTicketStore() ? "Saved tickets: open Home" : "Saved tickets (and your last unsaved one)",
     `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
-    () => { _showOfflineTicketList(root); },
+    () => { _openSavedTickets(root); },
     "tracebug-toolbar-tickets-btn"
   ));
 
@@ -418,7 +419,7 @@ export function mountCompactToolbar(
   const storageWarningHandler = (e: Event) => {
     const detail = (e as CustomEvent<{ message?: string }>).detail;
     if (!detail?.message) return;
-    showActionToast(`⚠ ${detail.message}`, "Manage tickets", () => _showOfflineTicketList(root), root);
+    showActionToast(`⚠ ${detail.message}`, "Manage tickets", () => _openSavedTickets(root), root);
   };
   window.addEventListener("tracebug:storage-warning", storageWarningHandler);
 
@@ -887,6 +888,36 @@ function _savedTicketCount(): number {
  * (session.saved === true) with a thumbnail, event/shot counts, and Open /
  * Delete actions. Purely offline — reads from localStorage via getAllSessions.
  */
+/**
+ * The Saved tickets button. Extension: Home, in a new tab (the worker opens
+ * it). Tickets saved on this page first move into TraceBug's store, so Home
+ * lists them. If some can't move, or the store can't be reached, Home can't
+ * list them, so the popover (this page's tickets plus the store's) shows instead.
+ */
+let _openingHome = false;
+function _openSavedTickets(root: HTMLElement): void {
+  if (!usesTicketStore()) { _showOfflineTicketList(root); return; }
+  if (_openingHome) return;
+  _openingHome = true;
+  void (async () => {
+    let home = false;
+    try {
+      const mig = await migrateSavedTicketsToStore();
+      if (!mig.kept && !mig.stopped) {
+        const res = await listStoredTickets();
+        _ticketStoreUnreachable = !res.ok;
+        home = res.ok;
+      } else {
+        _ticketStoreUnreachable = mig.stopped === "transport" || mig.stopped === "unavailable";
+      }
+    } catch {
+      _ticketStoreUnreachable = true;
+    }
+    if (home) window.dispatchEvent(new CustomEvent("tracebug-open-home"));
+    else _showOfflineTicketList(root, { storeLoaded: true });
+  })().finally(() => { _openingHome = false; });
+}
+
 function _showOfflineTicketList(root: HTMLElement, opts?: { storeLoaded?: boolean }): void {
   const existing = root.querySelector('[data-tracebug="offline-tickets-pop"]');
   if (existing) {

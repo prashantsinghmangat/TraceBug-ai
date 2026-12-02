@@ -378,6 +378,14 @@ var TraceBugExtensionModule = (() => {
     session.updatedAt = Date.now();
     scheduleFlush();
   }
+  function setSessionAttachedVideo(sessionId, startedAt) {
+    const sessions = getCachedSessions();
+    const session = sessions.find((s2) => s2.sessionId === sessionId);
+    if (!session) return;
+    session.attachedVideoAt = startedAt;
+    session.updatedAt = Date.now();
+    scheduleFlush();
+  }
   function markSessionSaved(sessionId) {
     var _a2, _b;
     const sessions = getCachedSessions();
@@ -3465,14 +3473,48 @@ var TraceBugExtensionModule = (() => {
       window.removeEventListener("unhandledrejection", onRejection);
     };
   }
-  function collectConsoleErrors(emit) {
-    const origConsoleError = console.error;
-    let _insideEmit = false;
-    console.error = function(...args) {
-      if (_insideEmit) {
-        origConsoleError.apply(console, args);
-        return;
+  function stickyConsoleHook(method, record2) {
+    const base = console[method];
+    let inner = base;
+    let calling = false;
+    const wrapper = function(...args) {
+      if (calling) return base.apply(console, args);
+      record2(args);
+      calling = true;
+      try {
+        return inner.apply(console, args);
+      } finally {
+        calling = false;
       }
+    };
+    const prior = Object.getOwnPropertyDescriptor(console, method);
+    const enumerable = prior ? !!prior.enumerable : true;
+    try {
+      Object.defineProperty(console, method, {
+        configurable: true,
+        enumerable,
+        get: () => wrapper,
+        set: (fn) => {
+          if (typeof fn === "function" && fn !== wrapper) inner = fn;
+        }
+      });
+    } catch (e2) {
+      console[method] = wrapper;
+      return () => {
+        if (console[method] === wrapper) console[method] = inner;
+      };
+    }
+    return () => {
+      try {
+        Object.defineProperty(console, method, { configurable: true, enumerable, writable: true, value: inner });
+      } catch (e2) {
+      }
+    };
+  }
+  function collectConsoleErrors(emit) {
+    let _insideEmit = false;
+    return stickyConsoleHook("error", (args) => {
+      if (_insideEmit) return;
       _insideEmit = true;
       try {
         const err = args.find((a2) => a2 instanceof Error);
@@ -3489,11 +3531,7 @@ var TraceBugExtensionModule = (() => {
       } finally {
         _insideEmit = false;
       }
-      origConsoleError.apply(console, args);
-    };
-    return () => {
-      console.error = origConsoleError;
-    };
+    });
   }
   function getConsoleCapped() {
     return Array.from(_consoleCapped);
@@ -3502,16 +3540,12 @@ var TraceBugExtensionModule = (() => {
     _consoleCapped.clear();
   }
   function wrapConsoleLevel(method, type, emit) {
-    const orig = console[method];
     let _inside = false;
     let _count = 0;
-    console[method] = function(...args) {
+    return stickyConsoleHook(method, (args) => {
       const own = typeof args[0] === "string" && args[0].startsWith("[TraceBug]");
       if (!_inside && !own && _count >= CONSOLE_LEVEL_CAP) _consoleCapped.add(method);
-      if (_inside || own || _count >= CONSOLE_LEVEL_CAP) {
-        orig.apply(console, args);
-        return;
-      }
+      if (_inside || own || _count >= CONSOLE_LEVEL_CAP) return;
       _inside = true;
       _count++;
       try {
@@ -3524,11 +3558,7 @@ var TraceBugExtensionModule = (() => {
       } finally {
         _inside = false;
       }
-      orig.apply(console, args);
-    };
-    return () => {
-      console[method] = orig;
-    };
+    });
   }
   function collectConsoleWarnings(emit) {
     return wrapConsoleLevel("warn", "console_warn", emit);
@@ -21447,6 +21477,13 @@ var TraceBugExtensionModule = (() => {
         // stream is gzip-compressed in the export. (CSS url() backgrounds/fonts
         // aren't covered by rrweb — a residual, minor offline gap.)
         inlineImages: true,
+        // rrweb redraws each <img> on a canvas and stores the canvas, by default
+        // as a lossless PNG at the image's natural size: a 1000x1500 product
+        // photo became 3.8 MB, and PNG data barely gzips. A shop page exported at
+        // 37 MB (real-site pass, 2026-12). Lossy WebP is a fraction of that and
+        // still sharp in a replay; a browser without WebP encoding falls back to
+        // PNG on its own.
+        dataURLOptions: { type: "image/webp", quality: 0.7 },
         blockClass: "tb-block",
         // Keep TraceBug's OWN injected UI out of the replay — the widget root
         // (toolbar, HUD, modals) and the blank draw canvas. Without this they get
@@ -24463,7 +24500,16 @@ var TraceBugExtensionModule = (() => {
     if (!session) return null;
     const v2 = getLastVideoRecording();
     if (!v2) return null;
+    if (session.attachedVideoAt && session.attachedVideoAt === v2.startedAt) return v2;
     return v2.startedAt >= (session.createdAt || 0) - VIDEO_SESSION_GRACE_MS ? v2 : null;
+  }
+  function getUnattachedVideo(session, others = []) {
+    const v2 = getLastVideoRecording();
+    if (!v2 || !v2.sizeBytes || !session || getSessionVideo(session)) return null;
+    const owner = others.filter((s2) => s2.sessionId !== session.sessionId && v2.startedAt >= (s2.createdAt || 0) - VIDEO_SESSION_GRACE_MS).sort((a2, b) => (b.createdAt || 0) - (a2.createdAt || 0))[0];
+    if (owner && (owner.saved || owner.inStore || owner.attachedVideoAt === v2.startedAt)) return null;
+    if (others.some((s2) => s2.sessionId !== session.sessionId && s2.attachedVideoAt === v2.startedAt && (s2.saved || s2.inStore))) return null;
+    return v2;
   }
   function getSessionDomReplay(session) {
     if (!session) return void 0;
@@ -28306,6 +28352,12 @@ body { min-height: 100vh; }
 /* \u2500\u2500 Layout \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */
 .tb-vmain { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 22px; padding: 22px 24px; max-width: 1400px; margin: 0 auto; }
 @media (max-width: 900px) { .tb-vmain { grid-template-columns: 1fr; } }
+/* No video, screenshots or replay (an audit export, say): no empty box; the
+   tabs (Audit, Info, ...) get the width instead. */
+:root[data-no-media="1"] #preview-wrap, :root[data-no-media="1"] #scrubber, :root[data-no-media="1"] #ssmeta,
+:root[data-no-media="1"] #rrweb-wrap, :root[data-no-media="1"] .tb-vleft > .tb-vh2:first-child { display: none !important; }
+:root[data-no-media="1"] .tb-vmain { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+@media (max-width: 900px) { :root[data-no-media="1"] .tb-vmain { grid-template-columns: 1fr; } }
 .tb-vh2 { font-size: 10px; color: var(--tb-text-3); text-transform: uppercase; letter-spacing: .6px; margin: 14px 0 10px; font-weight: 700; }
 .tb-vh2:first-child { margin-top: 0; }
 /* The page a per-page DOM replay covers. Same size as the heading, dropped to
@@ -29471,6 +29523,9 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     });
   }
 
+  // Nothing to show on the left: hide the empty box, widen the tabs.
+  function noMedia() { document.documentElement.setAttribute("data-no-media", "1"); }
+
   // A real screen recording comes first: the reporter chose to record it, and
   // it is the only surface with sound. The DOM replay is then one click away.
   if (hasVideo) {
@@ -29480,7 +29535,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     startDomReplay(function () {
       var pv = document.getElementById("preview-wrap"); if (pv) pv.style.display = "";
       if (screenshots.length > 0) { img.src = screenshots[0].dataUrl; img.style.display = "block"; buildScreenshotGallery(); }
-      else { img.style.display = "none"; emptyMsg.style.display = "block"; }
+      else { img.style.display = "none"; emptyMsg.style.display = "block"; noMedia(); }
     });
   } else if (screenshots.length > 0) {
     img.src = screenshots[0].dataUrl;
@@ -29489,6 +29544,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   } else {
     img.style.display = "none";
     emptyMsg.style.display = "block";
+    noMedia();
   }
 
   // Screenshot gallery \u2014 with no video/DOM-replay, show ALL screenshots as
@@ -30170,7 +30226,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     return blob2;
   }
   async function buildReplayPayload(session, report, options) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i;
     const rrwebEvents = (_a2 = report.video) == null ? void 0 : _a2.rrwebEvents;
     const hasRrweb = Array.isArray(rrwebEvents) && rrwebEvents.length > 0;
     const hasRealVideo = !!(report.video && (report.video.dataUrl || report.video.url));
@@ -30307,7 +30363,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
         environment: formatEnv(report),
         durationMs: estimateDuration(report.session, report)
       },
-      description: withElementEvidence((_h = (_g = options == null ? void 0 : options.descriptionOverride) != null ? _g : report.steps) != null ? _h : "", report),
+      description: withVoiceNotes(withElementEvidence((_h = (_g = options == null ? void 0 : options.descriptionOverride) != null ? _g : report.steps) != null ? _h : "", report), report),
       events: timeline,
       screenshots: report.screenshots.map((s2) => ({
         timestamp: s2.timestamp,
@@ -30347,6 +30403,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
         styles: a2.styles,
         component: a2.component
       })),
+      voiceTranscripts: ((_i = report.voiceTranscripts) == null ? void 0 : _i.length) ? report.voiceTranscripts.map((v2) => ({ timestamp: v2.timestamp, text: v2.text, durationMs: v2.duration })) : void 0,
       rootCauseHint: report.rootCause ? {
         hint: report.rootCause.hint,
         confidence: report.rootCause.confidence
@@ -30403,6 +30460,13 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
       lines.push(`- [${a2.intent}/${a2.severity}] \`${a2.selector}\` \u2014 ${a2.comment}`);
       for (const line of elementEvidenceLines(a2, false)) lines.push(`  ${line}`);
     }
+    return lines.join("\n").trimStart();
+  }
+  function withVoiceNotes(description, report) {
+    const notes = (report.voiceTranscripts || []).filter((v2) => v2.text && v2.text.trim());
+    if (!notes.length) return description;
+    const lines = [description.trimEnd(), "", "**Voice notes:**"];
+    for (const v2 of notes) lines.push(`- "${v2.text.trim()}"`);
     return lines.join("\n").trimStart();
   }
   function buildPlaywrightPayload(report) {
@@ -30565,6 +30629,59 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     }
     return res;
   }
+  function blobPieceBase64(blob2) {
+    return new Promise((resolve, reject) => {
+      const r2 = new FileReader();
+      r2.onload = () => resolve(String(r2.result).replace(/^data:[^,]*,/, ""));
+      r2.onerror = () => reject(r2.error);
+      r2.readAsDataURL(blob2);
+    });
+  }
+  function videoPieces(src) {
+    if (src.blob && src.blob.size > 0) {
+      const blob2 = src.blob;
+      const total2 = Math.max(1, Math.ceil(blob2.size / VIDEO_PIECE_BYTES));
+      return { total: total2, piece: (i2) => blobPieceBase64(blob2.slice(i2 * VIDEO_PIECE_BYTES, (i2 + 1) * VIDEO_PIECE_BYTES)) };
+    }
+    const b64 = (src.dataUrl || "").replace(/^data:[^,]*,/, "");
+    const step = VIDEO_PIECE_BYTES / 3 * 4;
+    const total = Math.max(1, Math.ceil(b64.length / step));
+    return { total, piece: async (i2) => b64.slice(i2 * step, (i2 + 1) * step) };
+  }
+  async function saveTicketVideo(id, src, onProgress) {
+    let pieces;
+    try {
+      pieces = videoPieces(src);
+    } catch (e2) {
+      return { ok: false, code: "failed", error: "The video couldn't be read." };
+    }
+    let last = { ok: false, code: "failed", error: "No video." };
+    for (let i2 = 0; i2 < pieces.total; i2++) {
+      let data;
+      try {
+        data = await pieces.piece(i2);
+      } catch (e2) {
+        return { ok: false, code: "failed", error: "The video couldn't be read." };
+      }
+      if (!data) return { ok: false, code: "failed", error: "The video is empty." };
+      last = await call("tb:tickets:video-put", {
+        id,
+        i: i2,
+        total: pieces.total,
+        data,
+        mimeType: src.mimeType || "video/webm",
+        sizeBytes: src.sizeBytes,
+        durationMs: src.durationMs
+      });
+      if (!last.ok) return last;
+      onProgress == null ? void 0 : onProgress((i2 + 1) / pieces.total);
+    }
+    if (last.ok && last.meta) {
+      _cache = upsert(_cache, last.meta);
+      emitChanged();
+    }
+    return last.ok && last.done ? { ok: true, meta: last.meta } : { ok: false, code: "unverified", error: "The video could not be saved." };
+  }
   function cachedStoredTickets() {
     return _cache;
   }
@@ -30572,7 +30689,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     const rest = (list || []).filter((m) => m.id !== meta.id);
     return [meta, ...rest].sort((a2, b) => (b.updatedAt || 0) - (a2.updatedAt || 0));
   }
-  var RPC_TIMEOUT_MS, _cache;
+  var RPC_TIMEOUT_MS, _cache, VIDEO_PIECE_BYTES, LARGE_VIDEO_BYTES;
   var init_ticket_store_client = __esm({
     "src/ticket-store-client.ts"() {
       "use strict";
@@ -30580,6 +30697,8 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
       init_ext_transport();
       RPC_TIMEOUT_MS = 2e4;
       _cache = null;
+      VIDEO_PIECE_BYTES = 6 * 1024 * 1024;
+      LARGE_VIDEO_BYTES = 50 * 1024 * 1024;
     }
   });
 
@@ -32730,6 +32849,33 @@ ${issueSignatureSlack()}`;
       window.open("https://claude.ai/new", "_blank", "noopener");
     }
   }
+  function launchApp(url) {
+    if (typeof document === "undefined") return;
+    const a2 = document.createElement("a");
+    a2.href = url;
+    a2.rel = "noopener";
+    a2.style.display = "none";
+    (document.body || document.documentElement).appendChild(a2);
+    a2.click();
+    a2.remove();
+  }
+  function fitPrompt(prompt, max) {
+    return prompt.length <= max ? { q: prompt, fits: true } : { q: PASTE_PROMPT, fits: false };
+  }
+  function claudeCodeUrl(prompt) {
+    return `claude-cli://open?q=${encodeURIComponent(fitPrompt(prompt, CLAUDE_CODE_PROMPT_MAX).q)}`;
+  }
+  function claudeAppUrl(prompt) {
+    return `claude://claude.ai/new?q=${encodeURIComponent(fitPrompt(prompt, CLAUDE_APP_PROMPT_MAX).q)}`;
+  }
+  function openInClaudeCode(prompt) {
+    launchApp(claudeCodeUrl(prompt));
+    return prompt.length <= CLAUDE_CODE_PROMPT_MAX;
+  }
+  function openInClaudeApp(prompt) {
+    launchApp(claudeAppUrl(prompt));
+    return prompt.length <= CLAUDE_APP_PROMPT_MAX;
+  }
   function openInChatGPT(prompt) {
     if (typeof window === "undefined") return;
     if (prompt.length <= URL_PREFILL_LIMIT) {
@@ -32865,7 +33011,7 @@ ${renderMarkdownLite(md)}
       }
     }, 3e4);
   }
-  var MAX_CONSOLE_ERRORS, MAX_NETWORK_FAILURES, MAX_NETWORK_CONTEXT, MAX_USER_ACTIONS, MAX_LINE, MAX_REPORTER_NOTES, URL_PREFILL_LIMIT, AI_HTML_CSS;
+  var MAX_CONSOLE_ERRORS, MAX_NETWORK_FAILURES, MAX_NETWORK_CONTEXT, MAX_USER_ACTIONS, MAX_LINE, MAX_REPORTER_NOTES, URL_PREFILL_LIMIT, CLAUDE_CODE_PROMPT_MAX, CLAUDE_APP_PROMPT_MAX, PASTE_PROMPT, CLAUDE_CODE_HINT, AI_HTML_CSS;
   var init_ai_prompt = __esm({
     "src/exporters/ai-prompt.ts"() {
       "use strict";
@@ -32880,6 +33026,10 @@ ${renderMarkdownLite(md)}
       MAX_LINE = 240;
       MAX_REPORTER_NOTES = 1500;
       URL_PREFILL_LIMIT = 6e3;
+      CLAUDE_CODE_PROMPT_MAX = 5e3;
+      CLAUDE_APP_PROMPT_MAX = 14e3;
+      PASTE_PROMPT = "A TraceBug bug report is on your clipboard. Paste it here, then find the root cause in this codebase and propose a fix.";
+      CLAUDE_CODE_HINT = "Nothing opens? Run claude once and send any message: that sets up the link.";
       AI_HTML_CSS = `
 :root{color-scheme:light dark}
 *{box-sizing:border-box}
@@ -34095,6 +34245,68 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     _isOpen = false;
     await showQuickBugCapture(root2);
   }
+  function _videoPoster(modal) {
+    try {
+      const v2 = modal.querySelector("#tb-qb-video");
+      if (!v2 || !v2.videoWidth || !v2.videoHeight || v2.readyState < 2) return "";
+      const w = Math.min(480, v2.videoWidth);
+      const h = Math.max(1, Math.round(v2.videoHeight / v2.videoWidth * w));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return "";
+      ctx.drawImage(v2, 0, 0, w, h);
+      const url = canvas.toDataURL("image/jpeg", 0.7);
+      return url.startsWith("data:image/jpeg") && url.length < 350 * 1024 ? url : "";
+    } catch (e2) {
+      return "";
+    }
+  }
+  function _askTrimBeforeSave(modal, sizeBytes) {
+    return new Promise((resolve) => {
+      var _a2;
+      (_a2 = modal.querySelector("[data-tb-big-video]")) == null ? void 0 : _a2.remove();
+      const box2 = document.createElement("div");
+      box2.setAttribute("data-tb-big-video", "");
+      box2.setAttribute("role", "alertdialog");
+      box2.setAttribute("aria-labelledby", "tb-big-video-text");
+      setInlineStyle(box2, "position:absolute;left:50%;bottom:72px;transform:translateX(-50%);z-index:10;max-width:420px;width:calc(100% - 32px);padding:14px 16px;border-radius:12px;background:var(--tb-bg-modal,#151821);color:var(--tb-text-primary,#eef0f5);border:1px solid var(--tb-border-hover,#3a3a5e);box-shadow:0 12px 32px rgba(0,0,0,.35);font:13px/1.45 system-ui,sans-serif");
+      const p = document.createElement("p");
+      p.id = "tb-big-video-text";
+      setInlineStyle(p, "margin:0 0 10px");
+      p.textContent = `This recording is ${_formatBytes(sizeBytes)}. Trim it to the part that shows the bug before saving? You can also keep the whole video.`;
+      const row = document.createElement("div");
+      setInlineStyle(row, "display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap");
+      const done = (v2) => {
+        box2.remove();
+        document.removeEventListener("keydown", onKey3, true);
+        resolve(v2);
+      };
+      const mk = (text, act, primary) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = text;
+        b.setAttribute("data-tb-big-video-act", act);
+        b.className = primary ? "tb-qb-btn tb-qb-btn-primary" : "tb-qb-btn";
+        b.addEventListener("click", () => done(act));
+        return b;
+      };
+      const onKey3 = (e2) => {
+        if (e2.key === "Escape") {
+          e2.preventDefault();
+          e2.stopPropagation();
+          done("cancel");
+        }
+      };
+      document.addEventListener("keydown", onKey3, true);
+      const trimBtn = mk("Trim video", "trim", true);
+      row.append(mk("Cancel", "cancel", false), mk("Save full video", "save", false), trimBtn);
+      box2.append(p, row);
+      (modal.querySelector(".tb-qb-shell") || modal).appendChild(box2);
+      trimBtn.focus();
+    });
+  }
   async function _saveTicketViaStore(session, mayDropShots) {
     var _a2;
     let res = await saveTicketToStore(session);
@@ -34106,14 +34318,14 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       if (res.ok) {
         recordStorageStat("screenshots_dropped");
         markSessionInStore(session.sessionId);
-        return { ok: true, withoutShots: true };
+        return { ok: true, withoutShots: true, inStore: true };
       }
       session.screenshots = originalShots;
       delete session.screenshotsDropped;
     }
     if (res.ok) {
       markSessionInStore(session.sessionId);
-      return { ok: true, withoutShots: false };
+      return { ok: true, withoutShots: false, inStore: true };
     }
     if (res.code === "transport" || res.code === "unavailable") {
       return { ok: markSessionSaved(session.sessionId), withoutShots: false };
@@ -34259,7 +34471,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     return lines.join("\n");
   }
   function _openModal(root2, data) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s2, _t, _u, _v, _w, _x, _y, _z, _A, _B, _C, _D, _E, _F, _G, _H, _I, _J, _K, _L, _M, _N, _O;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s2, _t, _u, _v, _w, _x, _y, _z, _A, _B, _C, _D, _E, _F, _G, _H, _I, _J, _K, _L, _M, _N, _O, _P, _Q, _R;
     _isOpen = true;
     const primary = data.screenshots[0] || null;
     const screenshots2 = data.screenshots;
@@ -34278,6 +34490,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     const ssCount = screenshots2.length;
     const ssCountLabel = ssCount === 0 ? "No screenshots" : `${ssCount} screenshot${ssCount === 1 ? "" : "s"} attached`;
     const video = !data.suppressVideo ? getSessionVideo(data.currentSession) : null;
+    const unattached = !data.suppressVideo && !video ? getUnattachedVideo(data.currentSession, getCachedSessions()) : null;
     const userPriority = (_b = (_a2 = data.currentSession) == null ? void 0 : _a2.priority) != null ? _b : null;
     const consoleCount = (_e = (_d = (_c = data.report) == null ? void 0 : _c.consoleErrors) == null ? void 0 : _d.length) != null ? _e : 0;
     const networkCount = (_k = (_j = (_g = (_f = data.report) == null ? void 0 : _f.networkRequests) == null ? void 0 : _g.length) != null ? _j : (_i = (_h = data.report) == null ? void 0 : _h.networkErrors) == null ? void 0 : _i.length) != null ? _k : 0;
@@ -34296,6 +34509,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
         <option value="" disabled hidden${userPriority ? "" : " selected"}>${((_r = data.report) == null ? void 0 : _r.priority) ? `Priority (auto: ${priorityLabel(data.report.priority)})` : "Priority"}</option>
         ${["high", "medium", "low"].map((p) => `<option value="${p}"${userPriority === p ? " selected" : ""}>${priorityLabel(p)}</option>`).join("")}
       </select>
+      ${usesTicketStore() ? `<button data-action="open-home" class="tb-qb-theme-toggle" aria-label="Open Home" title="Home: every ticket you saved"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg></button>` : ""}
       <button data-action="theme-toggle" class="tb-qb-theme-toggle" aria-label="Toggle theme" title="Toggle theme (light / dark / auto)">${_themeIcon()}</button>
       <button data-action="help-toggle" class="tb-qb-theme-toggle" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
       <button data-action="close" class="tb-qb-close" aria-label="Close">\u2715</button>
@@ -34307,8 +34521,8 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       <!-- LEFT: title + replay preview + scrubber + thumbs + description -->
       <div class="tb-qb-left">
 
-        <div style="display:flex;align-items:center;gap:8px">
-          <label class="tb-qb-lbl" style="margin:0">Title</label>${data.draftRestored ? `
+        <div class="tb-qb-lbl-row" style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+          <label class="tb-qb-lbl" for="tb-qb-title" style="margin:0">Title</label>${data.draftRestored ? `
           <!-- Sibling of the label, NOT inside it: a button nested in a label
                becomes its implicit control, so clicking the word "Title"
                would fire Discard. -->
@@ -34316,6 +34530,11 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
         </div>
         <input id="tb-qb-title" type="text" value="${escapeHtml(data.title)}" class="tb-qb-input" />
 
+        ${unattached ? `
+          <div class="tb-qb-unattached" data-tb-unattached role="note">
+            <div><strong>A recording isn't attached to this ticket.</strong> It started at ${escapeHtml(new Date(unattached.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}, before this capture (${_formatVideoTime(unattached.durationMs)} \xB7 ${_formatBytes(unattached.sizeBytes)}), so it was kept aside, not lost.</div>
+            <div class="tb-qb-unattached-row"><button type="button" class="tb-qb-btn tb-qb-btn-primary" data-action="attach-recording">Attach to this ticket</button><button type="button" class="tb-qb-btn" data-action="download-unattached">Download it</button></div>
+          </div>` : ""}
         ${video ? `
           <div class="tb-qb-preview">
             <video id="tb-qb-video" controls preload="auto" playsinline src="${video.url || video.dataUrl}" class="tb-qb-video"></video>
@@ -34736,12 +34955,18 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       _bgHintAt = now;
       showToast("Your ticket stays open. Use \u2715 (or Esc) to close it.", root2);
     });
-    (_x = modal.querySelector('[data-action="theme-toggle"]')) == null ? void 0 : _x.addEventListener("click", () => {
+    (_x = modal.querySelector('[data-action="open-home"]')) == null ? void 0 : _x.addEventListener("click", () => {
+      try {
+        window.dispatchEvent(new CustomEvent("tracebug-open-home"));
+      } catch (e2) {
+      }
+    });
+    (_y = modal.querySelector('[data-action="theme-toggle"]')) == null ? void 0 : _y.addEventListener("click", () => {
       _cycleTheme();
       const btn = modal.querySelector('[data-action="theme-toggle"]');
       if (btn) setInnerHTML(btn, _themeIcon());
     });
-    (_y = modal.querySelector('[data-action="set-priority"]')) == null ? void 0 : _y.addEventListener("change", (e2) => {
+    (_z = modal.querySelector('[data-action="set-priority"]')) == null ? void 0 : _z.addEventListener("change", (e2) => {
       var _a3, _b2;
       const val = e2.target.value;
       const sid = (_a3 = data.currentSession) == null ? void 0 : _a3.sessionId;
@@ -34756,8 +34981,8 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       const open = force !== void 0 ? force : helpEl.style.display === "none";
       helpEl.style.display = open ? "flex" : "none";
     };
-    (_z = modal.querySelector('[data-action="help-toggle"]')) == null ? void 0 : _z.addEventListener("click", () => toggleHelp());
-    (_A = modal.querySelector('[data-action="help-close"]')) == null ? void 0 : _A.addEventListener("click", () => toggleHelp(false));
+    (_A = modal.querySelector('[data-action="help-toggle"]')) == null ? void 0 : _A.addEventListener("click", () => toggleHelp());
+    (_B = modal.querySelector('[data-action="help-close"]')) == null ? void 0 : _B.addEventListener("click", () => toggleHelp(false));
     helpEl == null ? void 0 : helpEl.addEventListener("click", (e2) => {
       if (e2.target === helpEl) toggleHelp(false);
     });
@@ -34911,9 +35136,26 @@ ${description}` : ""}`;
     const saveTicketBtn = modal.querySelector('[data-action="save-ticket"]');
     if (saveTicketBtn) {
       saveTicketBtn.addEventListener("click", async () => {
-        var _a3, _b2, _c2;
+        var _a3, _b2, _c2, _d2;
         const sid = (_a3 = data.currentSession) == null ? void 0 : _a3.sessionId;
         if (!sid) return;
+        const saveVideo = !data.suppressVideo && usesTicketStore() ? getSessionVideo(data.currentSession) : null;
+        if (saveVideo && saveVideo.sizeBytes > LARGE_VIDEO_BYTES && saveTicketBtn.dataset.tbBigOk !== String(saveVideo.sizeBytes)) {
+          const choice = await _askTrimBeforeSave(modal, saveVideo.sizeBytes);
+          if (choice === "trim") {
+            const trim = modal.querySelector("#tb-qb-trim");
+            trim == null ? void 0 : trim.scrollIntoView({ block: "center" });
+            (_b2 = trim == null ? void 0 : trim.querySelector("button, [tabindex='0'], input")) == null ? void 0 : _b2.focus();
+            return;
+          }
+          if (choice !== "save") return;
+          saveTicketBtn.dataset.tbBigOk = String(saveVideo.sizeBytes);
+        }
+        if (data.currentSession) {
+          const poster = saveVideo ? _videoPoster(modal) : "";
+          if (poster) data.currentSession.videoPoster = poster;
+          else delete data.currentSession.videoPoster;
+        }
         if (!data.suppressVideo && data.currentSession) {
           const liveShots = getScreenshots();
           if (liveShots.length > 0) {
@@ -34928,17 +35170,19 @@ ${description}` : ""}`;
         }
         let savedOk = false;
         let withoutShots = false;
+        let savedInStore = false;
         let failMessage = "\u26A0 Could not save \u2014 browser storage is full. Delete old saved tickets and try again.";
         if (usesTicketStore() && data.currentSession) {
           saveTicketBtn.disabled = true;
           const out = await _saveTicketViaStore(data.currentSession, !data.suppressVideo);
           saveTicketBtn.disabled = false;
           savedOk = out.ok;
+          savedInStore = !!out.inStore;
           withoutShots = out.withoutShots;
           if (out.message) failMessage = out.message;
         } else {
           savedOk = markSessionSaved(sid);
-          if (!savedOk && !data.suppressVideo && ((_c2 = (_b2 = data.currentSession) == null ? void 0 : _b2.screenshots) == null ? void 0 : _c2.length)) {
+          if (!savedOk && !data.suppressVideo && ((_d2 = (_c2 = data.currentSession) == null ? void 0 : _c2.screenshots) == null ? void 0 : _d2.length)) {
             const originalShots = data.currentSession.screenshots;
             delete data.currentSession.screenshots;
             data.currentSession.screenshotsDropped = true;
@@ -34961,7 +35205,27 @@ ${description}` : ""}`;
         setInnerHTML(saveTicketBtn, `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Saved`);
         saveTicketBtn.classList.add("tb-qb-btn-saved");
         saveTicketBtn.disabled = true;
-        showToast(withoutShots ? "\u2713 Ticket saved without screenshots (storage full) \u2014 find it under Saved tickets on the toolbar" : "\u2713 Ticket saved \u2014 find it under Saved tickets on the toolbar", root2);
+        let videoNote = "";
+        if (savedInStore && saveVideo && data.currentSession) {
+          const label = saveTicketBtn.innerHTML;
+          saveTicketBtn.textContent = "Saving video\u2026";
+          const vres = await saveTicketVideo(data.currentSession.sessionId, saveVideo, (f2) => {
+            saveTicketBtn.textContent = `Saving video ${Math.round(f2 * 100)}%`;
+          });
+          setInnerHTML(saveTicketBtn, label);
+          videoNote = vres.ok ? " with its video" : " (its video couldn't be saved: " + (vres.error || "unknown error") + ")";
+        }
+        if (savedInStore && data.currentSession) {
+          try {
+            window.dispatchEvent(new CustomEvent("tracebug-open-home", {
+              // A string, not an object: Firefox content scripts can't read a
+              // page object's fields through its Xray wrapper.
+              detail: "#capture/" + encodeURIComponent(data.currentSession.sessionId)
+            }));
+          } catch (e2) {
+          }
+        }
+        showToast(withoutShots ? savedInStore ? "\u2713 Ticket saved without screenshots (storage full) \u2014 opened in Home" : "\u2713 Ticket saved without screenshots (storage full) \u2014 find it under Saved tickets on the toolbar" : savedInStore ? "\u2713 Ticket saved" + videoNote + " \u2014 opened in Home" : "\u2713 Ticket saved \u2014 find it under Saved tickets on the toolbar", root2);
         let milestoneTries = 0;
         const tryMilestoneAsk = () => {
           if (_isOpen && milestoneTries++ < 8) {
@@ -34992,7 +35256,7 @@ ${description}` : ""}`;
         if (moreMenu.dataset.open === "true" && !moreMenu.contains(e2.target) && e2.target !== moreBtn) setMoreOpen(false);
       });
     }
-    (_B = modal.querySelector('[data-action="export-no-video"]')) == null ? void 0 : _B.addEventListener("click", async () => {
+    (_C = modal.querySelector('[data-action="export-no-video"]')) == null ? void 0 : _C.addEventListener("click", async () => {
       var _a3, _b2;
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
@@ -35021,7 +35285,7 @@ ${report.steps}` : userDesc : void 0,
         showToast("Couldn't build the export \u2014 try again", root2);
       }
     });
-    (_C = modal.querySelector('[data-action="toggle-issue-signature"]')) == null ? void 0 : _C.addEventListener("click", (e2) => {
+    (_D = modal.querySelector('[data-action="toggle-issue-signature"]')) == null ? void 0 : _D.addEventListener("click", (e2) => {
       e2.stopPropagation();
       const next = !issueSignatureEnabled();
       setIssueSignature(next);
@@ -35031,7 +35295,7 @@ ${report.steps}` : userDesc : void 0,
       if (label) label.textContent = next ? "Issue credit: on" : "Issue credit: off";
       showToast(next ? "Issue credit on" : "Issue credit off - issues carry no TraceBug line", root2);
     });
-    (_D = modal.querySelector('[data-action="toggle-export-footer"]')) == null ? void 0 : _D.addEventListener("click", (e2) => {
+    (_E = modal.querySelector('[data-action="toggle-export-footer"]')) == null ? void 0 : _E.addEventListener("click", (e2) => {
       e2.stopPropagation();
       const next = !showExportFooter();
       setShowExportFooter(next);
@@ -35041,7 +35305,7 @@ ${report.steps}` : userDesc : void 0,
       if (label) label.textContent = next ? "Export footer: on" : "Export footer: off";
       showToast(next ? "Export footer on" : "Export footer off - exports carry no TraceBug line", root2);
     });
-    (_E = modal.querySelector('[data-action="export-replay"]')) == null ? void 0 : _E.addEventListener("click", async () => {
+    (_F = modal.querySelector('[data-action="export-replay"]')) == null ? void 0 : _F.addEventListener("click", async () => {
       var _a3, _b2, _c2;
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
@@ -35094,7 +35358,7 @@ ${report.steps}` : userDesc : void 0,
         }
       }
     });
-    (_F = modal.querySelector('[data-action="export-spec"]')) == null ? void 0 : _F.addEventListener("click", () => {
+    (_G = modal.querySelector('[data-action="export-spec"]')) == null ? void 0 : _G.addEventListener("click", () => {
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
         return;
@@ -35117,7 +35381,7 @@ ${report.steps}` : userDesc : void 0,
         showToast("Test export failed", root2);
       }
     });
-    (_G = modal.querySelector('[data-action="export-zip"]')) == null ? void 0 : _G.addEventListener("click", async () => {
+    (_H = modal.querySelector('[data-action="export-zip"]')) == null ? void 0 : _H.addEventListener("click", async () => {
       var _a3, _b2, _c2;
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
@@ -35162,7 +35426,7 @@ ${report.steps}` : userDesc : void 0,
         }
       }
     });
-    (_H = modal.querySelector('[data-action="export-har"]')) == null ? void 0 : _H.addEventListener("click", () => {
+    (_I = modal.querySelector('[data-action="export-har"]')) == null ? void 0 : _I.addEventListener("click", () => {
       var _a3, _b2;
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
@@ -35182,7 +35446,7 @@ ${report.steps}` : userDesc : void 0,
         showToast("HAR export failed", root2);
       }
     });
-    (_I = modal.querySelector('[data-action="download-md"]')) == null ? void 0 : _I.addEventListener("click", () => {
+    (_J = modal.querySelector('[data-action="download-md"]')) == null ? void 0 : _J.addEventListener("click", () => {
       var _a3, _b2;
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
@@ -35202,7 +35466,7 @@ ${report.steps}` : userDesc : void 0,
         showToast("Report export failed", root2);
       }
     });
-    (_J = modal.querySelector('[data-action="export-ai-html"]')) == null ? void 0 : _J.addEventListener("click", () => {
+    (_K = modal.querySelector('[data-action="export-ai-html"]')) == null ? void 0 : _K.addEventListener("click", () => {
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
         return;
@@ -35229,7 +35493,7 @@ ${report.steps}` : userDesc : void 0,
         showToast(`\u2713 Downloading ${screenshots2.length} screenshot${screenshots2.length === 1 ? "" : "s"}`, root2);
       });
     });
-    (_K = modal.querySelector('[data-action="ai-prompt"]')) == null ? void 0 : _K.addEventListener("click", async (e2) => {
+    (_L = modal.querySelector('[data-action="ai-prompt"]')) == null ? void 0 : _L.addEventListener("click", async (e2) => {
       var _a3;
       if (!data.currentSession) {
         showToast("Nothing to share yet \u2014 capture something first", root2);
@@ -35255,7 +35519,7 @@ ${report.steps}` : userDesc : void 0,
         showToast("Couldn't build the AI prompt \u2014 try again", root2);
       }
     });
-    (_L = modal.querySelector(".tb-qb-tabstrip")) == null ? void 0 : _L.addEventListener("click", (e2) => {
+    (_M = modal.querySelector(".tb-qb-tabstrip")) == null ? void 0 : _M.addEventListener("click", (e2) => {
       var _a3, _b2, _c2;
       const btn = (_b2 = (_a3 = e2.target).closest) == null ? void 0 : _b2.call(_a3, "[data-tab]");
       if (!btn) return;
@@ -35399,7 +35663,7 @@ ${report.steps}` : userDesc : void 0,
         }
       });
     });
-    (_M = modal.querySelector('[data-action="annotate-primary"]')) == null ? void 0 : _M.addEventListener("click", () => {
+    (_N = modal.querySelector('[data-action="annotate-primary"]')) == null ? void 0 : _N.addEventListener("click", () => {
       var _a3, _b2;
       const ssId = (_b2 = (_a3 = modal.querySelector('[data-action="annotate-primary"]')) == null ? void 0 : _a3.dataset) == null ? void 0 : _b2.ssId;
       const target = screenshots2.find((s2) => s2.id === ssId) || screenshots2[0];
@@ -35430,7 +35694,7 @@ ${report.steps}` : userDesc : void 0,
         });
       });
     });
-    (_N = modal.querySelector('[data-action="add-screenshot"]')) == null ? void 0 : _N.addEventListener("click", async () => {
+    (_O = modal.querySelector('[data-action="add-screenshot"]')) == null ? void 0 : _O.addEventListener("click", async () => {
       const prevModal = modal.style.display;
       const prevOverlay = overlay.style.display;
       modal.style.display = "none";
@@ -35454,7 +35718,7 @@ ${report.steps}` : userDesc : void 0,
     });
     const _ifr = { win: null, origin: "" };
     let _ifrFramePending = null;
-    (_O = modal.querySelector('[data-action="grab-frame"]')) == null ? void 0 : _O.addEventListener("click", async () => {
+    (_P = modal.querySelector('[data-action="grab-frame"]')) == null ? void 0 : _P.addEventListener("click", async () => {
       if (_ifr.win) {
         const data2 = await new Promise((resolve) => {
           _ifrFramePending = resolve;
@@ -35787,6 +36051,20 @@ ${report.steps}` : userDesc : void 0,
         if (!_blockedShown && videoEl.readyState === 0) showBlockedNotice();
       }, 2500);
     }
+    (_Q = modal.querySelector('[data-action="attach-recording"]')) == null ? void 0 : _Q.addEventListener("click", () => {
+      var _a3;
+      const v2 = getLastVideoRecording();
+      const sid = (_a3 = data.currentSession) == null ? void 0 : _a3.sessionId;
+      if (!v2 || !sid || !data.currentSession) return;
+      data.currentSession.attachedVideoAt = v2.startedAt;
+      setSessionAttachedVideo(sid, v2.startedAt);
+      refreshQuickBugCapture(root2).catch(() => {
+      });
+    });
+    (_R = modal.querySelector('[data-action="download-unattached"]')) == null ? void 0 : _R.addEventListener("click", () => {
+      const v2 = getLastVideoRecording();
+      if (v2) downloadVideoRecording(v2, _videoFilename(v2));
+    });
     const videoDownloadBtn = modal.querySelector('[data-action="download-video"]');
     if (videoDownloadBtn && video) {
       videoDownloadBtn.addEventListener("click", () => {
@@ -36941,7 +37219,8 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     #${MODAL_ID} .tb-qb-right { display:flex; flex-direction:column; min-width:0; overflow:hidden; background:var(--tb-bg-secondary); }
 
     /* \u2500\u2500 Left pane \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */
-    #${MODAL_ID} .tb-qb-lbl { font-size:10px; color:var(--tb-text-muted); display:block; margin-bottom:6px; text-transform:uppercase; letter-spacing:0.6px; font-weight:700; }
+    #${MODAL_ID} .tb-qb-lbl-row { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+    #${MODAL_ID} .tb-qb-lbl { font-size:12px; color:var(--tb-text-secondary); display:block; margin-bottom:10px; text-transform:uppercase; letter-spacing:0.5px; font-weight:700; }
     #${MODAL_ID} .tb-qb-input { width:100%; background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); color:var(--tb-text-primary); padding:10px 14px; font-size:14px; font-weight:500; font-family:inherit; margin-bottom:14px; outline:none; transition:border-color 0.15s, box-shadow 0.15s; }
     #${MODAL_ID} .tb-qb-input:hover { border-color:var(--tb-border-hover); }
     #${MODAL_ID} .tb-qb-preview { position:relative; border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); overflow:hidden; margin-bottom:8px; background:#000; display:flex; align-items:center; justify-content:center; }
@@ -36956,6 +37235,8 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     #${MODAL_ID} .tb-qb-grab-frame:hover { filter:brightness(1.25); transform:translateY(-1px); }
     #${MODAL_ID} .tb-qb-grab-frame svg { flex-shrink:0; }
     #${MODAL_ID} .tb-qb-video { display:block; width:100%; max-height:380px; background:#000; }
+    #${MODAL_ID} .tb-qb-unattached { margin:10px 0; padding:10px 12px; border-radius:10px; border:1px solid var(--tb-border-hover,#3a3a5e); background:var(--tb-bg-secondary,rgba(255,255,255,0.04)); font-size:12.5px; line-height:1.5; }
+    #${MODAL_ID} .tb-qb-unattached-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
     #${MODAL_ID} .tb-qb-img { display:block; max-width:100%; max-height:380px; width:auto; margin:0 auto; }
     ${trimBarCss(`#${MODAL_ID}`)}
     #${MODAL_ID} .tb-qb-vidmeta { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11px; color:var(--tb-text-muted); margin-bottom:12px; }
@@ -37422,22 +37703,26 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     ">${escaped}</pre>
 
     <div style="padding:12px 14px;display:flex;gap:8px;flex-wrap:wrap;background:#11151A">
-      <button data-ai-action="claude" style="
-        flex:1 1 140px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+      <button data-ai-action="claude-code" title="Opens Claude Code in a terminal with the prompt filled in (claude-cli://)" style="
+        flex:1 1 150px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
         padding:10px 14px;border:0;border-radius:8px;cursor:pointer;
         background:#CC785C;color:#fff;font:600 13px system-ui,-apple-system,sans-serif;
-      ">
-        <span style="width:18px;height:18px;border-radius:4px;background:rgba(255,255,255,0.18);display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700">C</span>
-        Open in Claude
-      </button>
-      <button data-ai-action="chatgpt" style="
-        flex:1 1 140px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
-        padding:10px 14px;border:0;border-radius:8px;cursor:pointer;
-        background:#10A37F;color:#fff;font:600 13px system-ui,-apple-system,sans-serif;
-      ">
-        <span style="width:18px;height:18px;border-radius:50%;background:rgba(255,255,255,0.18);display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:700">AI</span>
-        Open in ChatGPT
-      </button>
+      ">Claude Code</button>
+      <button data-ai-action="claude-app" title="Opens the Claude desktop app on a new chat (claude://)" style="
+        flex:1 1 110px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+        padding:10px 14px;border:1px solid rgba(204,120,92,0.6);border-radius:8px;cursor:pointer;
+        background:transparent;color:#F2B8A3;font:600 13px system-ui,-apple-system,sans-serif;
+      ">Claude app</button>
+      <button data-ai-action="claude" title="Opens claude.ai in a new tab" style="
+        flex:1 1 110px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+        padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
+        background:transparent;color:#FAFAFA;font:600 13px system-ui,-apple-system,sans-serif;
+      ">Claude web</button>
+      <button data-ai-action="chatgpt" title="Opens ChatGPT in a new tab" style="
+        flex:1 1 110px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+        padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
+        background:transparent;color:#FAFAFA;font:600 13px system-ui,-apple-system,sans-serif;
+      ">ChatGPT</button>
       <button data-ai-action="copy" style="
         display:inline-flex;align-items:center;justify-content:center;gap:6px;
         padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
@@ -37449,6 +37734,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
         background:transparent;color:#A1A1AA;font:600 14px system-ui,-apple-system,sans-serif;
       ">\u2715</button>
     </div>
+    <div style="padding:0 14px 12px;background:#11151A;font-size:11px;color:#8A8F98">${escapeHtml(CLAUDE_CODE_HINT)}</div>
   `);
     overlay.appendChild(card);
     const host2 = document.getElementById(MODAL_ID) || document.body;
@@ -37467,7 +37753,13 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       var _a3;
       const target = e2.target;
       const action = (_a3 = target.closest("[data-ai-action]")) == null ? void 0 : _a3.getAttribute("data-ai-action");
-      if (action === "claude") {
+      if (action === "claude-code") {
+        openInClaudeCode(prompt);
+        close();
+      } else if (action === "claude-app") {
+        openInClaudeApp(prompt);
+        close();
+      } else if (action === "claude") {
         openInClaude(prompt);
         close();
       } else if (action === "chatgpt") {
@@ -38461,7 +38753,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       _s = null;
       _tool = "pen";
       _color = ANNOT_COLORS[0].value;
-      _fade = false;
+      _fade = true;
       ERASE_HIT_WIDTH = 16;
     }
   });
@@ -41757,6 +42049,30 @@ Response: ${match.response.slice(0, 160)}` : "";
     showAuditPanel: () => showAuditPanel,
     toggleAuditPanel: () => toggleAuditPanel
   });
+  function lockFrom(p, afterThisScan) {
+    if (p.signedIn || p.remaining == null) return false;
+    if (!p.allowed) return true;
+    if (p.remaining === 0) return false;
+    return afterThisScan ? p.remaining - 1 <= 0 : false;
+  }
+  function syncLock() {
+    const panel = document.getElementById(PANEL_ID2);
+    if (!panel) return;
+    panel.querySelectorAll('[data-tb-au="export"], [data-tb-au="copy-ai"], [data-tb-au="open-claude"], [data-tb-au="fix-ai"]').forEach((b) => {
+      if (_locked) {
+        b.disabled = true;
+        b.dataset.tbLocked = "true";
+        if (!b.dataset.tbTip) b.dataset.tbTip = b.title;
+        b.title = LOCKED_TIP;
+      } else if (b.dataset.tbLocked === "true") {
+        delete b.dataset.tbLocked;
+        if (b.dataset.tbTip != null) {
+          b.title = b.dataset.tbTip;
+          delete b.dataset.tbTip;
+        }
+      }
+    });
+  }
   function auditPermit() {
     const yes = { allowed: true, signedIn: false, remaining: null };
     if (!isExtensionMode()) return Promise.resolve(yes);
@@ -41774,6 +42090,7 @@ Response: ${match.response.slice(0, 160)}` : "";
   }
   function showGate(saved) {
     _gated = true;
+    _locked = isExtensionMode();
     _showingSaved = !!saved;
     _lastDiff = null;
     _scoreDelta = null;
@@ -41888,6 +42205,14 @@ Response: ${match.response.slice(0, 160)}` : "";
       setLastAuditRun(saved);
       _gated = false;
       _freeLeft = null;
+      void auditPermit().then((p) => {
+        _locked = lockFrom(p, false);
+        syncLock();
+        if (_locked) {
+          const r2 = getLastAuditRun();
+          if (r2) render(r2);
+        }
+      });
       _showingSaved = true;
       _lastDiff = null;
       _scoreDelta = null;
@@ -41906,6 +42231,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       return saved != null ? saved : null;
     }
     _gated = false;
+    _locked = lockFrom(permit, true);
     _freeLeft = !permit.signedIn && permit.remaining != null ? Math.max(0, permit.remaining - 1) : null;
     const previous = saved != null ? saved : getLastAuditRun();
     let run2;
@@ -42021,14 +42347,38 @@ Response: ${match.response.slice(0, 160)}` : "";
       if (label) label.textContent = was;
     }, 2200);
   }
-  async function openClaude(btn) {
+  function toggleClaudeMenu(panel, force) {
+    var _a2;
+    const menu = panel.querySelector("[data-tb-au-menu]");
+    const btn = panel.querySelector('[data-tb-au="open-claude"]');
+    if (!menu || !btn) return;
+    const open = force != null ? force : menu.hidden;
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) {
+      (_a2 = menu.querySelector("button")) == null ? void 0 : _a2.focus();
+      const away = (e2) => {
+        if (e2 instanceof KeyboardEvent && e2.key !== "Escape") return;
+        if (e2 instanceof MouseEvent && (menu.contains(e2.target) || btn.contains(e2.target))) return;
+        toggleClaudeMenu(panel, false);
+        if (e2 instanceof KeyboardEvent) btn.focus();
+        document.removeEventListener("mousedown", away, true);
+        document.removeEventListener("keydown", away, true);
+      };
+      document.addEventListener("mousedown", away, true);
+      document.addEventListener("keydown", away, true);
+    }
+  }
+  async function openClaude(btn, where = "claude-web") {
     const run2 = getLastAuditRun();
     if (!run2 || !btn) return;
     const ids = groups(run2).filter((g) => !_unselected.has(g.key)).flatMap((g) => g.items.map((f2) => f2.id));
     if (!ids.length) return;
     const prompt = buildAuditFixPrompt(run2, ids);
     const ok = await copyText2(prompt);
-    openInClaude(prompt);
+    if (where === "claude-code") openInClaudeCode(prompt);
+    else if (where === "claude-app") openInClaudeApp(prompt);
+    else openInClaude(prompt);
     const label = btn.querySelector(".tb-au-btn-l");
     const was = (label == null ? void 0 : label.textContent) || "";
     if (label) label.textContent = ok ? "Opened \u2014 also copied" : "Opened";
@@ -42115,7 +42465,13 @@ Response: ${match.response.slice(0, 160)}` : "";
       <div class="tb-au-foot-bar">
         <button type="button" class="tb-au-btn" data-tb-au="export" disabled title="Download this audit as a TraceBug report (.html) your coding agent can read with the MCP tools">${ICON.export}<span class="tb-au-btn-l">Export report</span></button>
         <button type="button" class="tb-au-btn" data-tb-au="copy-ai" disabled title="Copy the selected findings as a fix prompt for Claude Code, Cursor or any coding agent (no MCP needed)">${ICON.copy}<span class="tb-au-btn-l">Copy for AI</span></button>
-        <button type="button" class="tb-au-btn" data-tb-au="open-claude" disabled title="Copy the selected findings and open a new Claude chat with them (claude.ai). The prompt is also on your clipboard for Claude Code, Cursor or the Claude desktop app.">${ICON.sparkle}<span class="tb-au-btn-l">Open in Claude</span></button>
+        <button type="button" class="tb-au-btn" data-tb-au="open-claude" disabled aria-haspopup="menu" aria-expanded="false" title="Copy the selected findings and open them in Claude Code, the Claude app or claude.ai">${ICON.sparkle}<span class="tb-au-btn-l">Open in Claude \u25BE</span></button>
+        <div class="tb-au-menu" data-tb-au-menu role="menu" aria-label="Open in Claude" hidden>
+          <button type="button" role="menuitem" class="tb-au-menu-item" data-tb-au="claude-code">Claude Code <span class="tb-au-menu-sub">terminal</span></button>
+          <button type="button" role="menuitem" class="tb-au-menu-item" data-tb-au="claude-app">Claude <span class="tb-au-menu-sub">desktop app</span></button>
+          <button type="button" role="menuitem" class="tb-au-menu-item" data-tb-au="claude-web">Claude <span class="tb-au-menu-sub">web</span></button>
+          <p class="tb-au-menu-hint">${escapeHtml(CLAUDE_CODE_HINT)}</p>
+        </div>
         <button type="button" class="tb-au-btn tb-au-btn-primary" data-tb-au="fix-ai" disabled title="Save the whole audit to your downloads and copy one line for your coding agent, which reads it with the TraceBug MCP server">${ICON.sparkle}<span class="tb-au-btn-l">Fix with AI</span></button>
       </div>
     </div>`);
@@ -42142,8 +42498,11 @@ Response: ${match.response.slice(0, 160)}` : "";
       else if (action === "rerun") void showAuditPanel(root2);
       else if (action === "export") void exportCurrent(actionEl);
       else if (action === "copy-ai") void copyForAi(actionEl);
-      else if (action === "open-claude") void openClaude(actionEl);
-      else if (action === "signin") window.dispatchEvent(new CustomEvent("tracebug-open-signin"));
+      else if (action === "open-claude") toggleClaudeMenu(panel);
+      else if (action === "claude-code" || action === "claude-app" || action === "claude-web") {
+        toggleClaudeMenu(panel, false);
+        void openClaude(panel.querySelector('[data-tb-au="open-claude"]'), action);
+      } else if (action === "signin") window.dispatchEvent(new CustomEvent("tracebug-open-signin"));
       else if (action === "fix-ai") void fixWithAi(actionEl);
       else if (action === "scan") void showAuditPanel(root2, actionEl == null ? void 0 : actionEl.dataset.scan);
       else if (action === "reveal") void revealAndRerun(root2);
@@ -42236,6 +42595,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       b.disabled = busy || (b.dataset.tbAu === "export" || b.dataset.tbAu === "copy-ai" || b.dataset.tbAu === "fix-ai") && !hasRun;
     });
     panel.setAttribute("aria-busy", String(busy));
+    syncLock();
   }
   function markScan() {
     document.querySelectorAll(`#${PANEL_ID2} [data-tb-au="scan"]`).forEach((b) => {
@@ -42296,7 +42656,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     if (_gated) parts.push(gateHtml());
     else if (_freeLeft != null) {
       parts.push(_freeLeft === 0 ? `<div class="tb-au-gate" role="status">${ICON.info}<div><b>That was your last free audit.</b>
-          <div class="tb-au-muted">A free account \u2014 just your email \u2014 keeps Site Audit going. This result stays here either way.</div>
+          <div class="tb-au-muted">A free account (just your email) keeps Site Audit going and unlocks Export, Copy for AI and Fix with AI for this result. It stays here either way.</div>
           <button type="button" class="tb-au-btn tb-au-btn-sm" data-tb-au="signin">Sign in free</button></div></div>` : `<div class="tb-au-free tb-au-muted">${_freeLeft} free audit${_freeLeft === 1 ? "" : "s"} left \xB7 then a free account (just your email) keeps it going</div>`);
     }
     parts.push(scoreHeader(run2, all));
@@ -42409,6 +42769,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     }
     const claude = panel.querySelector('[data-tb-au="open-claude"]');
     if (claude) claude.disabled = n2 === 0;
+    syncLock();
     const count2 = panel.querySelector('[data-tb-au="sel-count"]');
     if (count2) count2.textContent = `${selected.length} selected`;
     const box2 = panel.querySelector('[data-tb-au="select-all"]');
@@ -42719,7 +43080,13 @@ Response: ${match.response.slice(0, 160)}` : "";
     ${P} .tb-au-linkbtn { background: none; border: 0; color: var(--tb-accent, #FF5C6C); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 4px 2px; text-decoration: underline; text-underline-offset: 2px; }
     ${P} button:focus-visible, ${P} a:focus-visible, ${P} summary:focus-visible, ${P} input:focus-visible { outline: 2px solid var(--tb-accent, #FF5C6C) !important; outline-offset: 2px; }
     ${P} .tb-au-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-    ${P} .tb-au-foot-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--tb-border, #252A38); background: var(--tb-bg-primary, #0B0D14); }
+    ${P} .tb-au-foot-bar { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--tb-border, #252A38); background: var(--tb-bg-primary, #0B0D14); }
+    ${P} .tb-au-menu { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 6px); z-index: 5; display: flex; flex-direction: column; gap: 2px; padding: 6px; background: var(--tb-bg-primary, #0B0D14); border: 1px solid var(--tb-border-hover, #333A4D); border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,.35); }
+    ${P} .tb-au-menu[hidden] { display: none; }
+    ${P} .tb-au-menu-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 6px 10px; background: transparent; color: var(--tb-text-primary, #EEF0F5); border: 0; border-radius: 7px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-align: left; }
+    ${P} .tb-au-menu-item:hover, ${P} .tb-au-menu-item:focus-visible { background: var(--tb-bg-secondary, #141823); }
+    ${P} .tb-au-menu-sub { color: var(--tb-text-secondary, #A8AEBE); font-weight: 500; font-size: 12px; }
+    ${P} .tb-au-menu-hint { margin: 4px 10px 2px; color: var(--tb-text-secondary, #A8AEBE); font-size: 11.5px; line-height: 1.4; }
     ${P} .tb-au-foot-bar .tb-au-btn { min-width: 0; }
     ${P} .tb-au-foot-bar .tb-au-btn-l { overflow: hidden; text-overflow: ellipsis; }
     ${P} .tb-au-empty { padding: 36px 16px; text-align: center; color: var(--tb-text-secondary, #A8AEBE); }
@@ -42857,7 +43224,7 @@ Response: ${match.response.slice(0, 160)}` : "";
   `;
     document.head.appendChild(s2);
   }
-  var PANEL_ID2, STYLE_ID5, HIGHLIGHT_ID, DOCK_KEY, TOOLBAR_ID, CATEGORY_LABEL2, SEVERITIES2, SEV_RANK, BAND_LABEL, PRINCIPLE, GROUP_TITLE, svg, ICON, _open2, _root2, _scan, _sev, _cat, _minimized, _lastDiff, _scoreDelta, _showingSaved, _gated, _freeLeft, _expanded, _unselected, _highlightTimer, _highlightRaf, _clock, SNAP, MCP_SETUP_URL, hex, LABEL;
+  var PANEL_ID2, STYLE_ID5, HIGHLIGHT_ID, DOCK_KEY, TOOLBAR_ID, CATEGORY_LABEL2, SEVERITIES2, SEV_RANK, BAND_LABEL, PRINCIPLE, GROUP_TITLE, svg, ICON, _open2, _root2, _scan, _sev, _cat, _minimized, _lastDiff, _scoreDelta, _showingSaved, _gated, _freeLeft, _locked, LOCKED_TIP, _expanded, _unselected, _highlightTimer, _highlightRaf, _clock, SNAP, MCP_SETUP_URL, hex, LABEL;
   var init_audit_panel = __esm({
     "src/ui/audit-panel.ts"() {
       "use strict";
@@ -42943,6 +43310,8 @@ Response: ${match.response.slice(0, 160)}` : "";
       _showingSaved = false;
       _gated = false;
       _freeLeft = null;
+      _locked = false;
+      LOCKED_TIP = "Sign in free (just your email) to export this audit or send it to your AI agent";
       _expanded = /* @__PURE__ */ new Set();
       _unselected = /* @__PURE__ */ new Set();
       _highlightTimer = null;
@@ -43119,10 +43488,10 @@ Response: ${match.response.slice(0, 160)}` : "";
     auditBtn.setAttribute("aria-pressed", "false");
     toolbar.appendChild(auditBtn);
     toolbar.appendChild(_createToolbarBtn(
-      "Saved tickets (and your last unsaved one)",
+      usesTicketStore() ? "Saved tickets: open Home" : "Saved tickets (and your last unsaved one)",
       `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
       () => {
-        _showOfflineTicketList(root2);
+        _openSavedTickets(root2);
       },
       "tracebug-toolbar-tickets-btn"
     ));
@@ -43237,7 +43606,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     const storageWarningHandler = (e2) => {
       const detail = e2.detail;
       if (!(detail == null ? void 0 : detail.message)) return;
-      showActionToast(`\u26A0 ${detail.message}`, "Manage tickets", () => _showOfflineTicketList(root2), root2);
+      showActionToast(`\u26A0 ${detail.message}`, "Manage tickets", () => _openSavedTickets(root2), root2);
     };
     window.addEventListener("tracebug:storage-warning", storageWarningHandler);
     return () => {
@@ -43603,6 +43972,33 @@ Response: ${match.response.slice(0, 160)}` : "";
   function _savedTicketCount() {
     if (!usesTicketStore()) return getAllSessions().filter((s2) => s2.saved).length;
     return _savedTicketCards().length;
+  }
+  function _openSavedTickets(root2) {
+    if (!usesTicketStore()) {
+      _showOfflineTicketList(root2);
+      return;
+    }
+    if (_openingHome) return;
+    _openingHome = true;
+    void (async () => {
+      let home = false;
+      try {
+        const mig = await migrateSavedTicketsToStore();
+        if (!mig.kept && !mig.stopped) {
+          const res = await listStoredTickets();
+          _ticketStoreUnreachable = !res.ok;
+          home = res.ok;
+        } else {
+          _ticketStoreUnreachable = mig.stopped === "transport" || mig.stopped === "unavailable";
+        }
+      } catch (e2) {
+        _ticketStoreUnreachable = true;
+      }
+      if (home) window.dispatchEvent(new CustomEvent("tracebug-open-home"));
+      else _showOfflineTicketList(root2, { storeLoaded: true });
+    })().finally(() => {
+      _openingHome = false;
+    });
   }
   function _showOfflineTicketList(root2, opts) {
     const existing = root2.querySelector('[data-tracebug="offline-tickets-pop"]');
@@ -44097,7 +44493,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       _panelEl.style.right = _panelOpen ? "0" : "-480px";
     }
   }
-  var TOOLBAR_ID2, SETTINGS_ID, DRAG_POS_KEY, TOOLBAR_BASE_STYLE_ID, TOOLBAR_POS_STYLE_ID, _onSessionStart, _onSessionEnd, _onNewCapture, _panelEl, _panelOpen, _toolbar, _position, _isMobile, _fabExpanded, _isTracking, _trackBtn, _ticketListLoading, _ticketStoreUnreachable;
+  var TOOLBAR_ID2, SETTINGS_ID, DRAG_POS_KEY, TOOLBAR_BASE_STYLE_ID, TOOLBAR_POS_STYLE_ID, _onSessionStart, _onSessionEnd, _onNewCapture, _panelEl, _panelOpen, _toolbar, _position, _isMobile, _fabExpanded, _isTracking, _trackBtn, _ticketListLoading, _ticketStoreUnreachable, _openingHome;
   var init_compact_toolbar = __esm({
     "src/compact-toolbar.ts"() {
       "use strict";
@@ -44136,6 +44532,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       _trackBtn = null;
       _ticketListLoading = false;
       _ticketStoreUnreachable = false;
+      _openingHome = false;
     }
   });
 
@@ -46908,6 +47305,55 @@ First element: \`${exampleSnippet}\``,
   init_repro_generator();
   init_dashboard();
   init_collectors();
+
+  // src/early-capture.ts
+  init_cloud_upload();
+  init_url_hygiene();
+  init_collectors();
+  var TYPES = /* @__PURE__ */ new Set(["console_error", "console_warn", "error", "unhandled_rejection"]);
+  function takeEarlyBuffer(win = window) {
+    var _a2;
+    let state;
+    try {
+      state = win.__tbEarly;
+    } catch (e2) {
+    }
+    if (!state || !Array.isArray(state.buf)) return { entries: [], capped: false };
+    try {
+      (_a2 = state.stop) == null ? void 0 : _a2.call(state);
+    } catch (e2) {
+    }
+    const entries = state.buf.splice(0);
+    try {
+      delete win.__tbEarly;
+    } catch (e2) {
+    }
+    return { entries, capped: !!state.capped };
+  }
+  function drainEarlyCapture(emit, win = window) {
+    const { entries } = takeEarlyBuffer(win);
+    let n2 = 0;
+    for (const e2 of entries) {
+      if (!e2 || !TYPES.has(e2.type) || typeof e2.message !== "string") continue;
+      const error = {
+        message: sanitizeTokenShapes(capMessage(e2.message))
+      };
+      if (typeof e2.stack === "string" && e2.stack) error.stack = sanitizeTokenShapes(capMessage(e2.stack));
+      if (e2.type === "error") {
+        if (typeof e2.source === "string") error.source = redactUrl(e2.source);
+        if (typeof e2.line === "number") error.line = e2.line;
+        if (typeof e2.column === "number") error.column = e2.column;
+      }
+      try {
+        emit(e2.type, { error, early: true, _ts: typeof e2.ts === "number" ? e2.ts : Date.now() });
+        n2++;
+      } catch (e3) {
+      }
+    }
+    return n2;
+  }
+
+  // src/index.ts
   init_custom_redaction();
   init_ext_transport();
   init_capture_ownership();
@@ -48063,6 +48509,10 @@ First element: \`${exampleSnippet}\``,
       setStartedHandler(() => this._handleRecordingStarted());
       if (!this.config.enableDashboard) return;
       const restoredSessionId = this.sessionId;
+      if (restoredSessionId && this.recording) {
+        if (this._emit) drainEarlyCapture(this._emit);
+        this._attachConsoleCollectors();
+      }
       restoreFromOffscreenIfActive().then((wasActive) => {
         if (wasActive) {
           this._remountRecordingHud();
@@ -48073,6 +48523,7 @@ First element: \`${exampleSnippet}\``,
             this.sessionId = null;
             this.recording = false;
             updateRecordingState(false);
+            this._detachConsoleCollectors();
             restoreLastRecordingFromOffscreen().then((rec) => {
               if (rec) this._handleAutoStop(rec);
             }).catch(() => {

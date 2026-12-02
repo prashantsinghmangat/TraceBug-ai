@@ -259,6 +259,59 @@ export function openInClaude(prompt: string): void {
   }
 }
 
+// ── Desktop apps (owner, 2026-12-01: open the app like Jam, not a website) ──
+// Documented links; both prefill the prompt for the user to review and send:
+//   Claude Code (terminal): claude-cli://open?q=...  max 5,000 characters
+//     https://code.claude.com/docs/en/deep-links . Works once the user has sent a
+//     message in an interactive `claude` session (that registers the handler).
+//   Claude desktop app:      claude://claude.ai/new?q=...  about 14,000 characters
+//     https://support.claude.com/en/articles/14729294
+// A page can't tell whether an app is installed: the browser asks to open it,
+// or nothing happens. So every menu also offers the web and Copy options.
+export const CLAUDE_CODE_PROMPT_MAX = 5000;
+export const CLAUDE_APP_PROMPT_MAX = 14000;
+/** What a too-long prompt becomes; the full text goes to the clipboard. */
+export const PASTE_PROMPT = "A TraceBug bug report is on your clipboard. Paste it here, then find the root cause in this codebase and propose a fix.";
+/** Shown once next to the Claude Code choice. */
+export const CLAUDE_CODE_HINT = "Nothing opens? Run claude once and send any message: that sets up the link.";
+
+function launchApp(url: string): void {
+  if (typeof document === "undefined") return;
+  const a = document.createElement("a");
+  a.href = url;
+  a.rel = "noopener";
+  a.style.display = "none";
+  (document.body || document.documentElement).appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/** The prompt to send, or PASTE_PROMPT when it is too long for the link. */
+export function fitPrompt(prompt: string, max: number): { q: string; fits: boolean } {
+  return prompt.length <= max ? { q: prompt, fits: true } : { q: PASTE_PROMPT, fits: false };
+}
+
+export function claudeCodeUrl(prompt: string): string {
+  return `claude-cli://open?q=${encodeURIComponent(fitPrompt(prompt, CLAUDE_CODE_PROMPT_MAX).q)}`;
+}
+
+export function claudeAppUrl(prompt: string): string {
+  return `claude://claude.ai/new?q=${encodeURIComponent(fitPrompt(prompt, CLAUDE_APP_PROMPT_MAX).q)}`;
+}
+
+/** Open Claude Code in a terminal with the prompt filled in. Returns whether
+ *  the whole prompt fit (if not, the caller copies it to the clipboard first). */
+export function openInClaudeCode(prompt: string): boolean {
+  launchApp(claudeCodeUrl(prompt));
+  return prompt.length <= CLAUDE_CODE_PROMPT_MAX;
+}
+
+/** Open the Claude desktop app on a new chat with the prompt filled in. */
+export function openInClaudeApp(prompt: string): boolean {
+  launchApp(claudeAppUrl(prompt));
+  return prompt.length <= CLAUDE_APP_PROMPT_MAX;
+}
+
 export function openInChatGPT(prompt: string): void {
   if (typeof window === "undefined") return;
   if (prompt.length <= URL_PREFILL_LIMIT) {

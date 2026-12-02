@@ -56,7 +56,27 @@ export function getSessionVideo(session: StoredSession | null | undefined): Vide
   if (!session) return null;
   const v = getLastVideoRecording();
   if (!v) return null;
+  if (session.attachedVideoAt && session.attachedVideoAt === v.startedAt) return v;
   return v.startedAt >= (session.createdAt || 0) - VIDEO_SESSION_GRACE_MS ? v : null;
+}
+
+/**
+ * The last recording when it is NOT this ticket's (it started before this
+ * capture), so the ticket can say so instead of hiding it. null when it is
+ * this ticket's, or when the capture it belongs to was already saved as a
+ * ticket (it went with that one). `others`: this page's other sessions.
+ */
+export function getUnattachedVideo(
+  session: StoredSession | null | undefined, others: readonly StoredSession[] = [],
+): VideoRecording | null {
+  const v = getLastVideoRecording();
+  if (!v || !v.sizeBytes || !session || getSessionVideo(session)) return null;
+  const owner = others
+    .filter((s) => s.sessionId !== session.sessionId && v.startedAt >= (s.createdAt || 0) - VIDEO_SESSION_GRACE_MS)
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+  if (owner && (owner.saved || owner.inStore || owner.attachedVideoAt === v.startedAt)) return null;
+  if (others.some((s) => s.sessionId !== session.sessionId && s.attachedVideoAt === v.startedAt && (s.saved || s.inStore))) return null;
+  return v;
 }
 
 /**

@@ -11,14 +11,26 @@ All notable changes to TraceBug are documented here.
 ### Added
 
 - **Home: every saved ticket in one place** (extension). The popup's new Home
-  button, or **See all in Home** in a page's Saved Tickets list, opens a page with every ticket saved in this
-  browser, from every site: filter by site and date, search title, site, page URL or error, open a ticket to see its
+  button, or the toolbar's **Saved tickets** button, opens a page with every ticket saved in this
+  browser, from every site, and **Save Ticket** opens the ticket you just saved there in a new tab. A ticket's
+  **screen recording is saved with it** and plays in Home (and rides in Home's Export); a recording over 50 MB gets
+  an offer to trim it first, never a limit. Each card shows a picture (the first screenshot, or a frame of the
+  video) with badges for how many screenshots it has and how long its video is; click anywhere on a card to open
+  it. Give each ticket a **status** (Open, In progress, Dev done, QA ready, UAT ready, Closed), shown on its card
+  and filterable. A ticket's description reads as formatted text, with **Edit markdown** to change it. Buttons
+  use icons (Export, Delete, Open site; the agents' own marks in the Agent tab). The ticket on the page has a Home
+  button, and drawing during a recording fades after 3 seconds by default (switch it off on the toolbar).
+  **Back up and restore:** Usage writes every ticket (with videos, if you like) to one file and restores it, here or
+  in another browser; a restore never deletes or replaces a newer copy. Captures also has a count per status that
+  filters, sorting, **bulk actions** (tick cards to set their status, export or delete them together), a "Seen in N
+  tickets" badge for the same error filed more than once, **Rename**, .md and AI report exports, and a clean-up of
+  closed tickets nobody has touched in 30 days: filter by site and date, search title, site, page URL or error, open a ticket to see its
   steps, screenshots and environment, export it as an .html replay, or delete it. Nothing leaves the browser.
   A ticket opens in tabs: **Info**, **Console** (filter to errors or warnings), **Network** (filter to failures),
   **Actions** and **Agent**, which gives the one-time MCP setup line for Claude Code, Cursor, VS Code, Codex or
   Windsurf, exports the report and copies a prompt that names it. **Copy for agent** copies the whole report as
-  text, and **Create GitHub issue** files it through the same confirm window as the ticket; the issue's number then
-  shows on the ticket and its card.
+  text, and **Create GitHub issue** opens the Create panel right on Home (Firefox: TraceBug's Create window); the
+  issue's number then shows on the ticket and its card.
   Home also has **Site Audits** (a summary of each audit run in this browser: site, page, score per category,
   problem counts, plus how many free audits are left; no page content is kept), **Connections** (your issue
   trackers, and a setup card for each coding agent), **Usage** (storage used and room left for tickets) and
@@ -40,7 +52,34 @@ All notable changes to TraceBug are documented here.
   boxes (`left: 40px = 16px padding (.profile) + 24px padding (.card)`) and an element cut off by an
   `overflow: hidden` ancestor. They travel with the element into the ticket, the issue, the export and MCP.
 
+### Changed (Site Audit and AI agents)
+
+- **Open the AI agent's app.** Open in Claude (Site Audit), the ticket's AI prompt and Home's new **Send to agent**
+  menu offer **Claude Code** (opens it in a terminal with the prompt filled in), the **Claude desktop app**, Claude
+  on the web, ChatGPT, and Copy. From Home, Claude Code also gets the report saved to Downloads and a prompt naming
+  it. Your browser asks before opening an app; Claude Code links work once you've sent a message in `claude`.
+- **Out of free audits:** the result stays on screen, but Export report, Copy for AI, Open in Claude and Fix with
+  AI need the free account (just your email). Bug capture and its exports never do.
+- **After signing in** you land on Home's Account page.
+- **Home uses the whole window,** with a fixed sidebar, one row of filters, and status counts next to Select all;
+  a ticket's status, site and date share one line.
+
 ### Fixed
+
+- **Exports of image-heavy pages are a fraction of the size.** The replay stored each page image as a lossless
+  PNG at full size; a shop page exported at 37 MB. Images are now stored as WebP (2.1 MB for the same page).
+- **Console errors keep being recorded when the page swaps `console.error`.** Some ad and consent scripts put
+  back the browser's own `console.error` mid-capture, and every later error went missing. After a page change
+  mid-capture, console capture now restarts as soon as TraceBug is back on the page, not seconds later.
+- **Errors a page logs while it loads, mid-capture, reach the ticket.** After a page change TraceBug only came back
+  once the whole page had loaded, ads and images included, so errors from the page's own startup were lost. A small
+  buffer now goes into the page as soon as it starts loading and hands its errors to TraceBug when it arrives,
+  in the right place on the timeline. A script in the page's `<head>` can still run before it.
+- **A recording no longer disappears from the ticket.** A recording that started before the ticket's capture (the
+  page changed, or a new capture began, mid-recording) used to be hidden without a word. The ticket now says a
+  recording isn't attached and offers **Attach to this ticket** or **Download it**.
+- **Exported reports with no video or screenshot** (a Site Audit, say) no longer show an empty "No screenshots
+  captured" box; the tabs get that room.
 
 - **Saved tickets past the 20th no longer disappear.** Starting a new capture kept only the 20 newest saved
   tickets, so saving a 21st silently deleted the oldest. Every saved ticket is now kept until you delete it.
@@ -54,7 +93,7 @@ All notable changes to TraceBug are documented here.
 - **Extension: saved tickets move to TraceBug's own storage.** A ticket saved
   from the extension is stored by the extension, not in the website's storage: the site can no longer read it,
   and it no longer shares the site's ~5 MB. "Saved" still appears only after the save is checked. If the
-  extension can't be reached, the ticket is saved on the page as before. Tickets saved earlier move into
+  extension can't be reached, the ticket is saved on the page as before (without its video). Tickets saved earlier move into
   TraceBug's storage the next time you open that site; a ticket that can't be moved stays saved on the page and
   still shows in the list. The npm SDK is unchanged.
 

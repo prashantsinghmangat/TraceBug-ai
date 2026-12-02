@@ -292,3 +292,155 @@ describe("worker: Site Audits log (Phase 5)", () => {
     expect((await send({ type: "tb:audits:list" }, extPage("home.html"))).audits).toHaveLength(49);
   });
 });
+
+describe("ticket store: recordings saved with tickets (owner, 2026-12-01)", () => {
+  let M: any;
+  let store: any;
+  const piece = (s: string) => Buffer.from(s).toString("base64");
+  const put = (origin: string, extra: Record<string, unknown>) => store.putVideo(origin, {
+    id: "v1", mimeType: "video/webm", sizeBytes: 12, durationMs: 3000, ...extra,
+  });
+  beforeEach(async () => {
+    M = loadStoreModule();
+    store = M.createTicketStore(M.memoryBackend(), () => 1000);
+    await store.save(A, ticket("v1"));
+  });
+
+  it("stores pieces and claims a video only after the last one checks out", async () => {
+    const r0 = await put(A, { i: 0, total: 2, data: piece("abc") });
+    expect(r0).toMatchObject({ ok: true, done: false });
+    expect((await store.list(null)).tickets[0].video).toBeUndefined();
+    const r1 = await put(A, { i: 1, total: 2, data: piece("def") });
+    expect(r1).toMatchObject({ ok: true, done: true });
+    expect(r1.meta.video).toMatchObject({ mimeType: "video/webm", sizeBytes: 12, durationMs: 3000, pieces: 2 });
+    expect((await store.getVideo("v1", 1, null))).toMatchObject({ ok: true, data: piece("def"), pieces: 2 });
+    const usage = await store.usage(null);
+    expect(usage).toMatchObject({ videos: 1, videoBytes: 12 });
+  });
+
+  it("refuses a missing piece, another site, bad data and a non-video type", async () => {
+    await put(A, { i: 0, total: 3, data: piece("abc") });
+    expect((await put(A, { i: 2, total: 3, data: piece("ghi") })).code).toBe("unverified");
+    expect((await put(B, { i: 0, total: 1, data: piece("abc") })).code).toBe("not_found");
+    expect((await put(A, { i: 0, total: 1, data: "not base64!" })).code).toBe("bad_video");
+    expect((await put(A, { i: 0, total: 1, data: piece("abc"), mimeType: "text/html" })).code).toBe("bad_video");
+    expect((await put(A, { i: 5, total: 2, data: piece("abc") })).code).toBe("bad_video");
+    expect((await store.putVideo(A, { id: "nope", i: 0, total: 1, data: piece("abc"), mimeType: "video/webm" })).code).toBe("not_found");
+  });
+
+  it("a new recording replaces the old one; a re-save keeps it; delete removes it", async () => {
+    await put(A, { i: 0, total: 1, data: piece("old") });
+    await put(A, { i: 0, total: 1, data: piece("new"), sizeBytes: 3 });
+    expect((await store.getVideo("v1", 0, null)).data).toBe(piece("new"));
+    await store.save(A, ticket("v1", { updatedAt: 9 }));
+    expect((await store.list(null)).tickets[0].video).toMatchObject({ pieces: 1, sizeBytes: 3 });
+    expect((await store.getVideo("v1", 0, B)).code).toBe("not_found");
+    await store.remove("v1", null);
+    expect((await store.getVideo("v1", 0, null)).ok).toBe(false);
+  });
+});
+
+describe("card picture (owner, 2026-12-01)", () => {
+  it("uses the first screenshot, or the video's poster when there is none", async () => {
+    const M = loadStoreModule();
+    const store = M.createTicketStore(M.memoryBackend(), () => 1000);
+    await store.save(A, ticket("s1"));
+    await store.save(A, ticket("p1", { screenshots: [], videoPoster: "data:image/jpeg;base64,AAAA" }));
+    await store.save(A, ticket("n1", { screenshots: [], videoPoster: "javascript:alert(1)" }));
+    const byId = Object.fromEntries((await store.list(null)).tickets.map((m: any) => [m.id, m.thumbnail]));
+    expect(byId.s1).toBe("data:image/png;base64,AAAA");
+    expect(byId.p1).toBe("data:image/jpeg;base64,AAAA");
+    expect(byId.n1).toBe("");
+  });
+});
+
+describe("ticket status (owner, 2026-12-01)", () => {
+  it("is set from Home only, kept on re-save, and refuses unknown values", async () => {
+    const M = loadStoreModule();
+    const store = M.createTicketStore(M.memoryBackend(), () => 1000);
+    await store.save(A, ticket("t1"));
+    expect((await store.setStatus("t1", "qa_ready", null))).toMatchObject({ ok: true, meta: { status: "qa_ready" } });
+    expect((await store.setStatus("t1", "shipped", null)).code).toBe("bad_status");
+    expect((await store.setStatus("nope", "closed", null)).code).toBe("not_found");
+    expect((await store.setStatus("t1", "closed", B)).code).toBe("not_found");
+    await store.save(A, ticket("t1", { updatedAt: 7 }));
+    expect((await store.list(null)).tickets[0].status).toBe("qa_ready");
+  });
+});
+
+describe("worker: status is for extension pages", () => {
+  it("a page can't set it; Home can", async () => {
+    const mock = createChromeMock();
+    const sb: any = loadBackground(mock);
+    sb.TBTicketStore.idbBackend = sb.TBTicketStore.memoryBackend;
+    const send = (message: any, sender: any) => new Promise<any>((resolve) => mock.chrome.runtime.onMessage.emit(message, { id: mock.chrome.runtime.id, ...sender }, resolve));
+    const page = { tab: { id: 3 }, frameId: 0, origin: A, url: `${A}/x` };
+    const home = { tab: { id: 9 }, frameId: 0, url: `${mock.chrome.runtime.getURL("")}home.html` };
+    await send({ type: "tb:tickets:save", data: { ticket: ticket("t1") } }, page);
+    expect((await send({ type: "tb:tickets:set-status", data: { id: "t1", status: "closed" } }, page)).code).toBe("rejected");
+    expect((await send({ type: "tb:tickets:set-status", data: { id: "t1", status: "closed" } }, home)).ok).toBe(true);
+  });
+});
+
+describe("description edited in Home (owner, 2026-12-01)", () => {
+  it("replaces the text, verified, Home only", async () => {
+    const M = loadStoreModule();
+    const store = M.createTicketStore(M.memoryBackend(), () => 5000);
+    await store.save(A, ticket("d1"));
+    const r = await store.setDescription("d1", "**Steps**\n1. Click Pay", null);
+    expect(r).toMatchObject({ ok: true, ticket: { description: "**Steps**\n1. Click Pay", updatedAt: 5000 } });
+    expect((await store.setDescription("d1", "x".repeat(20001), null)).code).toBe("bad_text");
+    expect((await store.setDescription("d1", "hi", B)).code).toBe("not_found");
+    const mock = createChromeMock();
+    const sb: any = loadBackground(mock);
+    sb.TBTicketStore.idbBackend = sb.TBTicketStore.memoryBackend;
+    const send = (message: any, sender: any) => new Promise<any>((resolve) => mock.chrome.runtime.onMessage.emit(message, { id: mock.chrome.runtime.id, ...sender }, resolve));
+    const page = { tab: { id: 3 }, frameId: 0, origin: A, url: `${A}/x` };
+    await send({ type: "tb:tickets:save", data: { ticket: ticket("d2") } }, page);
+    expect((await send({ type: "tb:tickets:set-description", data: { id: "d2", description: "hack" } }, page)).code).toBe("rejected");
+  });
+});
+
+describe("restore from a backup (owner, 2026-12-01)", () => {
+  it("restores, keeps a newer copy, refuses another site's id, and applies status and issue", async () => {
+    const M = loadStoreModule();
+    const store = M.createTicketStore(M.memoryBackend(), () => 1000);
+    const r1 = await store.importTicket(A, ticket("r1", { updatedAt: 10 }), { status: "qa_ready", issue: { url: "https://github.com/o/r/issues/4", ref: "#4" } });
+    expect(r1).toMatchObject({ ok: true, imported: true, meta: { status: "qa_ready", issue: { ref: "#4" } } });
+    expect(await store.importTicket(A, ticket("r1", { updatedAt: 5 }))).toMatchObject({ ok: true, kept: true });
+    expect((await store.importTicket(B, ticket("r1", { updatedAt: 99 }))).code).toBe("conflict");
+    expect((await store.importTicket("javascript:x", ticket("r2"))).code).toBe("bad_origin");
+    expect((await store.list(null)).tickets.map((m: any) => m.id)).toEqual(["r1"]);
+  });
+
+  it("a page can't import; Home can, and its video goes to the ticket's own site", async () => {
+    const mock = createChromeMock();
+    const sb: any = loadBackground(mock);
+    sb.TBTicketStore.idbBackend = sb.TBTicketStore.memoryBackend;
+    const send = (message: any, sender: any) => new Promise<any>((resolve) => mock.chrome.runtime.onMessage.emit(message, { id: mock.chrome.runtime.id, ...sender }, resolve));
+    const page = { tab: { id: 3 }, frameId: 0, origin: A, url: `${A}/x` };
+    const home = { tab: { id: 9 }, frameId: 0, url: `${mock.chrome.runtime.getURL("")}home.html` };
+    expect((await send({ type: "tb:tickets:import", data: { origin: A, ticket: ticket("i1") } }, page)).code).toBe("rejected");
+    expect((await send({ type: "tb:tickets:import", data: { origin: A, ticket: ticket("i1") } }, home)).imported).toBe(true);
+    const v = await send({ type: "tb:tickets:video-import", data: { id: "i1", i: 0, total: 1, data: "QUJD", mimeType: "video/webm", sizeBytes: 3 } }, home);
+    expect(v).toMatchObject({ ok: true, done: true });
+    expect((await send({ type: "tb:tickets:video-import", data: { id: "i1", i: 0, total: 1, data: "QUJD", mimeType: "video/webm" } }, page)).code).toBe("rejected");
+  });
+});
+
+describe("rename in Home (owner, 2026-12-01)", () => {
+  it("renames, verified; a page can't", async () => {
+    const M = loadStoreModule();
+    const store = M.createTicketStore(M.memoryBackend(), () => 7000);
+    await store.save(A, ticket("n1"));
+    expect(await store.setTitle("n1", "  Checkout total is wrong  ", null)).toMatchObject({ ok: true, meta: { title: "Checkout total is wrong", updatedAt: 7000 } });
+    expect((await store.setTitle("n1", "x".repeat(301), null)).code).toBe("bad_text");
+    const mock = createChromeMock();
+    const sb: any = loadBackground(mock);
+    sb.TBTicketStore.idbBackend = sb.TBTicketStore.memoryBackend;
+    const send = (message: any, sender: any) => new Promise<any>((resolve) => mock.chrome.runtime.onMessage.emit(message, { id: mock.chrome.runtime.id, ...sender }, resolve));
+    const page = { tab: { id: 3 }, frameId: 0, origin: A, url: `${A}/x` };
+    await send({ type: "tb:tickets:save", data: { ticket: ticket("n2") } }, page);
+    expect((await send({ type: "tb:tickets:set-title", data: { id: "n2", title: "x" } }, page)).code).toBe("rejected");
+  });
+});

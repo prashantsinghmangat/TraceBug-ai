@@ -597,6 +597,17 @@ export function setSessionPriority(sessionId: string, priority: BugPriority): vo
   scheduleFlush();
 }
 
+// ── Attach an earlier recording to this ticket (owner, 2026-12-01) ───────
+
+export function setSessionAttachedVideo(sessionId: string, startedAt: number): void {
+  const sessions = getCachedSessions();
+  const session = sessions.find((s) => s.sessionId === sessionId);
+  if (!session) return;
+  session.attachedVideoAt = startedAt;
+  session.updatedAt = Date.now();
+  scheduleFlush();
+}
+
 // ── Mark session as explicitly saved by the user ─────────────────────────
 
 export function markSessionSaved(sessionId: string): boolean {

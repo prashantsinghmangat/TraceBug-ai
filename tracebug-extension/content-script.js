@@ -339,8 +339,11 @@ window.addEventListener("tracebug-open-mic-settings", () => safeRun(() => {
 // ── Open Home (ADR 011) ─────────────────────────────────────────────────────
 // The Saved Tickets popover's "See all in Home". Pages can't open extension
 // pages, so the worker opens it.
-window.addEventListener("tracebug-open-home", () => safeRun(() => {
-  safeSendMessage({ type: "TB_OPEN_HOME" }, function () {});
+window.addEventListener("tracebug-open-home", (e) => safeRun(() => {
+  // Optional: the saved ticket to open ("#capture/<id>"), a string from the
+  // page. The worker checks its shape; anything else opens Home's list.
+  const hash = e && typeof e.detail === "string" ? e.detail.slice(0, 500) : "";
+  safeSendMessage({ type: "TB_OPEN_HOME", hash }, function () {});
 }));
 
 // ── Listen for SDK requesting a screenshot (toolbar camera button) ──────────
@@ -489,7 +492,7 @@ const REC_RPC_TYPES = new Set([
 // tagged with this page's origin by the worker; a page can only add to it.
 const TICKET_RPC_TYPES = new Set([
   "tb:tickets:save", "tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage",
-  "tb:audits:record",
+  "tb:audits:record", "tb:tickets:video-put",
 ]);
 
 function relayTicketRequest(id, type, data) {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { collectConsoleWarnings, collectConsoleInfo, collectConsoleLogs, formatConsoleArgs, capMessage, CONSOLE_MSG_MAX } from '../src/collectors';
+import { collectConsoleErrors, collectConsoleWarnings, collectConsoleInfo, collectConsoleLogs, formatConsoleArgs, capMessage, CONSOLE_MSG_MAX } from '../src/collectors';
 import type { EventType } from '../src/types';
 
 type Emitted = { type: EventType; data: Record<string, unknown> };
@@ -112,5 +112,57 @@ describe('formatConsoleArgs / capMessage', () => {
     const err = new TypeError("Cannot read properties of undefined (reading 'discount')");
     expect(formatConsoleArgs([err])).toBe("TypeError: Cannot read properties of undefined (reading 'discount')");
     expect(formatConsoleArgs(['Coupon failed:', err])).toBe("Coupon failed: TypeError: Cannot read properties of undefined (reading 'discount')");
+  });
+});
+
+// Real-site pass (2026-12): an ad script put the native console.error back
+// seconds into a capture, and every later error went unrecorded.
+describe('console hook survives the page replacing the method', () => {
+  function start() {
+    const real = console.error;
+    const pageCalls: string[] = [];
+    console.error = () => {};
+    const emitted: string[] = [];
+    const stop = collectConsoleErrors((_t: EventType, d: any) => { emitted.push(d.error.message); });
+    return { real, pageCalls, emitted, stop };
+  }
+
+  it('keeps recording after the page assigns its own console.error, and still calls it', () => {
+    const { real, pageCalls, emitted, stop } = start();
+    try {
+      console.error = (...a: unknown[]) => { pageCalls.push(String(a[0])); };
+      console.error('after the swap');
+    } finally { stop(); }
+    const left = console.error;
+    console.error = real;
+    expect(emitted).toEqual(['after the swap']);
+    expect(pageCalls).toEqual(['after the swap']);
+    // Stopping puts back what the page last assigned, not the pre-capture one.
+    expect(left).not.toBe(real);
+    left('after stop');
+    expect(pageCalls).toEqual(['after the swap', 'after stop']);
+  });
+
+  it('does not loop when the page wraps the method it read', () => {
+    const { real, pageCalls, emitted, stop } = start();
+    try {
+      const prev = console.error;
+      console.error = (...a: unknown[]) => { pageCalls.push('page'); prev(...a); };
+      console.error('wrapped');
+    } finally { stop(); console.error = real; }
+    expect(emitted).toEqual(['wrapped']);
+    expect(pageCalls).toEqual(['page']);
+  });
+
+  it('records once per call for warn/info/log too', () => {
+    const real = console.warn;
+    console.warn = () => {};
+    const emitted: string[] = [];
+    const stop = collectConsoleWarnings((_t: EventType, d: any) => { emitted.push(d.error.message); });
+    try {
+      console.warn = () => {};
+      console.warn('w1');
+    } finally { stop(); console.warn = real; }
+    expect(emitted).toEqual(['w1']);
   });
 });

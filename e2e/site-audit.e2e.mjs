@@ -262,8 +262,11 @@ try {
         rows: panel ? panel.querySelectorAll(".tb-vau-row").length : 0,
         cats: panel ? panel.querySelectorAll(".tb-vau-cat").length : 0,
         metrics: panel?.querySelector(".tb-vau-m")?.textContent || "",
+        noMedia: document.documentElement.getAttribute("data-no-media") === "1",
+        emptyShown: (() => { const e = document.getElementById("preview-wrap"); return !!e && getComputedStyle(e).display !== "none"; })(),
       };
     });
+    check("viewer: no empty replay box when there's no video or screenshot; the tabs get the room", v.noMedia && !v.emptyShown, short({ noMedia: v.noMedia, emptyShown: v.emptyShown }));
     check("viewer: opens on the Audit tab", v.visible && v.active, short(v));
     check("viewer: one row per finding, one card per category", v.rows === after.findings.length && v.cats === after.categories.length, short(v));
     check("viewer: performance card shows LCP", /LCP \d/.test(v.metrics), v.metrics);

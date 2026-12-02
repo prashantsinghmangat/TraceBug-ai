@@ -1212,7 +1212,7 @@ const WHATS_NEW = {
   "2.0.0": {
     label: "New in 2.0.0",
     lines: [
-      "Home: every ticket you saved, from every site, in one place (the house icon above)",
+      "Home: every ticket you saved, with its recording, from every site (the house icon above)",
       "Open a ticket for its console, network and actions, or hand it to your AI agent",
       "Create GitHub issues from Home, and Inspect names the React component and file",
     ],

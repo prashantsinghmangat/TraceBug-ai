@@ -13,20 +13,22 @@
 //   • Delete (two clicks) removes the ticket from Home and the store
 //   • a ticket saved while Home is open shows when Home is looked at again
 //   • ticket text is shown as text, never run as HTML
-//   • "See all in Home" in the page's popover and the popup's Home button open it
+//   • the toolbar's Saved tickets button and the popup's Home button open it
 //   • 375 px wide: no sideways scroll; dark mode follows the system
 //   Phase 4 (the detail's tabs):
 //   • Info / Console / Network / Actions / Agent tabs, arrow keys, the tab in the
 //     hash (deep link), console and network rows with their filters
 //   • Agent tab: per-agent setup command, Export, prompt naming the export, Copy
 //   • Copy for agent copies the report as text
-//   • Create GitHub issue opens the worker's confirm window for that ticket; a
+//   • Create GitHub issue opens the Create panel ON Home (Chrome), bound to that
+//     ticket's request; the window stays for builds without the panel; a
 //     created issue shows as a badge on the detail and the card
+//   Video (owner 2026-12-01): a recording stored in pieces plays and exports in Home; delete removes it
 //   Phase 5: a real audit lands in Site Audits (summary only, own site), Delete;
 //   Connections (hub + agent cards), Usage, Account signed out/in; 375 px
 //   Phase 6: getting-started list (local state, Hide), Share links + Copy link,
 //   Settings shares the sidebar, #account moved, popup Share link
-import { chromium } from "playwright";
+import { chromium, firefox } from "playwright";
 import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -170,8 +172,13 @@ try {
   check("the nav shows the count", g1.nav === "4", g1.nav);
   const cardInfo = await home.evaluate(() => {
     const li = [...document.querySelectorAll('[data-home="grid"] li')].find((x) => x.querySelector(".card-title")?.textContent === "Old dashboard glitch");
-    return { site: li?.querySelector(".capture-site")?.textContent, meta: li?.querySelector(".capture-meta")?.textContent, img: !!li?.querySelector(".thumb img") };
+    return { site: li?.querySelector(".capture-site")?.lastChild?.textContent, chip: li?.querySelector(".capture-site [data-home=\"status-chip\"]")?.textContent, meta: li?.querySelector(".capture-meta")?.textContent, img: !!li?.querySelector(".thumb img") };
   });
+  const shotBadge = await home.evaluate(() => {
+    const li = [...document.querySelectorAll('[data-home="grid"] li')].find((x) => x.querySelector(".card-title")?.textContent === "Old dashboard glitch");
+    return li?.querySelector('[data-media="shots"]')?.textContent || "";
+  });
+  check("a card with screenshots shows how many", /^1\b/.test(shotBadge) && /screenshot/.test(shotBadge), shotBadge);
   check("a card shows its site, stats and thumbnail", cardInfo.site === `localhost:${A_PORT}` && /1 shot/.test(cardInfo.meta || "") && cardInfo.img, JSON.stringify(cardInfo));
   const xss = await home.evaluate(() => ({
     pwned: window.__pwned === 1,
@@ -226,6 +233,29 @@ try {
   check("the detail moves focus to its title", detail.focused);
   check("the detail shows steps and environment", detail.steps && detail.env.includes(`localhost:${A_PORT}`), JSON.stringify(detail.env.slice(0, 120)));
   check("Open site links to the page, safely", detail.site.startsWith(`${A}/`) && /noopener/.test(detail.rel), JSON.stringify(detail));
+
+  // Description: read as text, Edit markdown changes it (owner, 2026-12-01).
+  const descView = await home.evaluate(() => {
+    const v = document.querySelector('[data-home="desc-view"]');
+    return v ? { text: v.textContent || "", raw: /\*\*|^>/m.test(v.textContent || ""), tags: v.querySelectorAll("p, ul, ol, strong, blockquote, .md-quote").length } : null;
+  });
+  check("the description reads as formatted text, not markdown", !!descView && !descView.raw && descView.tags > 0, JSON.stringify(descView && { raw: descView.raw, tags: descView.tags, t: descView.text.slice(0, 60) }));
+  await home.click('[data-action="edit-desc"]');
+  await home.waitForSelector('[data-home="desc-edit"]', { timeout: 4000 }).catch(() => {});
+  const rawText = await home.inputValue('[data-home="desc-edit"]').catch(() => "");
+  check("Edit markdown shows the raw markdown", rawText.length > 0, String(rawText.length));
+  await home.fill('[data-home="desc-edit"]', "**Expected:** the order goes through.\n\n- Click Pay\n- See an error");
+  await home.click('[data-action="save-desc"]');
+  await home.waitForSelector('[data-home="desc-view"] strong', { timeout: 5000 }).catch(() => {});
+  const savedDesc = await home.evaluate(async () => {
+    const id = decodeURIComponent(location.hash.replace("#capture/", "").split("/")[0]);
+    const g = await chrome.runtime.sendMessage({ type: "tb:tickets:get", data: { id } });
+    return { stored: g?.ticket?.description, strong: document.querySelector('[data-home="desc-view"] strong')?.textContent, items: document.querySelectorAll('[data-home="desc-view"] li').length };
+  });
+  check("Save stores the new description and shows it formatted",
+    savedDesc.stored === "**Expected:** the order goes through.\n\n- Click Pay\n- See an error" && savedDesc.strong === "Expected:" && savedDesc.items === 2, JSON.stringify(savedDesc));
+  const names = await home.evaluate(() => [...document.querySelectorAll('[data-home="detail"] button.icon-only, [data-home="detail"] a.icon-only')].map((b) => (b.textContent || "").trim()));
+  check("icon-only buttons keep a name for screen readers", names.length >= 2 && names.every(Boolean), JSON.stringify(names));
 
   // ── Detail tabs (Phase 4) ──────────────────────────────────────────────
   const tabsInfo = await home.evaluate(() => ({
@@ -309,24 +339,80 @@ try {
   // Windows clipboards hand text back with CRLF.
   check("Copy puts the prompt on the clipboard", clip1.split("\r\n").join("\n") === prompt, clip1.slice(0, 80));
 
-  await home.click('[data-home="detail"] [data-action="copy-agent"]');
+  // Send to agent (owner, 2026-12-01): one menu with the apps, the web chats and Copy.
+  await home.click('[data-home="detail"] [data-action="send-agent"]');
+  const agentMenu = await home.evaluate(() => [...document.querySelectorAll('[data-home="detail"] .menu:not([hidden]) [role="menuitem"]')].map((b) => b.dataset.action));
+  check("Send to agent offers Claude Code, the Claude app, Claude web, ChatGPT and Copy",
+    agentMenu.join() === "agent-claude-code,agent-claude-app,agent-claude-web,agent-chatgpt,copy-agent", JSON.stringify(agentMenu));
+  // The app links: built, not followed (headless has no app to open).
+  const links = await home.evaluate(async () => {
+    const out = [];
+    const orig = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { if (/^claude(-cli)?:/.test(this.href)) out.push(this.href); else orig.call(this); };
+    document.querySelector('[data-action="agent-claude-app"]').click();
+    await new Promise((r) => setTimeout(r, 300));
+    HTMLAnchorElement.prototype.click = orig;
+    return out;
+  });
+  check("the Claude app choice opens claude://claude.ai/new with the report as the prompt",
+    links.length === 1 && links[0].startsWith("claude://claude.ai/new?q=") && decodeURIComponent(links[0]).includes("Login broken on A"), (links[0] || "").slice(0, 90));
+  await home.click('[data-home="detail"] [data-action="send-agent"]');
+  const cliLink = await home.evaluate(async () => {
+    const out = [];
+    const orig = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { if (/^claude-cli:/.test(this.href)) out.push(this.href); else orig.call(this); };
+    document.querySelector('[data-action="agent-claude-code"]').click();
+    await new Promise((r) => setTimeout(r, 200));
+    HTMLAnchorElement.prototype.click = orig;
+    return out[0] || "";
+  });
+  await home.waitForEvent("download", { timeout: 15000 }).catch(() => null);
+  const cliPrompt = decodeURIComponent(cliLink.slice("claude-cli://open?q=".length));
+  check("Claude Code opens claude-cli://open with a prompt naming the saved report (and the MCP setup line)",
+    cliLink.startsWith("claude-cli://open?q=") && cliPrompt.includes("tracebug-replay-") && /claude mcp add/.test(cliPrompt) && cliPrompt.length <= 5000, cliPrompt.slice(0, 120));
+  await home.click('[data-home="detail"] [data-action="send-agent"]');
+  await home.click('[data-action="copy-agent"]');
   await sleep(300);
   const clip2 = await home.evaluate(() => navigator.clipboard.readText().catch((e) => "ERR " + e.message));
   check("Copy for agent copies the report as text", /^# Bug report/.test(clip2) && clip2.includes("Login broken on A"), clip2.slice(0, 80));
 
-  // Create GitHub issue → the worker's confirm window, for this ticket.
+  // Create GitHub issue → the Create panel on Home itself (owner, 2026-12-01).
   await sw.evaluate(() => new Promise((r) => chrome.storage.local.set({ tb_integrations_v1: { github: { token: "ghp_e2e_not_real" } } }, r)));
-  const confirmP = ctx.waitForEvent("page", { timeout: 10000 }).catch(() => null);
+  let strayWindow = null;
+  const onPage = (p) => { if (/confirm-send\.html/.test(p.url())) strayWindow = p; };
+  ctx.on("page", onPage);
   await home.click('[data-home="detail"] [data-action="create-issue"]');
-  const confirmPage = await confirmP;
+  await home.waitForSelector('[data-home="issue-panel"] iframe', { timeout: 8000 }).catch(() => {});
+  let bound = null;
+  for (let i = 0; i < 20 && !bound; i++) {
+    await sleep(300);
+    const pend = await sw.evaluate(() => new Promise((r) => chrome.storage.session.get(["tb_pending_sends_v1"], (x) => r(Object.values(x.tb_pending_sends_v1 || {})))));
+    bound = pend.find((p) => p.ticketId === capId && p.mode === "panel" && p.panelFrameId != null) || null;
+  }
+  const extOrigin = `chrome-extension://${extId}`;
+  check("Create GitHub issue opens the Create panel on Home, not a window",
+    !!bound && !strayWindow && await home.evaluate(() => !!document.querySelector('[data-home="issue-panel"] iframe')), JSON.stringify(bound && { mode: bound.mode, frame: bound.panelFrameId }));
+  check("the panel's request is this ticket's, from its site, and its parent is Home",
+    !!bound && bound.target === "github" && bound.origin === A && bound.panelParent === extOrigin && /Login broken on A/.test(bound.payload.title),
+    JSON.stringify(bound && { t: bound.payload.title, o: bound.origin, parent: bound.panelParent }));
+  const panelFrame = home.frames().find((fr) => /create-issue\.html/.test(fr.url()));
+  if (panelFrame) await panelFrame.waitForFunction(() => [...(document.getElementById("tracker")?.options || [])].some((o) => /GitHub/.test(o.textContent || "")), null, { timeout: 6000 }).catch(() => {});
+  const trackers = panelFrame ? await panelFrame.evaluate(() => [...(document.getElementById("tracker")?.options || [])].map((o) => o.textContent)).catch(() => []) : [];
+  check("the panel loads, offering GitHub", trackers.some((t) => /GitHub/.test(t || "")), JSON.stringify(trackers));
+  // Cancel in the panel closes it and drops the request.
+  if (panelFrame) await panelFrame.evaluate(() => { const b = document.getElementById("cancel"); if (b) b.click(); }).catch(() => {});
+  await home.waitForSelector('[data-home="issue-panel"]', { state: "detached", timeout: 5000 }).catch(() => {});
   await sleep(600);
-  const pend = await sw.evaluate(() => new Promise((r) => chrome.storage.session.get(["tb_pending_sends_v1"], (x) => r(Object.values(x.tb_pending_sends_v1 || {})))));
-  const mine = pend.find((p) => p.ticketId === capId);
-  check("Create GitHub issue opens the confirm window", !!confirmPage && /confirm-send\.html\?id=home-/.test(confirmPage.url()), confirmPage ? confirmPage.url() : "none");
-  check("the queued issue is this ticket's, with its title, from its site",
-    !!mine && mine.target === "github" && mine.origin === A && /Login broken on A/.test(mine.payload.title), JSON.stringify(mine && { t: mine.payload.title, o: mine.origin }));
-  check("Home says to finish in the window", await home.evaluate(() => /Create in the TraceBug window/.test(document.querySelector('[data-home="issue-note"]')?.textContent || "")));
-  if (confirmPage) await confirmPage.close().catch(() => {});
+  const pendAfter = await sw.evaluate(() => new Promise((r) => chrome.storage.session.get(["tb_pending_sends_v1"], (x) => r(Object.values(x.tb_pending_sends_v1 || {})))));
+  check("Cancel closes the panel and the request", await home.evaluate(() => !document.querySelector('[data-home="issue-panel"]')) && !pendAfter.some((p) => p.ticketId === capId),
+    JSON.stringify(pendAfter.map((p) => p.mode)));
+  // A build without the panel (Firefox) keeps the window.
+  const winP = ctx.waitForEvent("page", { timeout: 10000 }).catch(() => null);
+  await home.evaluate((id) => chrome.runtime.sendMessage({ type: "tb:home:create-issue", data: { ticketId: id, payload: { title: "Window path", body: "b" }, panel: false } }), capId);
+  const winPage = await winP;
+  check("without the panel, the worker's window opens instead", !!winPage && /confirm-send\.html\?id=home-/.test(winPage.url()), winPage ? winPage.url() : "none");
+  if (winPage) await winPage.close().catch(() => {});
+  ctx.off("page", onPage);
   await sleep(500);
   // The Create itself is covered by e2e:tracker; here, the link it leaves behind.
   await sw.evaluate((id) => noteIssueOnTicket({ ticketId: id, target: "github" }, { url: "https://github.com/o/r/issues/12", ref: "#12" }), capId);
@@ -403,17 +489,15 @@ try {
 
   // ── Ways in ────────────────────────────────────────────────────────────
   await pA.bringToFront();
-  await pA.evaluate(() => document.getElementById("tracebug-toolbar-tickets-btn")?.click());
-  await sleep(1200);
   const opened1 = ctx.waitForEvent("page", { timeout: 8000 }).catch(() => null);
   const clicked = await pA.evaluate(() => {
-    const b = document.querySelector('[data-tracebug="open-home"]');
+    const b = document.getElementById("tracebug-toolbar-tickets-btn");
     b?.click();
     return !!b;
   });
   const p1 = await opened1;
   if (p1) await p1.waitForLoadState("load").catch(() => {});
-  check("the popover's See all in Home opens Home", clicked && !!p1 && p1.url().startsWith(HOME), JSON.stringify({ clicked, url: p1 && p1.url() }));
+  check("the toolbar's Saved tickets button opens Home", clicked && !!p1 && p1.url().startsWith(HOME), JSON.stringify({ clicked, url: p1 && p1.url() }));
   if (p1) await p1.close();
 
   const popup = await ctx.newPage();
@@ -426,6 +510,212 @@ try {
   check("the popup's Home button opens Home", !!p2 && p2.url().startsWith(HOME), p2 ? p2.url() : "none");
   if (p2) await p2.close();
   if (!popup.isClosed()) await popup.close();
+
+  // ── A recording saved with a ticket (owner, 2026-12-01) ────────────────
+  // A real 2.5 s WebM (recorded in Firefox), stored through the page's own
+  // relay in several pieces (what Save does), then played and exported by Home.
+  const vt = synthetic("e2e_video_a", "Ticket with a video", A);
+  const vSaved = await pageRpc(pA, "tb:tickets:save", { ticket: vt });
+  check("setup: a ticket for the video saves", vSaved?.ok === true, JSON.stringify(vSaved));
+  // Bundled Chromium can't encode video headless; Firefox can (as e2e:video-cut uses).
+  const fxb = await firefox.launch({ headless: true });
+  const fxp = await fxb.newPage();
+  await fxp.setContent("<body></body>");
+  const clip = await fxp.evaluate(async () => {
+    const c = document.createElement("canvas"); c.width = 320; c.height = 240; document.body.appendChild(c);
+    const cx = c.getContext("2d"); let n = 0;
+    const iv = setInterval(() => { cx.fillStyle = `hsl(${(n++ * 9) % 360},80%,50%)`; cx.fillRect(0, 0, 320, 240); }, 33);
+    const rec = new MediaRecorder(c.captureStream(30), { mimeType: "video/webm" }); const ch = [];
+    rec.ondataavailable = (e) => { if (e.data.size) ch.push(e.data); }; rec.start(500);
+    await new Promise((res) => setTimeout(res, 2500)); rec.stop(); await new Promise((res) => (rec.onstop = res));
+    clearInterval(iv);
+    const blob = new Blob(ch, { type: "video/webm" });
+    const b64 = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).replace(/^data:[^,]*,/, "")); r.readAsDataURL(blob); });
+    return { b64, size: blob.size };
+  });
+  await fxb.close();
+  // Pieces of 3 KB raw (4096 base64 chars): several messages, like a long video.
+  const STEP = 4096;
+  const total = Math.ceil(clip.b64.length / STEP);
+  let vres = null;
+  for (let i = 0; i < total; i++) {
+    vres = await pageRpc(pA, "tb:tickets:video-put", { id: "e2e_video_a", i, total, data: clip.b64.slice(i * STEP, (i + 1) * STEP), mimeType: "video/webm", sizeBytes: clip.size, durationMs: 2500 });
+    if (!vres?.ok) break;
+  }
+  check("the page stores its ticket's recording in pieces, verified at the end",
+    total > 1 && vres?.ok === true && vres.done === true && vres.meta?.video?.pieces === total, JSON.stringify({ total, size: clip.size, r: vres && { ok: vres.ok, code: vres.code, error: vres.error } }));
+  await home.goto(`${HOME}#capture/e2e_video_a`, { waitUntil: "load" });
+  await home.waitForSelector('[data-home="ticket-video"]', { timeout: 8000 }).catch(() => {});
+  await home.waitForFunction(() => { const v = document.querySelector('[data-home="ticket-video"]'); return v && v.readyState >= 1; }, null, { timeout: 10000 }).catch(() => {});
+  const played = await home.evaluate(() => {
+    const v = document.querySelector('[data-home="ticket-video"]');
+    return v ? { ready: v.readyState, src: (v.getAttribute("src") || "").slice(0, 5), err: v.error && v.error.code } : null;
+  });
+  check("Home plays the saved recording in the ticket's Info tab", !!played && played.ready >= 1 && played.src === "blob:" && !played.err, JSON.stringify(played));
+  const dlv = home.waitForEvent("download", { timeout: 15000 }).catch(() => null);
+  await home.click('[data-home="detail"] [data-action="export"]');
+  const fv = await dlv;
+  const vSize = fv ? (await import("node:fs")).statSync(await fv.path()).size : 0;
+  check("Export from Home carries the recording", !!fv && vSize > clip.size, JSON.stringify({ file: fv && fv.suggestedFilename(), vSize, clip: clip.size }));
+  await home.goto(HOME, { waitUntil: "load" });
+  await sleep(800);
+  check("the card says it has a video", await home.evaluate(() => {
+    const li = [...document.querySelectorAll('[data-home="grid"] li')].find((x) => x.querySelector(".card-title")?.textContent === "Ticket with a video");
+    return /video/.test(li?.querySelector(".capture-meta")?.textContent || "");
+  }));
+  const vBadge = await home.evaluate(() => {
+    const li = [...document.querySelectorAll('[data-home="grid"] li')].find((x) => x.querySelector(".card-title")?.textContent === "Ticket with a video");
+    return { badge: li?.querySelector('[data-media="video"]')?.textContent || "", play: !!li?.querySelector(".thumb-video svg") };
+  });
+  check("a video ticket's card shows a play picture and a video badge with its length", vBadge.play && /0:0[23]/.test(vBadge.badge), JSON.stringify(vBadge));
+  await home.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tickets:delete", data: { id: "e2e_video_a" } }));
+  const vGone = await home.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tickets:video-get", data: { id: "e2e_video_a", i: 0 } }));
+  check("deleting the ticket deletes its recording", vGone && vGone.ok === false, JSON.stringify(vGone));
+
+  // ── Cards, status, the ticket's Home button (owner, 2026-12-01) ────────
+  await home.goto(HOME, { waitUntil: "load" });
+  await home.waitForSelector('[data-home="grid"] li', { timeout: 8000 }).catch(() => {});
+  await home.evaluate(() => document.querySelector('[data-home="grid"] li .thumb')?.click());
+  await home.waitForSelector('[data-home="detail"]', { timeout: 5000 }).catch(() => {});
+  const cardOpened = await home.evaluate(() => location.hash.startsWith("#capture/"));
+  check("clicking anywhere on a card opens the ticket", cardOpened);
+  const stId = cardOpened ? await home.evaluate(() => decodeURIComponent(location.hash.replace("#capture/", "").split("/")[0])) : "";
+  const before = await home.evaluate(() => document.querySelector('[data-home="status-select"]')?.value);
+  await home.selectOption('[data-home="status-select"]', "qa_ready").catch(() => {});
+  await sleep(600);
+  const stored = await home.evaluate((id) => chrome.runtime.sendMessage({ type: "tb:tickets:get", data: { id } }), stId);
+  check("a ticket starts Open; picking QA ready saves it", before === "open" && stored?.meta?.status === "qa_ready", JSON.stringify({ before, status: stored?.meta?.status }));
+  await home.goto(HOME, { waitUntil: "load" });
+  await home.waitForSelector('[data-home="grid"] li', { timeout: 8000 }).catch(() => {});
+  const chip = await home.evaluate((id) => document.querySelector(`[data-home="grid"] li[data-id="${CSS.escape(id)}"] [data-home="status-chip"]`)?.textContent, stId);
+  check("the card shows its status", chip === "QA ready", String(chip));
+  await home.selectOption("#status-filter", "qa_ready");
+  await sleep(200);
+  const onlyQa = await home.evaluate(() => [...document.querySelectorAll('[data-home="grid"] li')].map((li) => li.querySelector('[data-home="status-chip"]')?.textContent));
+  check("the status filter shows only those tickets", onlyQa.length >= 1 && onlyQa.every((t) => t === "QA ready"), JSON.stringify(onlyQa));
+  await home.selectOption("#status-filter", "");
+  // The ticket on the page has a Home button.
+  await pA.bringToFront();
+  await pA.keyboard.press("Control+Shift+KeyB");
+  await pA.waitForSelector('#tracebug-quick-bug-modal [data-action="open-home"]', { timeout: 8000 }).catch(() => {});
+  const fromTicket = ctx.waitForEvent("page", { timeout: 8000 }).catch(() => null);
+  await pA.click('#tracebug-quick-bug-modal [data-action="open-home"]').catch(() => {});
+  const ht = await fromTicket;
+  check("the ticket's Home button opens Home", !!ht && ht.url().startsWith(HOME), ht ? ht.url() : "none");
+  if (ht) await ht.close();
+  await pA.evaluate(() => document.querySelector('#tracebug-quick-bug-modal [data-action="close"]')?.click());
+  await sleep(400);
+
+  // ── Back up and restore (owner, 2026-12-01) ────────────────────────────
+  await home.goto(`${HOME}#usage`, { waitUntil: "load" });
+  await home.waitForSelector('[data-home="backup"]', { timeout: 8000 }).catch(() => {});
+  const bdl = home.waitForEvent("download", { timeout: 20000 }).catch(() => null);
+  await home.click('[data-action="backup"]');
+  const bfile = await bdl;
+  const bpath = bfile ? await bfile.path() : "";
+  const backup = bpath ? JSON.parse((await import("node:fs")).readFileSync(bpath, "utf8")) : null;
+  const inBackup = backup ? backup.tickets.find((t) => t.ticket.sessionId === stId) : null;
+  check("Back up downloads one file with every ticket, its site and status",
+    !!backup && backup.format === "tracebug-backup" && backup.tickets.length >= 2 && !!inBackup && inBackup.status === "qa_ready" && [A, B].includes(inBackup.origin),
+    JSON.stringify(backup && { n: backup.tickets.length, file: bfile && bfile.suggestedFilename(), st: inBackup && inBackup.status }));
+  check("the file is named for the day", !!bfile && /^tracebug-backup-\d{4}-\d{2}-\d{2}\.json$/.test(bfile.suggestedFilename()), bfile && bfile.suggestedFilename());
+  // Lose a ticket, then restore the file.
+  await home.evaluate((id) => chrome.runtime.sendMessage({ type: "tb:tickets:delete", data: { id } }), stId);
+  await home.setInputFiles('[data-home="restore-file"]', bpath);
+  await home.waitForFunction(() => /^Restored/.test(document.querySelector('[data-home="backup-status"]')?.textContent || ""), null, { timeout: 20000 }).catch(() => {});
+  const rs = await home.evaluate(() => document.querySelector('[data-home="backup-status"]')?.textContent || "");
+  const back = await home.evaluate((id) => chrome.runtime.sendMessage({ type: "tb:tickets:get", data: { id } }), stId);
+  check("Restore brings the lost ticket back, with its status, and leaves the others as they are",
+    /^Restored 1 ticket/.test(rs) && /already here/.test(rs) && back?.ok && back.meta.status === "qa_ready" && back.meta.origin === inBackup?.origin, JSON.stringify({ rs, st: back?.meta?.status }));
+  await home.setInputFiles('[data-home="restore-file"]', bpath);
+  await home.waitForFunction(() => /^Restored 0/.test(document.querySelector('[data-home="backup-status"]')?.textContent || ""), null, { timeout: 20000 }).catch(() => {});
+  check("restoring the same file again changes nothing", /^Restored 0 tickets/.test(await home.evaluate(() => document.querySelector('[data-home="backup-status"]')?.textContent || "")));
+  const notBackup = (await import("node:path")).join((await import("node:os")).tmpdir(), "tb-not-a-backup.json");
+  (await import("node:fs")).writeFileSync(notBackup, '{"hello":1}');
+  await home.setInputFiles('[data-home="restore-file"]', notBackup);
+  await home.waitForFunction(() => /isn't a TraceBug backup/.test(document.querySelector('[data-home="backup-status"]')?.textContent || ""), null, { timeout: 8000 }).catch(() => {});
+  check("a file that isn't a backup is refused, nothing changes", /isn't a TraceBug backup/.test(await home.evaluate(() => document.querySelector('[data-home="backup-status"]')?.textContent || "")));
+
+  // ── Counts, sort, bulk, rename, more exports, repeats, clean-up ───────
+  // Two tickets with the same error (numbers differ), and one closed 40 days ago.
+  const rep = (id, n) => synthetic(id, `Repeat ${n}`, A, { errorSummary: `TypeError: Cannot read 'x${n}' of undefined at line ${n}` });
+  await pageRpc(pA, "tb:tickets:save", { ticket: rep("e2e_rep_1", 1) });
+  await pageRpc(pA, "tb:tickets:save", { ticket: rep("e2e_rep_2", 2) });
+  const oldClosed = synthetic("e2e_old_closed", "Old closed one", A, { createdAt: Date.now() - 40 * 86400000, updatedAt: Date.now() - 40 * 86400000 });
+  await home.evaluate((t) => chrome.runtime.sendMessage({ type: "tb:tickets:import", data: { origin: t.origin, ticket: t.ticket, extras: { status: "closed" } } }), { origin: A, ticket: oldClosed });
+  await pageRpc(pA, "tb:tickets:save", { ticket: synthetic("e2e_rename", "Rename me", A) });
+  await home.goto(HOME, { waitUntil: "load" });
+  await home.waitForSelector('[data-home="grid"] li', { timeout: 8000 }).catch(() => {});
+  const titles = () => home.evaluate(() => [...document.querySelectorAll('[data-home="grid"] .card-title')].map((a) => a.textContent));
+
+  const strip = await home.evaluate(() => [...document.querySelectorAll('[data-home="status-strip"] button')].map((b) => b.textContent));
+  check("a counts strip shows tickets per status", strip.some((t) => /^\d+ Open$/.test(t)) && strip.some((t) => /^1 Closed$/.test(t)), JSON.stringify(strip));
+  await home.click("#cnt-closed");
+  await sleep(200);
+  check("a count filters to that status", (await titles()).join() === "Old closed one", JSON.stringify(await titles()));
+  await home.click("#cnt-closed");
+  await home.selectOption("#sort", "oldest");
+  await sleep(200);
+  check("sort: oldest first", (await titles())[0] === "Old closed one", (await titles())[0]);
+  await home.selectOption("#sort", "newest");
+
+  // Repeats
+  const badges = await home.evaluate(() => [...document.querySelectorAll('[data-home="repeat-badge"]')].map((b) => b.textContent));
+  check("tickets with the same error say how many", badges.length === 2 && badges.every((t) => t === "Seen in 2 tickets"), JSON.stringify(badges));
+  await home.click('[data-home="repeat-badge"]');
+  await sleep(200);
+  check("the badge filters to those tickets", (await titles()).sort().join() === "Repeat 1,Repeat 2", JSON.stringify(await titles()));
+  await home.click("#group-clear");
+  await sleep(200);
+
+  // Bulk: tick the two repeats, set Dev done, then delete them together.
+  await home.check('#sel-e2e_rep_1');
+  await home.check('#sel-e2e_rep_2');
+  const barText = await home.evaluate(() => document.querySelector('[data-home="bulk-bar"] strong')?.textContent);
+  check("ticking cards shows the bulk bar", barText === "2 selected", String(barText));
+  await home.selectOption("#bulk-status", "dev_done");
+  await home.waitForFunction(() => [...document.querySelectorAll('[data-home="grid"] li')].filter((li) => li.querySelector('[data-home="status-chip"]')?.textContent === "Dev done").length === 2, null, { timeout: 8000 }).catch(() => {});
+  const devDone = await home.evaluate(() => [...document.querySelectorAll('[data-home="grid"] li')].filter((li) => li.querySelector('[data-home="status-chip"]')?.textContent === "Dev done").map((li) => li.dataset.id).sort());
+  check("bulk status sets every ticked ticket", devDone.join() === "e2e_rep_1,e2e_rep_2", JSON.stringify(devDone));
+  await home.click("#bulk-delete");
+  await sleep(150);
+  check("bulk delete asks for a second click", /Click again/.test(await home.textContent("#bulk-delete")));
+  await home.click("#bulk-delete");
+  await home.waitForFunction(() => !document.querySelector('[data-home="grid"] li[data-id="e2e_rep_1"]'), null, { timeout: 8000 }).catch(() => {});
+  const gone = await home.evaluate(async () => (await chrome.runtime.sendMessage({ type: "tb:tickets:list" })).tickets.filter((t) => t.id.startsWith("e2e_rep_")).length);
+  check("bulk delete removes them from Home and the store", gone === 0, String(gone));
+
+  // Rename + more exports (a ticket of their own: renaming counts as a change).
+  await home.goto(`${HOME}#capture/e2e_rename`, { waitUntil: "load" });
+  await home.waitForSelector('[data-action="rename"]', { timeout: 8000 }).catch(() => {});
+  await home.click('[data-action="rename"]');
+  await home.fill('[data-home="title-input"]', "Renamed in Home");
+  await home.press('[data-home="title-input"]', "Enter");
+  await home.waitForFunction(() => document.getElementById("pageTitle")?.textContent === "Renamed in Home", null, { timeout: 5000 }).catch(() => {});
+  const renamed = await home.evaluate(async () => (await chrome.runtime.sendMessage({ type: "tb:tickets:get", data: { id: "e2e_rename" } })).meta.title);
+  check("Rename changes the title, stored", renamed === "Renamed in Home" && (await home.textContent("#pageTitle")) === "Renamed in Home", String(renamed));
+  await home.click('[data-action="more-exports"]');
+  const mdP = home.waitForEvent("download", { timeout: 10000 }).catch(() => null);
+  await home.click('[data-action="export-md"]');
+  const md = await mdP;
+  await home.click('[data-action="more-exports"]');
+  const aiP = home.waitForEvent("download", { timeout: 10000 }).catch(() => null);
+  await home.click('[data-action="export-ai"]');
+  const ai = await aiP;
+  check("More exports downloads the .md report and the AI report", !!md && /\.md$/.test(md.suggestedFilename()) && !!ai && /\.html$/.test(ai.suggestedFilename()),
+    JSON.stringify({ md: md && md.suggestedFilename(), ai: ai && ai.suggestedFilename() }));
+
+  // Clean-up in Usage.
+  await home.goto(`${HOME}#usage`, { waitUntil: "load" });
+  await home.waitForSelector('[data-home="cleanup"]', { timeout: 8000 }).catch(() => {});
+  const cleanText = await home.evaluate(() => document.querySelector('[data-home="cleanup-text"]')?.textContent || "");
+  check("Usage offers to delete closed tickets older than 30 days", /^1 closed ticket hasn't changed in 30 days/.test(cleanText), cleanText);
+  await home.click('[data-action="cleanup"]');
+  await sleep(150);
+  await home.click('[data-action="cleanup"]');
+  await home.waitForFunction(() => /No closed tickets older/.test(document.querySelector('[data-home="cleanup-text"]')?.textContent || ""), null, { timeout: 8000 }).catch(() => {});
+  const stillThere = await home.evaluate(async () => (await chrome.runtime.sendMessage({ type: "tb:tickets:get", data: { id: "e2e_old_closed" } })).ok);
+  check("two clicks delete them", stillThere === false);
 
   // ── Site Audits, Connections, Usage, Account (Phase 5) ─────────────────
   await home.goto(`${HOME}#audits`, { waitUntil: "load" });

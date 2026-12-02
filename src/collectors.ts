@@ -1018,11 +1018,60 @@ export function collectErrors(emit: Emit): () => void {
  * Keeping this lazy means the wrapper is gone when the user isn't
  * actively capturing.
  */
+type ConsoleMethod = "error" | "warn" | "info" | "log";
+
+/**
+ * Put `record` in front of console[method] for the length of a capture, in a
+ * way the page can't silently undo.
+ *
+ * A plain `console.error = wrapper` lost every error after the page assigned
+ * its own console.error. Ad and consent scripts do exactly that (they restore
+ * the native function, taken from a fresh iframe); on an ad-funded shop the
+ * real-site pass (2026-12) found the hook gone seconds into the capture. So
+ * the method becomes an accessor: reads return our wrapper, and a write is
+ * kept as the function the wrapper hands the call to. The page's function
+ * still runs on every call, so nothing changes for the page; the stop
+ * function puts back whatever the page last assigned.
+ *
+ * A page that wraps the method it read (our wrapper) and assigns the result
+ * would loop wrapper -> page -> wrapper; while the page's function runs, a
+ * call back into the wrapper goes straight to the function we found at the
+ * start. Falls back to a plain assignment if the property can't be redefined.
+ */
+function stickyConsoleHook(method: ConsoleMethod, record: (args: unknown[]) => void): () => void {
+  const base = console[method];
+  let inner: (...args: unknown[]) => void = base;
+  let calling = false;
+  const wrapper = function (...args: unknown[]) {
+    if (calling) return base.apply(console, args);
+    record(args);
+    calling = true;
+    try { return inner.apply(console, args); } finally { calling = false; }
+  };
+  const prior = Object.getOwnPropertyDescriptor(console, method);
+  const enumerable = prior ? !!prior.enumerable : true;
+  try {
+    Object.defineProperty(console, method, {
+      configurable: true,
+      enumerable,
+      get: () => wrapper,
+      set: (fn: unknown) => { if (typeof fn === "function" && fn !== wrapper) inner = fn as typeof inner; },
+    });
+  } catch {
+    console[method] = wrapper;
+    return () => { if (console[method] === wrapper) console[method] = inner; };
+  }
+  return () => {
+    try {
+      Object.defineProperty(console, method, { configurable: true, enumerable, writable: true, value: inner });
+    } catch { /* leave the wrapper: it still calls the page's function */ }
+  };
+}
+
 export function collectConsoleErrors(emit: Emit): () => void {
-  const origConsoleError = console.error;
   let _insideEmit = false;
-  console.error = function (...args: unknown[]) {
-    if (_insideEmit) { origConsoleError.apply(console, args); return; }
+  return stickyConsoleHook("error", (args) => {
+    if (_insideEmit) return;
     _insideEmit = true;
     try {
       const err = args.find((a): a is Error => a instanceof Error);
@@ -1036,12 +1085,7 @@ export function collectConsoleErrors(emit: Emit): () => void {
         },
       });
     } catch {} finally { _insideEmit = false; }
-    origConsoleError.apply(console, args);
-  };
-
-  return () => {
-    console.error = origConsoleError;
-  };
+  });
 }
 
 /** Per-session capture cap for each non-error console level (warn/info/log)
@@ -1066,13 +1110,12 @@ export function resetConsoleCapped(): void {
  * messages must never end up inside the bug report.
  */
 function wrapConsoleLevel(method: "warn" | "info" | "log", type: EventType, emit: Emit): () => void {
-  const orig = console[method];
   let _inside = false;
   let _count = 0;
-  console[method] = function (...args: unknown[]) {
+  return stickyConsoleHook(method, (args) => {
     const own = typeof args[0] === "string" && args[0].startsWith("[TraceBug]");
     if (!_inside && !own && _count >= CONSOLE_LEVEL_CAP) _consoleCapped.add(method);
-    if (_inside || own || _count >= CONSOLE_LEVEL_CAP) { orig.apply(console, args); return; }
+    if (_inside || own || _count >= CONSOLE_LEVEL_CAP) return;
     _inside = true;
     _count++;
     try {
@@ -1082,9 +1125,7 @@ function wrapConsoleLevel(method: "warn" | "info" | "log", type: EventType, emit
         error: { message: sanitizeTokenShapes(formatConsoleArgs(args)) },
       });
     } catch {} finally { _inside = false; }
-    orig.apply(console, args); // ALWAYS call original
-  };
-  return () => { console[method] = orig; };
+  });
 }
 
 /**

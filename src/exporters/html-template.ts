@@ -473,6 +473,12 @@ body { min-height: 100vh; }
 /* ── Layout ───────────────────────────────────────── */
 .tb-vmain { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 22px; padding: 22px 24px; max-width: 1400px; margin: 0 auto; }
 @media (max-width: 900px) { .tb-vmain { grid-template-columns: 1fr; } }
+/* No video, screenshots or replay (an audit export, say): no empty box; the
+   tabs (Audit, Info, ...) get the width instead. */
+:root[data-no-media="1"] #preview-wrap, :root[data-no-media="1"] #scrubber, :root[data-no-media="1"] #ssmeta,
+:root[data-no-media="1"] #rrweb-wrap, :root[data-no-media="1"] .tb-vleft > .tb-vh2:first-child { display: none !important; }
+:root[data-no-media="1"] .tb-vmain { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+@media (max-width: 900px) { :root[data-no-media="1"] .tb-vmain { grid-template-columns: 1fr; } }
 .tb-vh2 { font-size: 10px; color: var(--tb-text-3); text-transform: uppercase; letter-spacing: .6px; margin: 14px 0 10px; font-weight: 700; }
 .tb-vh2:first-child { margin-top: 0; }
 /* The page a per-page DOM replay covers. Same size as the heading, dropped to
@@ -1643,6 +1649,9 @@ const REPLAY_RUNTIME = `(function(){
     });
   }
 
+  // Nothing to show on the left: hide the empty box, widen the tabs.
+  function noMedia() { document.documentElement.setAttribute("data-no-media", "1"); }
+
   // A real screen recording comes first: the reporter chose to record it, and
   // it is the only surface with sound. The DOM replay is then one click away.
   if (hasVideo) {
@@ -1652,7 +1661,7 @@ const REPLAY_RUNTIME = `(function(){
     startDomReplay(function () {
       var pv = document.getElementById("preview-wrap"); if (pv) pv.style.display = "";
       if (screenshots.length > 0) { img.src = screenshots[0].dataUrl; img.style.display = "block"; buildScreenshotGallery(); }
-      else { img.style.display = "none"; emptyMsg.style.display = "block"; }
+      else { img.style.display = "none"; emptyMsg.style.display = "block"; noMedia(); }
     });
   } else if (screenshots.length > 0) {
     img.src = screenshots[0].dataUrl;
@@ -1661,6 +1670,7 @@ const REPLAY_RUNTIME = `(function(){
   } else {
     img.style.display = "none";
     emptyMsg.style.display = "block";
+    noMedia();
   }
 
   // Screenshot gallery — with no video/DOM-replay, show ALL screenshots as

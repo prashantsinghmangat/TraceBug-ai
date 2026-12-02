@@ -11,7 +11,10 @@ import type { TicketMeta } from "../ticket-store-client";
 import type { BugReport, StoredSession } from "../types";
 import { buildReport } from "../report-builder";
 import { exportSessionAsHtml } from "../exporters/html-replay";
-import { generateAIPrompt } from "../exporters/ai-prompt";
+import {
+  generateAIPrompt, generateMcpPrompt, exportReportAsMarkdown, exportReportAsAiHtml,
+  openInClaude, openInChatGPT, openInClaudeCode, openInClaudeApp, CLAUDE_CODE_HINT,
+} from "../exporters/ai-prompt";
 import { MCP_SETUP } from "../exporters/agent-setup";
 import { issueTitle, issueBody } from "../integrations/tracker-client";
 import { copyText } from "../agent-handoff";
@@ -21,9 +24,12 @@ import {
   type DetailTab, type ConsoleFilter, type NetworkFilter,
 } from "./detail";
 import { renderAudits, renderConnections, renderUsage, renderAccount, renderShare, renderChecklist, setChecklistFlag } from "./sections";
-import { send, h, safeHttpUrl, announce, section, copyRow, type Child } from "./dom";
+import { openIssuePanel, panelCapable } from "./issue-panel";
+import { icon, mark } from "./icons";
+import { renderMarkdownView } from "../ui/md-view";
+import { ask, send, h, safeHttpUrl, announce, section, copyRow, type Child } from "./dom";
 import {
-  DEFAULT_FILTER, filterCaptures, siteOptions, statsLine, formatWhen, formatSize, displayTitle,
+  DEFAULT_FILTER, SORTS, statusCounts, repeatGroups, errorKey, type CaptureSort, STATUSES, statusOf, statusLabel, type TicketStatus, filterCaptures, siteOptions, statsLine, formatWhen, formatSize, displayTitle,
   hostOf, captureTime, parseRoute, captureHash, type CaptureFilter, type DateRange,
 } from "./model";
 
@@ -36,8 +42,10 @@ interface State {
   tickets: TicketMeta[] | null;
   loadError: string;
   filter: CaptureFilter;
+  /** Ticket ids ticked for a bulk action (owner, 2026-12-01). */
+  selected: Set<string>;
 }
-const state: State = { tickets: null, loadError: "", filter: { ...DEFAULT_FILTER } };
+const state: State = { tickets: null, loadError: "", filter: { ...DEFAULT_FILTER }, selected: new Set() };
 
 let content: HTMLElement;
 let countEl: HTMLElement | null;
@@ -69,24 +77,85 @@ function ticketReport(ticket: StoredSession, forIssue = false): BugReport {
   return report;
 }
 
+// ── The saved recording (owner, 2026-12-01) ─────────────────────────────────
+let _videoUrl = "";
+function dropVideoUrl(): void {
+  if (_videoUrl) { try { URL.revokeObjectURL(_videoUrl); } catch { /* gone */ } _videoUrl = ""; }
+}
+
+function b64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** The ticket's recording, read back piece by piece from the worker. */
+async function loadTicketVideo(id: string, v: NonNullable<TicketMeta["video"]>): Promise<Blob | null> {
+  const parts: Uint8Array[] = [];
+  for (let i = 0; i < v.pieces; i++) {
+    const res = await send<{ data: string }>("tb:tickets:video-get", { id, i });
+    if (!res.ok || typeof res.data !== "string") return null;
+    try { parts.push(b64ToBytes(res.data)); } catch { return null; }
+  }
+  return new Blob(parts as BlobPart[], { type: v.mimeType || "video/webm" });
+}
+
 /** Resolves to the file name, or "" if the export failed. */
-async function exportTicket(id: string, btn: HTMLButtonElement): Promise<string> {
-  const label = btn.textContent;
+/**
+ * A button with an icon and a label. `labelVisible: false` keeps the label for
+ * screen readers (and the tooltip) only, for icon-only buttons.
+ */
+function iconButton(glyph: SVGSVGElement, label: string, attrs: Record<string, string>, labelVisible = true): HTMLButtonElement {
+  const b = h("button", { type: "button", title: label, ...attrs });
+  b.appendChild(glyph);
+  b.appendChild(h("span", { class: labelVisible ? "btn-label" : "sr-only", text: label }));
+  if (!labelVisible) b.classList.add("icon-only");
+  return b;
+}
+
+/** Show a short status in a button, then put its icon and label back. */
+function swapLabel(btn: HTMLButtonElement, text: string): () => void {
+  const kids = Array.from(btn.childNodes);
+  const wasIcon = btn.classList.contains("icon-only");
+  btn.classList.remove("icon-only");
+  btn.textContent = text;
+  return () => { btn.replaceChildren(...kids); if (wasIcon) btn.classList.add("icon-only"); };
+}
+
+async function exportTicket(id: string, btn: HTMLButtonElement, filename?: string): Promise<string> {
   btn.disabled = true;
-  btn.textContent = "Exporting…";
+  const restore = swapLabel(btn, "Exporting…");
   let name = "";
   try {
     const got = await loadTicket(id);
     if (!got) throw new Error("not found");
     const report = ticketReport(got.ticket);
-    report.video = undefined;
-    name = (await exportSessionAsHtml(got.ticket, report, { includeVideo: false })).filename;
+    const v = got.meta.video;
+    const blob = v ? await loadTicketVideo(id, v) : null;
+    if (v && blob) {
+      // The saved recording rides in the export, like the ticket's own export.
+      const url = URL.createObjectURL(blob);
+      try {
+        report.video = {
+          ...(report.video || {}),
+          url, dataUrl: undefined, mimeType: v.mimeType, durationMs: v.durationMs, sizeBytes: v.sizeBytes || blob.size,
+          comments: report.video?.comments || [], startedAt: report.video?.startedAt || got.ticket.createdAt,
+        };
+        name = (await exportSessionAsHtml(got.ticket, report, { includeVideo: true, filename })).filename;
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+    } else {
+      report.video = undefined;
+      name = (await exportSessionAsHtml(got.ticket, report, { includeVideo: false, filename })).filename;
+    }
     announce("Replay exported (.html)");
   } catch {
     announce("Export failed");
   }
   btn.disabled = false;
-  btn.textContent = label;
+  restore();
   return name;
 }
 
@@ -94,13 +163,13 @@ async function exportTicket(id: string, btn: HTMLButtonElement): Promise<string>
 async function armedDelete(id: string, btn: HTMLButtonElement): Promise<boolean> {
   if (btn.dataset.armed !== "true") {
     btn.dataset.armed = "true";
-    btn.textContent = "Click again to delete";
+    const restore = swapLabel(btn, "Click again to delete");
     btn.classList.add("danger");
     btn.classList.remove("secondary");
     setTimeout(() => {
       if (!btn.isConnected || btn.dataset.armed !== "true") return;
       btn.dataset.armed = "false";
-      btn.textContent = "Delete";
+      restore();
       btn.classList.remove("danger");
       btn.classList.add("secondary");
     }, 3000);
@@ -151,12 +220,29 @@ function renderCaptures(): void {
 
   content.appendChild(renderFilters());
 
-  const shown = filterCaptures(state.tickets, state.filter, Date.now());
+  const all = state.tickets;
+  // Drop ticks for tickets that are gone.
+  for (const id of [...state.selected]) if (!all.some((t) => t.id === id)) state.selected.delete(id);
+  const shown = filterCaptures(all, state.filter, Date.now());
+  const groups = repeatGroups(all);
   const summary = h("p", { class: "muted result-count", "data-home": "result-count", "aria-live": "polite" });
-  summary.textContent = shown.length === state.tickets.length
+  summary.textContent = shown.length === all.length
     ? `${shown.length} ticket${shown.length === 1 ? "" : "s"}`
-    : `${shown.length} of ${state.tickets.length} tickets`;
-  content.appendChild(summary);
+    : `${shown.length} of ${all.length} tickets`;
+  const selAll = h("input", { type: "checkbox", id: "sel-all", "data-home": "select-all" });
+  selAll.checked = shown.length > 0 && shown.every((m) => state.selected.has(m.id));
+  selAll.indeterminate = !selAll.checked && shown.some((m) => state.selected.has(m.id));
+  selAll.addEventListener("change", () => {
+    for (const m of shown) { if (selAll.checked) state.selected.add(m.id); else state.selected.delete(m.id); }
+    rerenderGridOnly();
+  });
+  content.appendChild(h("div", { class: "result-row" },
+    h("div", { class: "result-left" },
+      h("label", { class: "check-row select-all", for: "sel-all" }, selAll, h("span", { text: "Select all" })),
+      statusStrip(all)),
+    summary));
+  const bar = bulkBar();
+  if (bar) content.appendChild(bar);
 
   if (shown.length === 0) {
     const clear = h("button", { type: "button", class: "secondary", text: "Clear filters" });
@@ -167,7 +253,7 @@ function renderCaptures(): void {
   }
 
   const grid = h("ul", { class: "grid", "data-home": "grid", "aria-label": "Saved tickets" });
-  for (const m of shown) grid.appendChild(renderCard(m));
+  for (const m of shown) grid.appendChild(renderCard(m, groups));
   content.appendChild(grid);
 }
 
@@ -198,7 +284,28 @@ function renderFilters(): HTMLElement {
   }
   date.addEventListener("change", () => { state.filter = { ...state.filter, date: date.value as DateRange }; rerenderGridOnly(); });
 
-  return h("div", { class: "filters", role: "search" }, search, site, date);
+  const status = h("select", { id: "status-filter", "aria-label": "Status" });
+  status.appendChild(h("option", { value: "", text: "Any status" }));
+  for (const s of STATUSES) {
+    const o = h("option", { value: s.id, text: s.label });
+    if (s.id === f.status) o.selected = true;
+    status.appendChild(o);
+  }
+  status.addEventListener("change", () => { state.filter = { ...state.filter, status: status.value as TicketStatus | "" }; rerenderGridOnly(); });
+
+  const sort = h("select", { id: "sort", "aria-label": "Sort" });
+  for (const s of SORTS) {
+    const o = h("option", { value: s.id, text: s.label });
+    if (s.id === (f.sort || "newest")) o.selected = true;
+    sort.appendChild(o);
+  }
+  sort.addEventListener("change", () => { state.filter = { ...state.filter, sort: sort.value as CaptureSort }; rerenderGridOnly(); });
+
+  const row = h("div", { class: "filters", role: "search" }, search, site, status, date, sort);
+  if (!f.group) return row;
+  const clearGroup = h("button", { type: "button", class: "secondary small", id: "group-clear", "data-action": "group-clear", text: "Show all" });
+  clearGroup.addEventListener("click", () => { state.filter = { ...state.filter, group: "" }; rerenderGridOnly(); });
+  return h("div", {}, row, h("p", { class: "note group-note", "data-home": "group-note" }, "Showing tickets with the same error. ", clearGroup));
 }
 
 /** Re-render below the filters, keeping focus and caret in the search box. */
@@ -218,32 +325,94 @@ function rerenderGridOnly(): void {
   }
 }
 
-function renderCard(m: TicketMeta): HTMLElement {
+const SVG_NS = "http://www.w3.org/2000/svg";
+/** A small stroke icon, built as nodes. */
+function mediaIcon(kind: "image" | "play", size = 14): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const shapes: Array<[string, Record<string, string>]> = kind === "image"
+    ? [["rect", { x: "3", y: "3", width: "18", height: "18", rx: "2" }], ["circle", { cx: "8.5", cy: "8.5", r: "1.5" }], ["path", { d: "M21 15l-5-5L5 21" }]]
+    : [["polygon", { points: "6 4 20 12 6 20 6 4", fill: "currentColor" }]];
+  for (const [tag, attrs] of shapes) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.appendChild(el);
+  }
+  return svg;
+}
+
+function mediaBadges(m: TicketMeta): HTMLElement | null {
+  const wrap = h("div", { class: "thumb-badges", "data-home": "media-badges" });
+  if (m.shotsCount > 0) {
+    const n = m.shotsCount;
+    wrap.appendChild(h("span", { class: "media-badge", "data-media": "shots", title: `${n} screenshot${n === 1 ? "" : "s"}` },
+      mediaIcon("image"), String(n), h("span", { class: "sr-only", text: ` screenshot${n === 1 ? "" : "s"}` })));
+  }
+  if (m.video) {
+    const secs = Math.round((m.video.durationMs || 0) / 1000);
+    const len = secs ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "Video";
+    wrap.appendChild(h("span", { class: "media-badge", "data-media": "video", title: secs ? `Video, ${len}` : "Video" },
+      mediaIcon("play", 12), h("span", { class: "sr-only", text: "video " }), len));
+  }
+  return wrap.childElementCount ? wrap : null;
+}
+
+function renderCard(m: TicketMeta, groups: Map<string, number> = new Map()): HTMLElement {
   const title = displayTitle(m);
-  const thumb = h("div", { class: "thumb", "aria-hidden": "true" });
+  const thumb = h("div", { class: "thumb" });
+  const pick = h("input", { type: "checkbox", id: `sel-${m.id}`, "data-home": "select" });
+  pick.checked = state.selected.has(m.id);
+  pick.addEventListener("change", () => {
+    if (pick.checked) state.selected.add(m.id); else state.selected.delete(m.id);
+    rerenderGridOnly();
+  });
+  thumb.appendChild(h("label", { class: "pick", for: `sel-${m.id}`, title: "Select" }, pick, h("span", { class: "sr-only", text: `Select ${title}` })));
   if (m.thumbnail && m.thumbnail.startsWith("data:image/")) {
     thumb.appendChild(h("img", { src: m.thumbnail, alt: "", loading: "lazy" }));
+  } else if (m.video) {
+    thumb.classList.add("thumb-video");
+    thumb.appendChild(mediaIcon("play", 34));
   } else {
-    thumb.textContent = "📋";
+    thumb.appendChild(h("span", { "aria-hidden": "true", text: "📋" }));
   }
+  // What's inside, at a glance (owner, 2026-12-01): screenshots and video.
+  const badges = mediaBadges(m);
+  if (badges) thumb.appendChild(badges);
   const open = h("a", { class: "card-title", href: captureHash(m.id), text: title, title });
-  const exportBtn = h("button", { type: "button", class: "secondary small", "data-action": "export", text: "Export" });
-  const delBtn = h("button", { type: "button", class: "secondary small", "data-action": "delete", text: "Delete" });
+  const exportBtn = iconButton(icon("download"), "Export .html", { class: "secondary small", "data-action": "export" }, false);
+  const delBtn = iconButton(icon("trash"), "Delete", { class: "secondary small", "data-action": "delete" }, false);
   exportBtn.addEventListener("click", () => { void exportTicket(m.id, exportBtn); });
   delBtn.addEventListener("click", async () => {
     if (await armedDelete(m.id, delBtn)) renderCaptures();
   });
-  const li = h("li", { class: "capture card", "data-id": m.id },
+  const li = h("li", { class: "capture card clickable", "data-id": m.id },
     thumb,
     h("div", { class: "capture-body" },
       open,
-      h("div", { class: "capture-site", text: hostOf(m.origin) }),
+      h("div", { class: "capture-site" }, statusChip(m), hostOf(m.origin)),
       h("div", { class: "capture-meta" }, formatWhen(captureTime(m), Date.now()), " · ", statsLine(m)),
       m.screenshotsDropped ? h("div", { class: "warn-text", text: "Saved without screenshots (storage was full)" }) : null,
       issueBadge(m),
+      repeatBadge(m, groups),
     ),
     h("div", { class: "capture-actions" }, exportBtn, delBtn),
   );
+  // Anywhere on the card opens it, except its buttons and links (and a text
+  // selection the user is making).
+  li.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest("button, a, input, label, select")) return;
+    if (String(window.getSelection?.() || "")) return;
+    location.hash = captureHash(m.id);
+  });
   return li;
 }
 
@@ -265,6 +434,7 @@ interface Detail {
 let detail: Detail | null = null;
 
 async function renderCapture(id: string, tab: string | undefined): Promise<void> {
+  dropVideoUrl();
   content.textContent = "";
   const back = h("a", { href: "#", class: "back", text: "← All captures" });
   content.appendChild(back);
@@ -297,27 +467,29 @@ async function renderCapture(id: string, tab: string | undefined): Promise<void>
   const title = ticket.title || displayTitle(meta) || report?.title || "Untitled ticket";
   const link = safeHttpUrl(ticket.environment?.url || meta.url || "");
 
-  const issueBtn = h("button", { type: "button", class: "secondary", "data-action": "create-issue", text: "Create GitHub issue" });
+  const issueBtn = iconButton(mark("github"), "Create GitHub issue", { class: "secondary", "data-action": "create-issue" });
   issueBtn.addEventListener("click", () => { void createIssue(d, issueBtn); });
-  const agentBtn = h("button", { type: "button", class: "secondary", "data-action": "copy-agent", text: "Copy for agent" });
-  agentBtn.addEventListener("click", () => { void copyForAgent(d); });
-  const exportBtn = h("button", { type: "button", "data-action": "export", text: "Export .html" });
+  const exportBtn = iconButton(icon("download"), "Export .html", { "data-action": "export" });
   exportBtn.addEventListener("click", () => { void exportTicket(id, exportBtn); });
-  const delBtn = h("button", { type: "button", class: "secondary", "data-action": "delete", text: "Delete" });
+  const agentBtn = sendToAgent(d, exportBtn);
+  const delBtn = iconButton(icon("trash"), "Delete", { class: "secondary", "data-action": "delete" }, false);
   delBtn.addEventListener("click", async () => {
     if (await armedDelete(id, delBtn)) location.hash = "";
   });
   const openSite = link
-    ? h("a", { class: "btn secondary", href: link, target: "_blank", rel: "noopener noreferrer", "data-action": "open-site", text: "Open site" })
+    ? h("a", { class: "btn secondary icon-only", href: link, target: "_blank", rel: "noopener noreferrer", "data-action": "open-site", title: "Open site" },
+      icon("external"), h("span", { class: "sr-only", text: "Open site" }))
     : null;
 
   content.appendChild(h("div", { class: "detail-head", "data-home": "detail" },
     h("div", { class: "detail-title" },
-      h("h1", { text: title, tabindex: "-1", id: "pageTitle" }),
-      h("p", { class: "muted" }, hostOf(meta.origin), " · ", formatWhen(captureTime(meta), Date.now()), " · ", statsLine(meta)),
-      h("div", { "data-home": "issue-slot" }, issueBadge(meta)),
+      h("div", { class: "title-row" }, h("h1", { text: title, tabindex: "-1", id: "pageTitle" }), renameButton(d)),
+      h("div", { class: "meta-row" },
+        statusPicker(d),
+        h("span", { class: "muted" }, hostOf(meta.origin), " · ", formatWhen(captureTime(meta), Date.now()), " · ", statsLine(meta)),
+        h("span", { "data-home": "issue-slot" }, issueBadge(meta))),
     ),
-    h("div", { class: "actions" }, exportBtn, issueBtn, agentBtn, openSite, delBtn),
+    h("div", { class: "actions" }, exportBtn, moreExports(d), issueBtn, agentBtn, openSite, delBtn),
   ));
   content.appendChild(h("div", { class: "note", "data-home": "issue-note", hidden: true }));
 
@@ -392,13 +564,31 @@ function renderTab(): void {
 
 function renderInfo(panel: HTMLElement, d: Detail): void {
   const { meta, ticket, report } = d;
+  if (meta.video) {
+    const v = meta.video;
+    const player = h("video", { controls: true, preload: "metadata", playsinline: true, class: "ticket-video", "data-home": "ticket-video" });
+    const note = h("p", { class: "muted", "data-home": "video-note", text: "Loading the recording…" });
+    const secs = Math.round((v.durationMs || 0) / 1000);
+    const len = secs ? ` · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "";
+    panel.appendChild(section(`Recording (${formatSize(v.sizeBytes) || "video"}${len})`, player, note));
+    void (async () => {
+      const blob = _videoUrl && player.dataset.src === _videoUrl ? null : await loadTicketVideo(d.id, v);
+      if (!player.isConnected) return;
+      if (!blob) { note.textContent = "The recording couldn't be read."; return; }
+      dropVideoUrl();
+      _videoUrl = URL.createObjectURL(blob);
+      player.src = _videoUrl;
+      player.dataset.src = _videoUrl;
+      note.remove();
+    })();
+  }
   const errorText = ticket.errorSummary || ticket.errorMessage || "";
   if (report?.summary || errorText) {
     panel.appendChild(section("Summary",
       report?.summary ? h("p", { text: report.summary }) : null,
       errorText ? h("pre", { class: "error-box", text: errorText }) : null));
   }
-  if (ticket.description) panel.appendChild(section("Description", h("p", { class: "pre", text: ticket.description })));
+  panel.appendChild(descriptionSection(d));
   const steps = report?.steps || "";
   if (steps) panel.appendChild(section("Steps to reproduce", h("pre", { class: "steps-box", text: steps })));
 
@@ -437,11 +627,65 @@ function renderInfo(panel: HTMLElement, d: Detail): void {
   }
 }
 
+/**
+ * The description, read as formatted text (the ticket's own renderer, which
+ * escapes everything first); Edit markdown shows the raw text to change, and
+ * Save writes it through the worker (owner, 2026-12-01).
+ */
+function descriptionSection(d: Detail): HTMLElement {
+  const view = h("div", { class: "desc-view", "data-home": "desc-view" });
+  const paint = () => {
+    const md = d.ticket.description || "";
+    // renderMarkdownView escapes the text before adding its own tags; parsed
+    // into an inert document, then its nodes moved in (no innerHTML).
+    view.textContent = "";
+    if (md.trim()) {
+      const doc = new DOMParser().parseFromString(`<body>${renderMarkdownView(md)}</body>`, "text/html");
+      view.append(...Array.from(doc.body.childNodes));
+    }
+    if (!md.trim()) view.appendChild(h("p", { class: "muted", text: "No description yet." }));
+  };
+  paint();
+  const edit = iconButton(icon("pencil", 14), "Edit markdown", { class: "secondary small", "data-action": "edit-desc" });
+  const sec = section("Description", view);
+  const hdr = sec.querySelector("h2");
+  if (hdr) { const row = h("div", { class: "sec-row" }); hdr.replaceWith(row); row.append(hdr, edit); }
+  edit.addEventListener("click", () => {
+    const area = h("textarea", { class: "desc-edit", "data-home": "desc-edit", "aria-label": "Description (markdown)", rows: "12" });
+    area.value = d.ticket.description || "";
+    const save = iconButton(icon("check", 14), "Save", { class: "small", "data-action": "save-desc" });
+    const cancel = iconButton(icon("close", 14), "Cancel", { class: "secondary small", "data-action": "cancel-desc" });
+    const box = h("div", { class: "desc-editor" }, area, h("div", { class: "actions" }, save, cancel));
+    view.replaceWith(box);
+    edit.hidden = true;
+    area.focus();
+    const close = () => { box.replaceWith(view); edit.hidden = false; edit.focus(); };
+    cancel.addEventListener("click", close);
+    area.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } });
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      const res = await send<{ ticket: StoredSession; meta: TicketMeta }>("tb:tickets:set-description", { id: d.id, description: area.value });
+      save.disabled = false;
+      if (res.ok && res.ticket) {
+        d.ticket = res.ticket;
+        if (res.meta) d.meta = res.meta;
+        try { d.report = ticketReport(d.ticket); } catch { /* keep the old one */ }
+        paint();
+        close();
+        announce("Description saved");
+      } else {
+        announce(res.ok ? "Couldn't save the description" : res.error || "Couldn't save the description");
+      }
+    });
+  });
+  return sec;
+}
+
 /** A row of toggle buttons (aria-pressed) that re-renders the tab. */
-function segmented<T extends string>(label: string, options: [T, string][], value: T, set: (v: T) => void): HTMLElement {
+function segmented<T extends string>(label: string, options: [T, string, SVGSVGElement?][], value: T, set: (v: T) => void): HTMLElement {
   const g = h("div", { class: "seg", role: "group", "aria-label": label });
-  for (const [v, text] of options) {
-    const b = h("button", { type: "button", class: "seg-btn", "data-filter": v, "aria-pressed": v === value ? "true" : "false", text });
+  for (const [v, text, glyph] of options) {
+    const b = h("button", { type: "button", class: "seg-btn", "data-filter": v, "aria-pressed": v === value ? "true" : "false" }, glyph || null, text);
     b.addEventListener("click", () => { set(v); renderTab(); (document.querySelector(`.seg-btn[data-filter="${v}"]`) as HTMLElement | null)?.focus(); });
     g.appendChild(b);
   }
@@ -521,7 +765,7 @@ function renderAgent(panel: HTMLElement, d: Detail): void {
   // 1. Set up once, per agent.
   const tools = Object.entries(MCP_SETUP);
   const setup = MCP_SETUP[d.agentTool] || MCP_SETUP.claude;
-  const picker = segmented<string>("Your coding agent", tools.map(([k, v]) => [k, v.label] as [string, string]), d.agentTool, (v) => { d.agentTool = v; });
+  const picker = segmented<string>("Your coding agent", tools.map(([k, v]) => [k, v.label, mark(k, 14)] as [string, string, SVGSVGElement]), d.agentTool, (v) => { d.agentTool = v; });
   panel.appendChild(section("1. Connect TraceBug to your agent (once)",
     h("p", { class: "muted", text: "TraceBug's MCP server runs on your computer and reads the reports you export. Nothing is uploaded." }),
     picker,
@@ -542,6 +786,256 @@ function renderAgent(panel: HTMLElement, d: Detail): void {
   panel.appendChild(section("3. Paste this into your agent",
     copyRow("Prompt", agentPrompt(d.exportedAs || undefined), "copy-prompt"),
     h("p", { class: "muted", text: "Using a chat instead of a coding agent? Copy for agent (at the top) copies the whole report as text." })));
+}
+
+/** "4 Open · 2 QA ready · 7 Closed": each count filters (owner, 2026-12-01). */
+function statusStrip(list: TicketMeta[]): HTMLElement {
+  const strip = h("div", { class: "status-strip", role: "group", "aria-label": "Tickets by status", "data-home": "status-strip" });
+  for (const s of statusCounts(list)) {
+    if (!s.count) continue;
+    const on = state.filter.status === s.id;
+    const b = h("button", {
+      type: "button", class: `count-btn st-${s.id}`, id: `cnt-${s.id}`, "data-status": s.id, "aria-pressed": on ? "true" : "false",
+      title: on ? "Show every status" : `Show only ${s.label}`,
+    }, h("strong", { text: String(s.count) }), " ", s.label);
+    b.addEventListener("click", () => { state.filter = { ...state.filter, status: on ? "" : s.id }; rerenderGridOnly(); });
+    strip.appendChild(b);
+  }
+  return strip;
+}
+
+/** The same error in other tickets: a badge that filters to them. */
+function repeatBadge(m: TicketMeta, groups: Map<string, number>): HTMLElement | null {
+  const key = errorKey(m);
+  const n = key ? groups.get(key) || 0 : 0;
+  if (n < 2 || state.filter.group === key) return null;
+  const b = h("button", { type: "button", class: "repeat-badge", "data-home": "repeat-badge", title: "Show the tickets with this error" },
+    `Seen in ${n} tickets`);
+  b.addEventListener("click", () => { state.filter = { ...state.filter, group: key }; rerenderGridOnly(); });
+  return b;
+}
+
+/** Ticked tickets: set status, export or delete them together. */
+function bulkBar(): HTMLElement | null {
+  const ids = [...state.selected];
+  if (!ids.length || !state.tickets) return null;
+  const n = ids.length;
+  const statusSel = h("select", { id: "bulk-status", "data-home": "bulk-status", "aria-label": "Set status of the selected tickets" });
+  statusSel.appendChild(h("option", { value: "", text: "Set status…" }));
+  for (const s of STATUSES) statusSel.appendChild(h("option", { value: s.id, text: s.label }));
+  statusSel.addEventListener("change", async () => {
+    const want = statusSel.value as TicketStatus;
+    if (!want) return;
+    statusSel.disabled = true;
+    let done = 0;
+    for (const id of ids) {
+      const res = await send<{ meta: TicketMeta }>("tb:tickets:set-status", { id, status: want });
+      if (res.ok && res.meta && state.tickets) { state.tickets = state.tickets.map((t) => (t.id === id ? res.meta : t)); done++; }
+    }
+    announce(`${done} ticket${done === 1 ? "" : "s"} set to ${statusLabel(want)}`);
+    rerenderGridOnly();
+  });
+  const exp = iconButton(icon("download"), "Export", { class: "secondary small", id: "bulk-export", "data-action": "bulk-export" });
+  exp.addEventListener("click", async () => {
+    exp.disabled = true;
+    let i = 0;
+    for (const id of ids) { exp.textContent = `Exporting ${++i} of ${n}…`; await exportTicket(id, h("button")); }
+    announce(`Exported ${n} ticket${n === 1 ? "" : "s"}`);
+    rerenderGridOnly();
+  });
+  const del = iconButton(icon("trash"), `Delete ${n}`, { class: "secondary small", id: "bulk-delete", "data-action": "bulk-delete" });
+  let armed = false;
+  del.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      del.classList.add("danger");
+      del.textContent = `Delete ${n} ticket${n === 1 ? "" : "s"}? Click again`;
+      setTimeout(() => { if (del.isConnected && armed) rerenderGridOnly(); }, 4000);
+      return;
+    }
+    del.disabled = true;
+    let gone = 0;
+    for (const id of ids) {
+      const res = await send<object>("tb:tickets:delete", { id });
+      if (res.ok || res.code === "not_found") gone++;
+    }
+    state.selected.clear();
+    await loadTickets();
+    announce(`Deleted ${gone} ticket${gone === 1 ? "" : "s"}`);
+    renderCaptures();
+  });
+  const clear = h("button", { type: "button", class: "secondary small", id: "bulk-clear", "data-action": "bulk-clear", text: "Clear" });
+  clear.addEventListener("click", () => { state.selected.clear(); rerenderGridOnly(); });
+  return h("div", { class: "bulk-bar card", role: "region", "aria-label": "Selected tickets", "data-home": "bulk-bar" },
+    h("strong", { text: `${n} selected` }), statusSel, exp, del, clear);
+}
+
+/** Rename in place (owner, 2026-12-01): the worker writes the title. */
+function renameButton(d: Detail): HTMLElement {
+  const btn = iconButton(icon("pencil", 14), "Rename", { class: "secondary small", "data-action": "rename" }, false);
+  btn.addEventListener("click", () => {
+    const h1 = document.getElementById("pageTitle");
+    const row = btn.parentElement;
+    if (!h1 || !row) return;
+    const input = h("input", { type: "text", class: "title-input", "data-home": "title-input", "aria-label": "Ticket title", maxlength: "300" });
+    input.value = d.ticket.title || d.meta.title || "";
+    const save = iconButton(icon("check", 14), "Save", { class: "small", "data-action": "save-title" });
+    const cancel = iconButton(icon("close", 14), "Cancel", { class: "secondary small", "data-action": "cancel-title" });
+    const editor = h("div", { class: "title-editor" }, input, save, cancel);
+    row.replaceWith(editor);
+    input.focus();
+    input.select();
+    const close = () => { editor.replaceWith(row); btn.focus(); };
+    const commit = async () => {
+      save.disabled = true;
+      const res = await send<{ meta: TicketMeta; ticket: StoredSession }>("tb:tickets:set-title", { id: d.id, title: input.value });
+      save.disabled = false;
+      if (!res.ok || !res.meta) { announce(res.ok ? "Couldn't rename it" : res.error || "Couldn't rename it"); return; }
+      d.meta = res.meta;
+      if (res.ticket) d.ticket = res.ticket;
+      if (state.tickets) state.tickets = state.tickets.map((t) => (t.id === d.id ? res.meta : t));
+      h1.textContent = d.ticket.title || displayTitle(d.meta);
+      close();
+      announce("Renamed");
+    };
+    save.addEventListener("click", () => { void commit(); });
+    cancel.addEventListener("click", close);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); void commit(); }
+      if (e.key === "Escape") { e.preventDefault(); close(); }
+    });
+  });
+  return btn;
+}
+
+interface MenuItem { label: string; sub?: string; action: string; run: () => void }
+
+/** A button that opens a small menu (Escape and outside clicks close it). */
+function dropMenu(btn: HTMLButtonElement, items: MenuItem[], hint?: string): HTMLElement {
+  btn.setAttribute("aria-haspopup", "menu");
+  btn.setAttribute("aria-expanded", "false");
+  const menu = h("div", { class: "menu", role: "menu", hidden: true });
+  for (const it of items) {
+    const b = h("button", { type: "button", role: "menuitem", class: "menu-item", "data-action": it.action },
+      h("span", { text: it.label }), it.sub ? h("span", { class: "menu-sub", text: it.sub }) : null);
+    b.addEventListener("click", () => { close(); it.run(); });
+    menu.appendChild(b);
+  }
+  if (hint) menu.appendChild(h("p", { class: "menu-hint", text: hint }));
+  const wrap = h("div", { class: "menu-wrap" }, btn, menu);
+  const onDoc = (e: MouseEvent) => { if (!wrap.contains(e.target as Node)) close(); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); btn.focus(); } };
+  function close() {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("mousedown", onDoc);
+    document.removeEventListener("keydown", onKey);
+  }
+  btn.addEventListener("click", () => {
+    if (!menu.hidden) { close(); return; }
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    (menu.querySelector("button") as HTMLElement | null)?.focus();
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+  });
+  return wrap;
+}
+
+/**
+ * Send to agent (owner, 2026-12-01: open the app, like Jam). Claude Code gets
+ * the replay saved to Downloads and a short prompt naming it, so the agent
+ * reads the whole report through TraceBug's MCP server (the prompt carries the
+ * one-line setup too). The link opens first: browsers only let a page open an
+ * app straight from a click. Chats get the report text; it is also copied.
+ */
+function sendToAgent(d: Detail, exportBtn: HTMLButtonElement): HTMLElement {
+  const btn = h("button", { type: "button", class: "secondary", "data-action": "send-agent", title: "Send this ticket to an AI agent" },
+    icon("sparkle"), h("span", { class: "btn-label", text: "Send to agent" }), icon("chevron", 14));
+  const chatPrompt = () => d.report ? generateAIPrompt(d.report, { reporterNotes: d.ticket.description || undefined }) : "";
+  const viaChat = (open: (p: string) => unknown, where: string) => () => {
+    const p = chatPrompt();
+    if (!p) { announce("This ticket's data couldn't be read."); return; }
+    open(p);
+    void copyText(p).then((ok) => announce(ok ? `Opened ${where}; the report is also on your clipboard` : `Opened ${where}`));
+  };
+  return dropMenu(btn, [
+    { label: "Claude Code", sub: "terminal", action: "agent-claude-code", run: () => {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      const file = `tracebug-replay-${d.id.slice(0, 8)}-${stamp}.html`;
+      openInClaudeCode(generateMcpPrompt(file));
+      void exportTicket(d.id, exportBtn, file).then((name) => announce(name ? "Opened Claude Code; the report is in Downloads" : "Opened Claude Code, but the export failed"));
+    } },
+    { label: "Claude", sub: "desktop app", action: "agent-claude-app", run: viaChat(openInClaudeApp, "the Claude app") },
+    { label: "Claude", sub: "web", action: "agent-claude-web", run: viaChat(openInClaude, "claude.ai") },
+    { label: "ChatGPT", sub: "web", action: "agent-chatgpt", run: viaChat(openInChatGPT, "ChatGPT") },
+    { label: "Copy prompt", action: "copy-agent", run: () => { void copyForAgent(d); } },
+  ], CLAUDE_CODE_HINT);
+}
+
+/** More exports: the ticket's .md report and AI report (.html), like the ticket has. */
+function moreExports(d: Detail): HTMLElement {
+  const btn = iconButton(icon("chevron", 14), "More exports", { class: "secondary icon-only-sm", "data-action": "more-exports", "aria-haspopup": "menu", "aria-expanded": "false" }, false);
+  const menu = h("div", { class: "menu", role: "menu", "data-home": "export-menu", hidden: true });
+  const item = (label: string, action: string, run: () => void) => {
+    const b = h("button", { type: "button", role: "menuitem", class: "menu-item", "data-action": action, text: label });
+    b.addEventListener("click", () => { close(); try { run(); announce(`${label} downloaded`); } catch { announce("Export failed"); } });
+    menu.appendChild(b);
+  };
+  const report = () => { const r = ticketReport(d.ticket); return r; };
+  item("Report (.md)", "export-md", () => { exportReportAsMarkdown(report(), { reporterNotes: d.ticket.description || undefined }); });
+  item("AI report (.html)", "export-ai", () => { exportReportAsAiHtml(report(), { reporterNotes: d.ticket.description || undefined }); });
+  const onDoc = (e: MouseEvent) => { if (!wrap.contains(e.target as Node)) close(); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); btn.focus(); } };
+  function close() {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("mousedown", onDoc);
+    document.removeEventListener("keydown", onKey);
+  }
+  btn.addEventListener("click", () => {
+    if (!menu.hidden) { close(); return; }
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    (menu.firstElementChild as HTMLElement | null)?.focus();
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+  });
+  const wrap = h("div", { class: "menu-wrap" }, btn, menu);
+  return wrap;
+}
+
+function statusChip(m: TicketMeta): HTMLElement {
+  const s = statusOf(m);
+  return h("span", { class: `status-chip st-${s}`, "data-home": "status-chip", "data-status": s, text: statusLabel(s) });
+}
+
+/** The ticket's status, changed in place (the worker writes it). */
+function statusPicker(d: Detail): HTMLElement {
+  const sel = h("select", { class: "status-select", "data-home": "status-select", "aria-label": "Status" });
+  const cur = statusOf(d.meta);
+  for (const s of STATUSES) {
+    const o = h("option", { value: s.id, text: s.label });
+    if (s.id === cur) o.selected = true;
+    sel.appendChild(o);
+  }
+  sel.dataset.status = cur;
+  sel.addEventListener("change", async () => {
+    const want = sel.value as TicketStatus;
+    sel.disabled = true;
+    const res = await send<{ meta: TicketMeta }>("tb:tickets:set-status", { id: d.id, status: want });
+    sel.disabled = false;
+    if (res.ok && res.meta) {
+      d.meta = res.meta;
+      sel.dataset.status = want;
+      if (state.tickets) state.tickets = state.tickets.map((t) => (t.id === d.id ? res.meta : t));
+      announce(`Status: ${statusLabel(want)}`);
+    } else {
+      sel.value = statusOf(d.meta);
+      announce(res.ok ? "Couldn't change the status" : res.error || "Couldn't change the status");
+    }
+  });
+  return h("label", { class: "status-label" }, h("span", { class: "sr-only", text: "Status" }), sel);
 }
 
 function issueBadge(meta: TicketMeta): HTMLElement | null {
@@ -574,8 +1068,25 @@ async function createIssue(d: Detail, btn: HTMLButtonElement): Promise<void> {
   const payload: Record<string, unknown> = { title: issueTitle(report, true), body: issueBody(report, true) };
   if (files.length) payload.attachments = files;
   btn.disabled = true;
-  const res = await send<{ pending: boolean }>("tb:home:create-issue", { ticketId: d.id, payload });
+  const inPage = panelCapable();
+  const res = await send<{ pending: boolean; panel?: { id: string; nonce: string } | null }>(
+    "tb:home:create-issue", { ticketId: d.id, payload, panel: inPage });
   btn.disabled = false;
+  if (res.ok && res.panel && typeof res.panel.id === "string" && typeof res.panel.nonce === "string") {
+    // On the page (Chrome): the Create panel slides in over Home.
+    showIssueNote();
+    const { id, nonce } = res.panel;
+    openIssuePanel(id, nonce, {
+      opener: btn,
+      onClose: () => { void refresh(); },
+      onFallback: () => {
+        // The frame didn't come up: the worker opens its window instead.
+        void fallbackToWindow(id, nonce);
+      },
+    });
+    announce("Create issue panel opened");
+    return;
+  }
   if (res.ok) {
     showIssueNote("Pick the repository and press Create in the TraceBug window. The issue link shows here afterwards.");
     announce("Opened the Create issue window");
@@ -589,6 +1100,13 @@ async function createIssue(d: Detail, btn: HTMLButtonElement): Promise<void> {
   }
   showIssueNote(res.error || "Couldn't start the issue.");
   announce(res.error || "Couldn't start the issue.");
+}
+
+/** The panel frame never loaded: ask the worker for its window instead. */
+async function fallbackToWindow(id: string, nonce: string): Promise<void> {
+  const res = await ask<{ ok?: boolean; error?: string }>({ type: "tb:panel:fallback", id, nonce });
+  if (res && res.ok) showIssueNote("Pick the repository and press Create in the TraceBug window. The issue link shows here afterwards.");
+  else showIssueNote((res && res.error) || "Couldn't open the Create issue window.");
 }
 
 /** Back on Home after the Create window: show the new issue's badge. */
@@ -621,7 +1139,7 @@ async function route(focus = true): Promise<void> {
     document.title = `TraceBug Home — ${SECTION_TITLES[r.view]}`;
     if (r.view === "audits") await renderAudits(content, current("audits"));
     else if (r.view === "connections") renderConnections(content);
-    else if (r.view === "usage") await renderUsage(content, current("usage"));
+    else if (r.view === "usage") await renderUsage(content, current("usage"), () => { void loadTickets(); });
     else if (r.view === "share") renderShare(content);
     else await renderAccount(content, current("account"));
   } else {
@@ -645,7 +1163,7 @@ function refreshSection(): void {
   const v = parseRoute(location.hash).view;
   const current = () => parseRoute(location.hash).view === v;
   if (v === "audits") void renderAudits(content, current);
-  else if (v === "usage") void renderUsage(content, current);
+  else if (v === "usage") void renderUsage(content, current, () => { void loadTickets(); });
   else if (v === "account") void renderAccount(content, current);
 }
 

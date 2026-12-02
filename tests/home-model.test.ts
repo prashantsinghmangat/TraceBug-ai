@@ -104,3 +104,58 @@ describe("helpers", () => {
     expect(parseRoute("#capture/%E0%A4%A")).toEqual({ view: "captures" });
   });
 });
+
+import { STATUSES, statusOf, statusLabel } from "../src/home/model";
+
+describe("status", () => {
+  it("defaults to open, filters, and labels in workflow order", () => {
+    expect(STATUSES.map((s) => s.label)).toEqual(["Open", "In progress", "Dev done", "QA ready", "UAT ready", "Closed"]);
+    expect(statusOf({})).toBe("open");
+    expect(statusOf({ status: "bogus" as never })).toBe("open");
+    expect(statusLabel("uat_ready")).toBe("UAT ready");
+    const l = [meta("a"), meta("b", { status: "closed" }), meta("c", { status: "qa_ready" })];
+    expect(filterCaptures(l, { ...DEFAULT_FILTER, status: "closed" }, NOW).map((m) => m.id)).toEqual(["b"]);
+    expect(filterCaptures(l, { ...DEFAULT_FILTER, status: "open" }, NOW).map((m) => m.id)).toEqual(["a"]);
+    expect(filterCaptures(l, { ...DEFAULT_FILTER, status: "" }, NOW)).toHaveLength(3);
+  });
+});
+
+import { SORTS, statusCounts, errorKey, repeatGroups, staleClosed } from "../src/home/model";
+
+describe("sort, counts, repeats, clean-up (owner, 2026-12-01)", () => {
+  const l = [
+    meta("new", { updatedAt: NOW - 1000, status: "closed", origin: "https://b.test" }),
+    meta("mid", { updatedAt: NOW - 5 * DAY, status: "in_progress", origin: "https://a.test" }),
+    meta("old", { updatedAt: NOW - 40 * DAY, status: "closed", statusAt: NOW - 40 * DAY, origin: "https://c.test" }),
+  ];
+  it("sorts newest, oldest, by status and by site", () => {
+    expect(SORTS.map((s) => s.id)).toEqual(["newest", "oldest", "status", "site"]);
+    const ids = (sort: any) => filterCaptures(l, { ...DEFAULT_FILTER, sort }, NOW).map((m) => m.id);
+    expect(ids("newest")).toEqual(["new", "mid", "old"]);
+    expect(ids("oldest")).toEqual(["old", "mid", "new"]);
+    expect(ids("status")).toEqual(["mid", "new", "old"]);
+    expect(ids("site")).toEqual(["mid", "new", "old"]);
+  });
+  it("counts tickets per status in workflow order", () => {
+    const c = statusCounts(l);
+    expect(c.map((x) => x.count)).toEqual([0, 1, 0, 0, 0, 2]);
+    expect(c[5]).toMatchObject({ id: "closed", label: "Closed", count: 2 });
+  });
+  it("groups the same error, ignoring numbers, ids, quotes and URLs", () => {
+    expect(errorKey({ errorSummary: "TypeError: Cannot read 'total' of undefined at line 42" }))
+      .toBe(errorKey({ errorSummary: "TypeError: Cannot read 'price' of undefined at line 7" }));
+    expect(errorKey({ errorSummary: "No errors captured" })).toBe("");
+    expect(errorKey({ errorSummary: "" })).toBe("");
+    const g = repeatGroups([
+      meta("a", { errorSummary: "POST https://x.test/api/1 failed 500" }),
+      meta("b", { errorSummary: "POST https://x.test/api/2 failed 502" }),
+      meta("c", { errorSummary: "Something else" }),
+    ]);
+    expect([...g.values()]).toEqual([2]);
+    const key = [...g.keys()][0];
+    expect(filterCaptures([meta("a", { errorSummary: "POST https://x.test/api/1 failed 500" }), meta("c", { errorSummary: "Other" })], { ...DEFAULT_FILTER, group: key }, NOW).map((m) => m.id)).toEqual(["a"]);
+  });
+  it("clean-up picks closed tickets untouched for 30 days", () => {
+    expect(staleClosed(l, 30, NOW).map((m) => m.id)).toEqual(["old"]);
+  });
+});

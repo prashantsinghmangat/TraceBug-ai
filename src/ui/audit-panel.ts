@@ -22,7 +22,7 @@
 import type { AuditCategory, AuditRun, Issue } from "../types";
 import { runAudit, getLastAuditRun, setLastAuditRun } from "../audit";
 import { loadAuditRun } from "../audit/last-run";
-import { openInClaude } from "../exporters/ai-prompt";
+import { openInClaude, openInClaudeCode, openInClaudeApp, CLAUDE_CODE_HINT } from "../exporters/ai-prompt";
 import { compareAudits, type AuditComparison as AuditComparisonOf } from "../audit/compare";
 type AuditComparison = AuditComparisonOf<Issue>;
 import { escapeHtml, setInnerHTML, createStyleTag } from "./helpers";
@@ -116,6 +116,38 @@ let _showingSaved = false;
 let _gated = false;
 /** Free audits left after the scan just run (extension, signed out); null = no note. */
 let _freeLeft: number | null = null;
+/**
+ * Free audits used up and not signed in (owner, 2026-12-01): the result stays
+ * on screen, but Export report, Copy for AI, Open in Claude and Fix with AI
+ * wait for the free account. Never while sign-in can't be reached (the grace
+ * period fails open), and never outside the extension (the SDK isn't gated).
+ */
+let _locked = false;
+const LOCKED_TIP = "Sign in free (just your email) to export this audit or send it to your AI agent";
+
+function lockFrom(p: AuditPermit, afterThisScan: boolean): boolean {
+  if (p.signedIn || p.remaining == null) return false;
+  if (!p.allowed) return true;
+  // Allowed with none left means the grace period: fail open.
+  if (p.remaining === 0) return false;
+  return afterThisScan ? p.remaining - 1 <= 0 : false;
+}
+
+function syncLock(): void {
+  const panel = document.getElementById(PANEL_ID);
+  if (!panel) return;
+  panel.querySelectorAll<HTMLButtonElement>('[data-tb-au="export"], [data-tb-au="copy-ai"], [data-tb-au="open-claude"], [data-tb-au="fix-ai"]').forEach((b) => {
+    if (_locked) {
+      b.disabled = true;
+      b.dataset.tbLocked = "true";
+      if (!b.dataset.tbTip) b.dataset.tbTip = b.title;
+      b.title = LOCKED_TIP;
+    } else if (b.dataset.tbLocked === "true") {
+      delete b.dataset.tbLocked;
+      if (b.dataset.tbTip != null) { b.title = b.dataset.tbTip; delete b.dataset.tbTip; }
+    }
+  });
+}
 
 interface AuditPermit { allowed: boolean; signedIn: boolean; remaining: number | null }
 
@@ -142,6 +174,7 @@ function auditPermit(): Promise<AuditPermit> {
 /** Out of free audits: keep the saved result (if any) on screen and ask for a free account. */
 function showGate(saved: AuditRun | null): void {
   _gated = true;
+  _locked = isExtensionMode();
   _showingSaved = !!saved;
   _lastDiff = null;
   _scoreDelta = null;
@@ -269,6 +302,7 @@ export async function showAuditPanel(root: HTMLElement, scan?: AuditScan | strin
     setLastAuditRun(saved);
     _gated = false;
     _freeLeft = null;
+    void auditPermit().then((p) => { _locked = lockFrom(p, false); syncLock(); if (_locked) { const r = getLastAuditRun(); if (r) render(r); } });
     _showingSaved = true;
     _lastDiff = null;
     _scoreDelta = null;
@@ -288,6 +322,7 @@ export async function showAuditPanel(root: HTMLElement, scan?: AuditScan | strin
     return saved ?? null;
   }
   _gated = false;
+  _locked = lockFrom(permit, true);
   // Signed out with free audits left: after this scan, say how many remain.
   _freeLeft = !permit.signedIn && permit.remaining != null ? Math.max(0, permit.remaining - 1) : null;
 
@@ -406,14 +441,39 @@ async function copyForAi(btn: HTMLButtonElement | null): Promise<void> {
  *  clipboard is allowed), then open claude.ai prefilled when it fits in a URL, an empty
  *  chat otherwise. Page text in a prefilled URL lands in browser history — the same trade
  *  as the bug report's Open in Claude (docs/STORE-LISTINGS.md). */
-async function openClaude(btn: HTMLButtonElement | null): Promise<void> {
+/** The Open in Claude menu (owner, 2026-12-01: open the app, like Jam). */
+function toggleClaudeMenu(panel: HTMLElement, force?: boolean): void {
+  const menu = panel.querySelector<HTMLElement>("[data-tb-au-menu]");
+  const btn = panel.querySelector<HTMLButtonElement>('[data-tb-au="open-claude"]');
+  if (!menu || !btn) return;
+  const open = force ?? menu.hidden;
+  menu.hidden = !open;
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) {
+    menu.querySelector<HTMLElement>("button")?.focus();
+    const away = (e: Event) => {
+      if (e instanceof KeyboardEvent && e.key !== "Escape") return;
+      if (e instanceof MouseEvent && (menu.contains(e.target as Node) || btn.contains(e.target as Node))) return;
+      toggleClaudeMenu(panel, false);
+      if (e instanceof KeyboardEvent) btn.focus();
+      document.removeEventListener("mousedown", away, true);
+      document.removeEventListener("keydown", away, true);
+    };
+    document.addEventListener("mousedown", away, true);
+    document.addEventListener("keydown", away, true);
+  }
+}
+
+async function openClaude(btn: HTMLButtonElement | null, where: "claude-code" | "claude-app" | "claude-web" = "claude-web"): Promise<void> {
   const run = getLastAuditRun();
   if (!run || !btn) return;
   const ids = groups(run).filter((g) => !_unselected.has(g.key)).flatMap((g) => g.items.map((f) => f.id));
   if (!ids.length) return;
   const prompt = buildAuditFixPrompt(run, ids);
   const ok = await copyText(prompt);
-  openInClaude(prompt);
+  if (where === "claude-code") openInClaudeCode(prompt);
+  else if (where === "claude-app") openInClaudeApp(prompt);
+  else openInClaude(prompt);
   const label = btn.querySelector(".tb-au-btn-l");
   const was = label?.textContent || "";
   if (label) label.textContent = ok ? "Opened — also copied" : "Opened";
@@ -512,7 +572,13 @@ function mountShell(root: HTMLElement): void {
       <div class="tb-au-foot-bar">
         <button type="button" class="tb-au-btn" data-tb-au="export" disabled title="Download this audit as a TraceBug report (.html) your coding agent can read with the MCP tools">${ICON.export}<span class="tb-au-btn-l">Export report</span></button>
         <button type="button" class="tb-au-btn" data-tb-au="copy-ai" disabled title="Copy the selected findings as a fix prompt for Claude Code, Cursor or any coding agent (no MCP needed)">${ICON.copy}<span class="tb-au-btn-l">Copy for AI</span></button>
-        <button type="button" class="tb-au-btn" data-tb-au="open-claude" disabled title="Copy the selected findings and open a new Claude chat with them (claude.ai). The prompt is also on your clipboard for Claude Code, Cursor or the Claude desktop app.">${ICON.sparkle}<span class="tb-au-btn-l">Open in Claude</span></button>
+        <button type="button" class="tb-au-btn" data-tb-au="open-claude" disabled aria-haspopup="menu" aria-expanded="false" title="Copy the selected findings and open them in Claude Code, the Claude app or claude.ai">${ICON.sparkle}<span class="tb-au-btn-l">Open in Claude ▾</span></button>
+        <div class="tb-au-menu" data-tb-au-menu role="menu" aria-label="Open in Claude" hidden>
+          <button type="button" role="menuitem" class="tb-au-menu-item" data-tb-au="claude-code">Claude Code <span class="tb-au-menu-sub">terminal</span></button>
+          <button type="button" role="menuitem" class="tb-au-menu-item" data-tb-au="claude-app">Claude <span class="tb-au-menu-sub">desktop app</span></button>
+          <button type="button" role="menuitem" class="tb-au-menu-item" data-tb-au="claude-web">Claude <span class="tb-au-menu-sub">web</span></button>
+          <p class="tb-au-menu-hint">${escapeHtml(CLAUDE_CODE_HINT)}</p>
+        </div>
         <button type="button" class="tb-au-btn tb-au-btn-primary" data-tb-au="fix-ai" disabled title="Save the whole audit to your downloads and copy one line for your coding agent, which reads it with the TraceBug MCP server">${ICON.sparkle}<span class="tb-au-btn-l">Fix with AI</span></button>
       </div>
     </div>`);
@@ -540,7 +606,11 @@ function mountShell(root: HTMLElement): void {
     else if (action === "rerun") void showAuditPanel(root);
     else if (action === "export") void exportCurrent(actionEl as HTMLButtonElement);
     else if (action === "copy-ai") void copyForAi(actionEl as HTMLButtonElement);
-    else if (action === "open-claude") void openClaude(actionEl as HTMLButtonElement);
+    else if (action === "open-claude") toggleClaudeMenu(panel);
+    else if (action === "claude-code" || action === "claude-app" || action === "claude-web") {
+      toggleClaudeMenu(panel, false);
+      void openClaude(panel.querySelector<HTMLButtonElement>('[data-tb-au="open-claude"]'), action);
+    }
     else if (action === "signin") window.dispatchEvent(new CustomEvent("tracebug-open-signin"));
     else if (action === "fix-ai") void fixWithAi(actionEl as HTMLButtonElement);
     else if (action === "scan") void showAuditPanel(root, actionEl?.dataset.scan);
@@ -631,6 +701,7 @@ function setBusy(busy: boolean): void {
     b.disabled = busy || ((b.dataset.tbAu === "export" || b.dataset.tbAu === "copy-ai" || b.dataset.tbAu === "fix-ai") && !hasRun);
   });
   panel.setAttribute("aria-busy", String(busy));
+  syncLock();
 }
 
 function markScan(): void {
@@ -703,7 +774,7 @@ function render(run: AuditRun): void {
   else if (_freeLeft != null) {
     parts.push(_freeLeft === 0
       ? `<div class="tb-au-gate" role="status">${ICON.info}<div><b>That was your last free audit.</b>
-          <div class="tb-au-muted">A free account — just your email — keeps Site Audit going. This result stays here either way.</div>
+          <div class="tb-au-muted">A free account (just your email) keeps Site Audit going and unlocks Export, Copy for AI and Fix with AI for this result. It stays here either way.</div>
           <button type="button" class="tb-au-btn tb-au-btn-sm" data-tb-au="signin">Sign in free</button></div></div>`
       : `<div class="tb-au-free tb-au-muted">${_freeLeft} free audit${_freeLeft === 1 ? "" : "s"} left · then a free account (just your email) keeps it going</div>`);
   }
@@ -833,6 +904,7 @@ function syncSelection(run: AuditRun): void {
   }
   const claude = panel.querySelector<HTMLButtonElement>('[data-tb-au="open-claude"]');
   if (claude) claude.disabled = n === 0;
+  syncLock();
   const count = panel.querySelector('[data-tb-au="sel-count"]');
   if (count) count.textContent = `${selected.length} selected`;
   const box = panel.querySelector<HTMLInputElement>('[data-tb-au="select-all"]');
@@ -1150,7 +1222,13 @@ function injectStyles(): void {
     ${P} .tb-au-linkbtn { background: none; border: 0; color: var(--tb-accent, #FF5C6C); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 4px 2px; text-decoration: underline; text-underline-offset: 2px; }
     ${P} button:focus-visible, ${P} a:focus-visible, ${P} summary:focus-visible, ${P} input:focus-visible { outline: 2px solid var(--tb-accent, #FF5C6C) !important; outline-offset: 2px; }
     ${P} .tb-au-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-    ${P} .tb-au-foot-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--tb-border, #252A38); background: var(--tb-bg-primary, #0B0D14); }
+    ${P} .tb-au-foot-bar { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--tb-border, #252A38); background: var(--tb-bg-primary, #0B0D14); }
+    ${P} .tb-au-menu { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 6px); z-index: 5; display: flex; flex-direction: column; gap: 2px; padding: 6px; background: var(--tb-bg-primary, #0B0D14); border: 1px solid var(--tb-border-hover, #333A4D); border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,.35); }
+    ${P} .tb-au-menu[hidden] { display: none; }
+    ${P} .tb-au-menu-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; padding: 6px 10px; background: transparent; color: var(--tb-text-primary, #EEF0F5); border: 0; border-radius: 7px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-align: left; }
+    ${P} .tb-au-menu-item:hover, ${P} .tb-au-menu-item:focus-visible { background: var(--tb-bg-secondary, #141823); }
+    ${P} .tb-au-menu-sub { color: var(--tb-text-secondary, #A8AEBE); font-weight: 500; font-size: 12px; }
+    ${P} .tb-au-menu-hint { margin: 4px 10px 2px; color: var(--tb-text-secondary, #A8AEBE); font-size: 11.5px; line-height: 1.4; }
     ${P} .tb-au-foot-bar .tb-au-btn { min-width: 0; }
     ${P} .tb-au-foot-bar .tb-au-btn-l { overflow: hidden; text-overflow: ellipsis; }
     ${P} .tb-au-empty { padding: 36px 16px; text-align: center; color: var(--tb-text-secondary, #A8AEBE); }

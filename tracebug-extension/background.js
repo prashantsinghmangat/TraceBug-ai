@@ -664,9 +664,53 @@ async function handleComboAction(message, sender) {
   }
 }
 
+// ── Early capture: errors while a captured page loads ───────────────────────
+// The SDK comes back only on "complete" (below), the end of the whole load; on
+// a heavy page errors logged before that never reached the ticket (real-site
+// pass, 2026-12; docs/launch/PLAN-early-capture.md). So the moment a CAPTURED
+// tab starts loading, a tiny buffer (early-capture.js) goes into the page; the
+// SDK drains it when it arrives. Only capture tabs, only the top frame, no new
+// permission: same executeScript access the re-injection below already uses.
+//
+// "loading" can arrive before the new document exists, and the stub then lands
+// in the page being left. It says so ("old": that page still has the SDK), and
+// we try again until it lands in the new one or the time runs out.
+const EARLY_TRIES = 200;
+const EARLY_GAP_MS = 10;
+const _earlyRunning = new Set();
+let _earlyImmediate = true; // cleared if this browser rejects injectImmediately
+
+async function injectEarlyCapture(tabId) {
+  if (_earlyRunning.has(tabId)) return;
+  _earlyRunning.add(tabId);
+  try {
+    for (let i = 0; i < EARLY_TRIES; i++) {
+      let where = "";
+      try {
+        const opts = { target: { tabId, frameIds: [0] }, files: ["early-capture.js"], world: "MAIN" };
+        if (_earlyImmediate) opts.injectImmediately = true;
+        const [res] = await chrome.scripting.executeScript(opts);
+        where = res && res.result;
+      } catch (err) {
+        if (_earlyImmediate && /injectImmediately/i.test(String(err && err.message))) { _earlyImmediate = false; continue; }
+        // No document to inject into yet (mid-commit) or a page we can't run on.
+      }
+      if (where === "new") return;
+      await new Promise((r) => setTimeout(r, EARLY_GAP_MS));
+    }
+  } finally {
+    _earlyRunning.delete(tabId);
+  }
+}
+
 // ── Auto-inject on navigation complete ──────────────────────────────────────
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status === "loading") {
+    try { await _hydrated; } catch {}
+    if (captureTabs.has(tabId) || _recordingTabId === tabId) injectEarlyCapture(tabId).catch(() => {});
+    return;
+  }
   // Only act on full page load (not partial updates).
   //
   // Deliberately does NOT look at tab.url. Phase 1 made <all_urls> an optional
@@ -1140,7 +1184,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // script, which can't open extension pages itself. A new tab each time: the
   // worker has no "tabs" permission to find an open one, and won't ask for it.
   if (message.type === "TB_OPEN_HOME") {
-    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html") }); } catch {}
+    // After Save, the page names the ticket. Only "#capture/<encoded id>"
+    // passes (encodeURIComponent's alphabet); anything else opens the list.
+    const hash = typeof message.hash === "string" && /^#capture\/[A-Za-z0-9%._~!*'()-]{1,400}$/.test(message.hash) ? message.hash : "";
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html") + hash }); } catch {}
     sendResponse({ ok: true });
     return true;
   }
@@ -2056,6 +2103,8 @@ async function queueConfirmation(req) {
     attachments: (req.files || []).map((f) => ({ name: f.name, type: f.type, size: Math.floor(f.data.length * 3 / 4) })),
     // Home (Phase 4): the saved ticket this issue is filed from, for its badge.
     ticketId: typeof req.ticketId === "string" ? req.ticketId : undefined,
+    // The panel's parent page when it isn't the ticket's site (Home).
+    panelParent: typeof req.panelParent === "string" ? req.panelParent : undefined,
   };
   all[req.id] = record;
   await sessionSet({ [PENDING_KEY]: all });
@@ -2313,8 +2362,9 @@ async function handlePanelMessage(message, sender) {
     case "tb:panel:hello": {
       const got = await panelRequestFor(message, sender, true);
       if (got.error) return { ok: false, error: got.error };
-      // The frame's parent must be the page that asked.
-      if (message.parentOrigin !== got.req.origin) return { ok: false, error: "Rejected." };
+      // The frame's parent must be the page that asked: the ticket's site, or
+      // Home (panelParent) for an issue filed from there.
+      if (message.parentOrigin !== (got.req.panelParent || got.req.origin)) return { ok: false, error: "Rejected." };
       return { ok: true, request: confirmViewOf(got.req) };
     }
     case "tb:panel:create": {
@@ -3295,6 +3345,11 @@ async function homeCreateIssue(message, sender) {
   const payload = Object.assign({}, v.payload);
   delete payload.attachments;
   const cap = capTrackerPayload("github", payload);
+  // Chrome builds frame the Create panel on Home itself (owner, 2026-12-01);
+  // its parent is Home, not the ticket's site, so the hello checks that.
+  let homeOrigin = "";
+  try { homeOrigin = new URL(chrome.runtime.getURL("")).origin; } catch {}
+  const inPage = data.panel === true && panelBuild() && !!homeOrigin;
   const res = await queueConfirmation({
     id: "home-" + crypto.randomUUID(),
     tabId: sender.tab.id,
@@ -3305,13 +3360,14 @@ async function homeCreateIssue(message, sender) {
     destination: b.destinationLabel("github", integrations),
     payload: cap.payload,
     cutWarning: cap.warning,
-    panel: false,
+    panel: inPage,
+    panelParent: inPage ? homeOrigin : undefined,
     files,
     incognito: !!sender.tab.incognito,
     ticketId: got.meta.id,
   });
   if (!res || res.error) return { ok: false, code: "busy", error: (res && res.error) || "Could not open the confirm window." };
-  return { ok: true, pending: true };
+  return { ok: true, pending: true, panel: res.panel && res.panel.nonce ? { id: res.id, nonce: res.panel.nonce } : null };
 }
 
 /** A created GitHub issue → its link on the saved ticket (Home's badge). */
@@ -3329,8 +3385,10 @@ async function noteIssueOnTicket(req, result) {
 //   an extension page (Home, player)    → every site, or one it names
 // Anything else is rejected. ticket-store.js enforces the scope again.
 const TICKET_UI_PAGES = ["home.html", "player.html", "options.html"];
-const TICKET_PAGE_VERBS = ["tb:tickets:save", "tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage"];
-const TICKET_EXT_VERBS = ["tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage"];
+// tb:tickets:video-put: one piece of the ticket's recording, from its own site
+// (owner, 2026-12-01). tb:tickets:video-get: a piece back, for Home.
+const TICKET_PAGE_VERBS = ["tb:tickets:save", "tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage", "tb:tickets:video-put"];
+const TICKET_EXT_VERBS = ["tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage", "tb:tickets:video-get", "tb:tickets:set-status", "tb:tickets:set-description", "tb:tickets:import", "tb:tickets:video-import", "tb:tickets:set-title"];
 let _ticketStore = null;
 
 function ticketStore() {
@@ -3375,6 +3433,19 @@ async function handleTicketMessage(message, sender) {
     case "tb:tickets:get": return store.get(data.id, scope);
     case "tb:tickets:delete": return store.remove(data.id, scope);
     case "tb:tickets:usage": return store.usage(scope);
+    case "tb:tickets:video-put": return store.putVideo(caller.origin, data);
+    case "tb:tickets:video-get": return store.getVideo(data.id, data.i, scope);
+    case "tb:tickets:set-status": return store.setStatus(data.id, data.status, scope);
+    case "tb:tickets:set-description": return store.setDescription(data.id, data.description, scope);
+    case "tb:tickets:set-title": return store.setTitle(data.id, data.title, scope);
+    // Restore from a backup (Home only). The site comes from the backup and is
+    // checked by the store; a video piece goes to the ticket's own site.
+    case "tb:tickets:import": return store.importTicket(data.origin, data.ticket, data.extras);
+    case "tb:tickets:video-import": {
+      const r = await store.get(typeof data.id === "string" ? data.id : "", null);
+      if (!r.ok) return r;
+      return store.putVideo(r.meta.origin, data);
+    }
   }
   return { ok: false, code: "rejected", error: "Unsupported request type." };
 }

@@ -5,7 +5,10 @@
 // nothing is sent anywhere.
 
 import { MCP_SETUP } from "../exporters/agent-setup";
-import { formatWhen, formatSize } from "./model";
+import { icon, mark } from "./icons";
+import { BACKUP_FORMAT, BACKUP_VERSION, backupFilename, readBackup, base64Pieces, restoreSummary, type RestoreCounts } from "./backup";
+import type { TicketMeta } from "../ticket-store-client";
+import { formatWhen, formatSize, staleClosed } from "./model";
 import {
   allowanceText, auditPlace, categoryScores, findingsText, scanLabel, band, roomForTickets, roomText, storageText,
   usedPercent, type AuditLogEntry, type Permit, type UsageInput,
@@ -136,7 +139,7 @@ export function renderConnections(content: HTMLElement): void {
   const agents = h("div", { class: "agents", "data-home": "agents" });
   for (const [id, s] of Object.entries(MCP_SETUP)) {
     agents.appendChild(h("div", { class: "agent", "data-agent": id },
-      h("h3", { text: s.label }),
+      h("h3", {}, mark(id, 16), s.label),
       copyRow(`${s.label} setup`, s.cmd, `copy-mcp-${id}`, () => { void setChecklistFlag("agentCopied"); }),
       h("p", { class: "muted", text: s.where })));
   }
@@ -153,11 +156,11 @@ async function estimate(): Promise<UsageInput["estimate"]> {
   } catch { return null; }
 }
 
-export async function renderUsage(content: HTMLElement, isCurrent: () => boolean): Promise<void> {
+export async function renderUsage(content: HTMLElement, isCurrent: () => boolean, onRestored?: () => void): Promise<void> {
   const head = sectionHead("Usage", "What TraceBug keeps in this browser. Nothing counts against an account; there isn't one unless you sign in.");
   loading(content, head);
   const [u, log, est, p] = await Promise.all([
-    send<{ count: number; bytes: number }>("tb:tickets:usage"),
+    send<{ count: number; bytes: number; videos?: number; videoBytes?: number }>("tb:tickets:usage"),
     send<{ audits: AuditLogEntry[] }>("tb:audits:list"),
     estimate(),
     permit(),
@@ -183,12 +186,155 @@ export async function renderUsage(content: HTMLElement, isCurrent: () => boolean
   const dl = h("dl", { class: "env", "data-home": "counts" });
   const rows: [string, string][] = [
     ["Saved tickets", u.ok ? `${input.tickets}${input.ticketBytes ? ` · ${formatSize(input.ticketBytes)}` : ""}` : "Couldn't read"],
+    ["Videos saved with tickets", u.ok ? `${u.videos || 0}${u.videoBytes ? ` · ${formatSize(u.videoBytes)}` : ""}` : "Couldn't read"],
     ["Site Audits kept", String(input.audits)],
     ["Site Audit allowance", allowanceText(p)],
   ];
   for (const [k, v] of rows) { dl.appendChild(h("dt", { text: k })); dl.appendChild(h("dd", { text: v })); }
   content.appendChild(section("Counts", dl,
-    h("p", { class: "muted", text: "Screen recordings aren't saved with tickets. Export a ticket from the page while it's open to keep its video." })));
+    h("p", { class: "muted", text: "A ticket's screen recording is saved with it. Over 50 MB, Save offers to trim it first." })));
+  content.appendChild(backupSection(u.ok ? (u.videoBytes || 0) : 0, onRestored));
+  const list = await send<{ tickets: TicketMeta[] }>("tb:tickets:list");
+  if (list.ok && isCurrent()) content.appendChild(cleanupSection(list.tickets || [], () => { void renderUsage(content, isCurrent, onRestored); onRestored?.(); }));
+}
+
+// ── Clean up (owner, 2026-12-01): closed tickets nobody touched in 30 days ──
+const CLEANUP_DAYS = 30;
+function cleanupSection(tickets: TicketMeta[], onDone: () => void): HTMLElement {
+  const stale = staleClosed(tickets, CLEANUP_DAYS, Date.now());
+  const bytes = stale.reduce((n, m) => n + (m.size || 0) + (m.video?.sizeBytes || 0), 0);
+  const sec = h("section", { class: "card detail-sec", "data-home": "cleanup" }, h("h2", { text: "Clean up" }));
+  if (!stale.length) {
+    sec.appendChild(h("p", { class: "muted", "data-home": "cleanup-text", text: `No closed tickets older than ${CLEANUP_DAYS} days.` }));
+    return sec;
+  }
+  sec.appendChild(h("p", { "data-home": "cleanup-text", text: `${stale.length} closed ticket${stale.length === 1 ? " hasn't" : "s haven't"} changed in ${CLEANUP_DAYS} days (${formatSize(bytes) || "0 KB"}). Back up first if you might want them again.` }));
+  const btn = h("button", { type: "button", class: "secondary", "data-action": "cleanup" }, icon("trash"), h("span", { text: `Delete ${stale.length} closed ticket${stale.length === 1 ? "" : "s"}` }));
+  twoClick(btn, `Click again to delete ${stale.length}`, async () => {
+    btn.disabled = true;
+    let gone = 0;
+    for (const m of stale) {
+      const res = await send<object>("tb:tickets:delete", { id: m.id });
+      if (res.ok || res.code === "not_found") gone++;
+    }
+    announce(`Deleted ${gone} closed ticket${gone === 1 ? "" : "s"}`);
+    onDone();
+  });
+  sec.appendChild(h("div", { class: "actions" }, btn));
+  return sec;
+}
+
+// ── Back up and restore (owner, 2026-12-01) ─────────────────────────────────
+function backupSection(videoBytes: number, onRestored?: () => void): HTMLElement {
+  const status = h("p", { class: "muted", "data-home": "backup-status", role: "status" });
+  const withVideo = h("input", { type: "checkbox", id: "backupVideo", checked: true, "data-home": "backup-video" });
+  const backupBtn = h("button", { type: "button", "data-action": "backup" }, icon("download"), h("span", { text: "Back up all tickets" }));
+  const restoreBtn = h("button", { type: "button", class: "secondary", "data-action": "restore" }, icon("upload"), h("span", { text: "Restore from a backup…" }));
+  const file = h("input", { type: "file", accept: ".json,application/json", hidden: true, "data-home": "restore-file", "aria-label": "Backup file to restore" });
+  backupBtn.addEventListener("click", () => { void runBackup(backupBtn, status, withVideo.checked); });
+  restoreBtn.addEventListener("click", () => file.click());
+  file.addEventListener("change", () => {
+    const f = file.files && file.files[0];
+    file.value = "";
+    if (f) void runRestore(f, restoreBtn, status, onRestored);
+  });
+  return h("section", { class: "card detail-sec", id: "backup", "data-home": "backup" },
+    h("h2", { text: "Backup" }),
+    h("p", { text: "Your tickets live only in this browser: removing TraceBug removes them. Keep a backup file somewhere safe, and restore it here (or in another browser) any time." }),
+    h("label", { class: "check-row", for: "backupVideo" }, withVideo,
+      h("span", { text: `Include videos${videoBytes ? ` (${formatSize(videoBytes)})` : ""}` })),
+    h("div", { class: "actions" }, backupBtn, restoreBtn),
+    file, status);
+}
+
+async function runBackup(btn: HTMLButtonElement, status: HTMLElement, includeVideo: boolean): Promise<void> {
+  btn.disabled = true;
+  try {
+    const list = await send<{ tickets: TicketMeta[] }>("tb:tickets:list");
+    if (!list.ok) throw new Error(list.error || "Couldn't read your tickets.");
+    const metas = list.tickets || [];
+    if (!metas.length) { status.textContent = "There are no tickets to back up yet."; return; }
+    // Built as Blob parts so a backup with videos never becomes one giant string.
+    const parts: BlobPart[] = [`{"format":"${BACKUP_FORMAT}","version":${BACKUP_VERSION},"exportedAt":${Date.now()},"tickets":[`];
+    let n = 0, videos = 0;
+    for (const m of metas) {
+      status.textContent = `Backing up ${n + 1} of ${metas.length}…`;
+      const got = await send<{ meta: TicketMeta; ticket: Record<string, unknown> }>("tb:tickets:get", { id: m.id });
+      if (!got.ok) continue;
+      const item: Record<string, unknown> = { origin: got.meta.origin, ticket: got.ticket };
+      if (got.meta.status) item.status = got.meta.status;
+      if (got.meta.issue) item.issue = { url: got.meta.issue.url, ref: got.meta.issue.ref };
+      const v = got.meta.video;
+      if (includeVideo && v) {
+        let data = "";
+        for (let i = 0; i < v.pieces; i++) {
+          const piece = await send<{ data: string }>("tb:tickets:video-get", { id: m.id, i });
+          if (!piece.ok) { data = ""; break; }
+          data += piece.data;
+        }
+        if (data) { item.video = { mimeType: v.mimeType, sizeBytes: v.sizeBytes, durationMs: v.durationMs, data }; videos++; }
+      }
+      parts.push((n ? "," : "") + JSON.stringify(item));
+      n++;
+    }
+    parts.push("]}");
+    const blob = new Blob(parts, { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = h("a", { href: url, download: backupFilename(new Date()) });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    status.textContent = `Backed up ${n} ticket${n === 1 ? "" : "s"}${videos ? ` and ${videos} video${videos === 1 ? "" : "s"}` : ""} (${formatSize(blob.size)}). Keep the file somewhere safe.`;
+    announce("Backup downloaded");
+  } catch (err) {
+    status.textContent = (err as Error).message || "The backup failed.";
+    announce("The backup failed");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function runRestore(f: File, btn: HTMLButtonElement, status: HTMLElement, onRestored?: () => void): Promise<void> {
+  btn.disabled = true;
+  try {
+    status.textContent = "Reading the backup…";
+    let parsed: unknown;
+    try { parsed = JSON.parse(await f.text()); } catch { throw new Error("This file isn't a TraceBug backup (it isn't valid JSON)."); }
+    const r = readBackup(parsed);
+    if (!r.ok) throw new Error(r.error);
+    const c: RestoreCounts = { restored: 0, withVideo: 0, kept: 0, failed: 0, skipped: r.skipped };
+    let i = 0;
+    for (const t of r.tickets) {
+      status.textContent = `Restoring ${++i} of ${r.tickets.length}…`;
+      const res = await send<{ kept?: boolean; imported?: boolean }>("tb:tickets:import", {
+        origin: t.origin, ticket: t.ticket, extras: { status: t.status, issue: t.issue },
+      });
+      if (!res.ok) { c.failed++; continue; }
+      if (res.kept) { c.kept++; continue; }
+      c.restored++;
+      if (t.video) {
+        const pieces = base64Pieces(t.video.data);
+        let ok = true;
+        for (let p = 0; p < pieces.length && ok; p++) {
+          const vr = await send("tb:tickets:video-import", {
+            id: t.ticket.sessionId, i: p, total: pieces.length, data: pieces[p],
+            mimeType: t.video.mimeType, sizeBytes: t.video.sizeBytes, durationMs: t.video.durationMs,
+          });
+          ok = vr.ok;
+        }
+        if (ok) c.withVideo++;
+      }
+    }
+    status.textContent = restoreSummary(c);
+    announce(restoreSummary(c));
+    onRestored?.();
+  } catch (err) {
+    status.textContent = (err as Error).message || "The restore failed.";
+    announce("The restore failed");
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 // ── Account ─────────────────────────────────────────────────────────────────
@@ -200,6 +346,12 @@ export async function renderAccount(content: HTMLElement, isCurrent: () => boole
   content.textContent = "";
   content.appendChild(head);
   const signedIn = !!email;
+  // Just signed in (signin.html sends people here): say so once, then drop the flag.
+  if (signedIn && /[?&]signedin=1\b/.test(location.search)) {
+    content.appendChild(h("div", { class: "note ok-note", "data-home": "signed-in-note", role: "status" },
+      h("strong", { text: "You're signed in. " }), "Site Audit is unlocked: go back to your tab and press Re-scan."));
+    try { history.replaceState(null, "", location.pathname + location.hash); } catch { /* fine */ }
+  }
   content.appendChild(h("section", { class: "card detail-sec", "data-home": "account" },
     h("h2", { text: signedIn ? "Signed in" : "Not signed in" }),
     h("p", { "data-home": "account-text", text: signedIn ? `Signed in as ${email}. Site Audits are unlimited.` : allowanceText(p) }),

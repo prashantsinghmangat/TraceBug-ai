@@ -158,7 +158,7 @@ the same step.
 | `TB_HOST_ACCESS` / `TB_HOST_ACCESS_CHANGED` | content script / worker | `background.js` ~L1006 · `content-script.js` ~L220 |
 | `TB_DISABLE_TAB` | in-page toolbar ✕ | `background.js` ~L1016 |
 | `TB_OPEN_OPTIONS` | popup, in-page pointers | `background.js` ~L1075 |
-| `tb:rec:*` | page SDK ↔ offscreen | `background.js` ~L1222 relay; `started` ~L1131, `persist` ~L1149, `handleRecordingMessage` (start/stop side effects) ~L1380 |
+| `tb:rec:*` | page SDK ↔ offscreen | `background.js` ~L1222 relay; `started` ~L1131, `persist` ~L1149, `handleRecordingMessage` (start/stop side effects) ~L1380; `live` (first real data, offscreen `markLive`) fans out with `started` → page `tracebug-rec-live` → `isVideoLive()` (HUD "Starting…") |
 | `tb:tickets:*` | page SDK (own site) · Home/player/options (all sites) | `background.js` `handleTicketMessage` ~L3349 → `ticket-store.js` |
 | `tb:audits:record` · `tb:audits:list`/`delete` | page SDK via content-script relay (own site, add only) · Home/player/options | `background.js` `handleAuditLogMessage` |
 | `tb:home:create-issue` | `home.html` only | `background.js` `homeCreateIssue` ~L3263 → `queueConfirmation` (confirm window) |
@@ -203,6 +203,37 @@ the same step.
   from an extension page = every site; `#capture/<id>` detail; export via `buildReport` + `exportSessionAsHtml`). Ways in:
   popup `#homeBtn`; popover `[data-tracebug="open-home"]` → page event `tracebug-open-home` → content script → worker
   `TB_OPEN_HOME` (tabs.create). Tests `tests/home-model.test.ts`, e2e `e2e/ext-home.e2e.mjs` (gate `e2e:home`).
+  **Redirects (owner, 2026-12-01):** toolbar Saved tickets → `compact-toolbar.ts` `_openSavedTickets` (migrate page tickets →
+  Home; popover only if some can't move / store unreachable; npm SDK: popover). Save → `quick-bug.ts` (`savedInStore`) fires
+  `tracebug-open-home` with detail `"#capture/<id>"` (a string, for Firefox Xrays) → content script → worker `TB_OPEN_HOME`
+  (`hash` must match `^#capture/[encodeURIComponent chars]`). **Create panel on Home:** `src/home/issue-panel.ts`
+  (`panelCapable`, `openIssuePanel`: frames `create-issue.html`, posts `tb-panel-init`, answers `tb:panel:probe`); worker
+  `homeCreateIssue` queues `panel: data.panel && panelBuild()` with `panelParent` = extension origin, and `tb:panel:hello`
+  checks `parentOrigin === (req.panelParent || req.origin)`; frame never ready → `tb:panel:fallback` (window).
+  **Video with tickets:** `ticket-store.js` DB v2 store `ticket_video` (keys `<id>#<n>`; `putVideo` piece 0 restarts, last
+  piece counts all then sets `meta.video`; `getVideo`; `remove` deletes; `usage` adds `videos`/`videoBytes`); worker
+  verbs `tb:tickets:video-put` (page, own site, relayed) / `tb:tickets:video-get` (ext pages). Page:
+  `ticket-store-client.ts` `videoPieces`/`saveTicketVideo` (`VIDEO_PIECE_BYTES` 6 MB, `LARGE_VIDEO_BYTES` 50 MB); `quick-bug.ts`
+  Save → `_askTrimBeforeSave` → ticket → video (button shows %) → Home. Home `app.ts` `loadTicketVideo` (Info tab player,
+  Export with video). Card: `metaFor` thumbnail = first screenshot, else `ticket.videoPoster` (Save grabs it, `_videoPoster`);
+  `app.ts` `mediaBadges` (screenshot count, video length). Whole card clickable (`renderCard` li click). **Status:** store
+  `setStatus` (`STATUSES`, kept on re-save) ← worker `tb:tickets:set-status` (ext pages); `model.ts` `STATUSES`/`statusOf`,
+  filter `status`; `app.ts` `statusChip`/`statusPicker`. Ticket header `[data-action="open-home"]` (extension). **Unattached
+  recording:** `report-builder.ts` `getUnattachedVideo` + `StoredSession.attachedVideoAt` (`storage.ts` `setSessionAttachedVideo`);
+  ticket notice `[data-tb-unattached]`; Save uses `getSessionVideo`. Home icons `src/home/icons.ts` (`icon`, `mark`: agent marks copied
+  from `website/components/ui/logos.tsx`); `app.ts` `iconButton`/`swapLabel`, `descriptionSection` (md-view render + Edit markdown →
+  worker `tb:tickets:set-description` → store `setDescription`). Draw fade default on: `annotate-toolbar.ts` `_fade`.
+  **Backup/restore:** `src/home/backup.ts` (`readBackup`, `base64Pieces`, `restoreSummary`); `sections.ts` `backupSection`/`runBackup`
+  (Blob parts, optional videos) / `runRestore` → worker `tb:tickets:import` (store `importTicket`: never deletes, keeps a newer
+  copy, origin checked, status/issue applied) + `tb:tickets:video-import` (piece to the ticket's own site). **Captures extras:**
+  `model.ts` `SORTS`/`statusCounts`/`errorKey`/`repeatGroups`/`staleClosed`; `app.ts` `statusStrip`, `bulkBar` (`state.selected`),
+  `repeatBadge`, `renameButton` (worker `tb:tickets:set-title` → store `setTitle`), `moreExports` (.md / AI .html);
+  `sections.ts` `cleanupSection`. Tests `tests/home-backup.test.ts`, `home-model.test.ts`, `ticket-store.test.ts`; e2e `ext-home`.
+  **Agent apps:** `ai-prompt.ts` `openInClaudeCode` (`claude-cli://open?q=`, ≤5,000) / `openInClaudeApp` (`claude://claude.ai/new?q=`,
+  ≤14,000), `fitPrompt`/`PASTE_PROMPT`, `CLAUDE_CODE_HINT`. Used by Home `app.ts` `sendToAgent` (+ `dropMenu`), `quick-bug.ts` AI
+  popover, `audit-panel.ts` `toggleClaudeMenu`. **Audit lock:** `audit-panel.ts` `_locked`/`lockFrom`/`syncLock` (ADR 009 amendment).
+  Sign-in → `signin.js` redirects to `home.html?signedin=1#account` (`sections.ts` shows the note). Export: `html-template.ts` `noMedia()` → `data-no-media`. Tests `tests/ticket-video.test.ts`, `ticket-store.test.ts`; e2e `ext-home` (Firefox-recorded clip) and
+  `video-trim` (real recording → Save → Home plays it).
   **Detail tabs (Phase 4):** `src/home/detail.ts` (pure: `consoleRows`/`networkRows`/`actionRows` + filters, `agentPrompt`,
   `firstShotAttachment`, `issueLink` = github.com only); route `#capture/<id>/<tab>` (`model.ts` `parseRoute`/`captureHash`;
   tab switch = `history.replaceState`, no reload). `app.ts` `renderCapture` → `selectTab`/`renderTab` (WAI-ARIA tabs,
@@ -229,6 +260,15 @@ the same step.
   **Phase 7 pass:** `e2e/ext-home-a11y.e2e.mjs` (gate `e2e:home-a11y`): packages carry everything home.html loads; axe
   WCAG 2.1 AA on every Home view + ticket tabs + Settings, light and dark; focus ring on every Tab stop; 375 px; then
   home.html in Playwright **Firefox** as a page with `chrome.*` stubbed (`STUB`), every view + 375 px + dark + no errors.
+- **Real-site pass** `e2e/real-sites.mjs` (not a gate; live internet, ~20 min): `SITES` list of 20; per site events-only
+  capture → clicks/typing/nav → ticket → Save → export → Site Audit → screenshot (`TB_CAPTURE_NOW`) → video across a
+  page change. Seeds a signed-in audit gate. `--only=<host part>`; `TB_KEEP_EXPORT=<dir>` keeps each export. Notes per
+  site on stdout + `e2e/output/real-sites.md`. Console hook: `stickyConsoleHook` in `src/collectors.ts`.
+- **Early capture (errors while a captured page loads)**: worker `injectEarlyCapture` in `background.js` (on
+  `tabs.onUpdated` "loading" for `captureTabs` / `_recordingTabId`; retries while the stub reports "old") →
+  `tracebug-extension/early-capture.js` (hand-written, `window.__tbEarly`, capped, gives up after 60 s) → SDK
+  `drainEarlyCapture` (`src/early-capture.ts`) in `_restoreVideoSessionOnInit` before the console hooks attach.
+  Tests `tests/early-capture.test.ts`; gate `e2e:early-errors` (`e2e/ext-early-errors.e2e.mjs`). Plan: `PLAN-early-capture.md`.
 - **`chrome.storage.sync`**: `tracebug_redact` only — redaction rules.
 - **Legacy, migrated and deleted on sight** (`secret-migration.js`): page `tracebug_integrations`,
   `tracebug_ai_config`, `tracebug_ai_key`.

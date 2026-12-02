@@ -173,6 +173,13 @@ export async function startDomRecording(): Promise<boolean> {
       // stream is gzip-compressed in the export. (CSS url() backgrounds/fonts
       // aren't covered by rrweb — a residual, minor offline gap.)
       inlineImages: true,
+      // rrweb redraws each <img> on a canvas and stores the canvas, by default
+      // as a lossless PNG at the image's natural size: a 1000x1500 product
+      // photo became 3.8 MB, and PNG data barely gzips. A shop page exported at
+      // 37 MB (real-site pass, 2026-12). Lossy WebP is a fraction of that and
+      // still sharp in a replay; a browser without WebP encoding falls back to
+      // PNG on its own.
+      dataURLOptions: { type: "image/webp", quality: 0.7 },
       blockClass: "tb-block",
       // Keep TraceBug's OWN injected UI out of the replay — the widget root
       // (toolbar, HUD, modals) and the blank draw canvas. Without this they get

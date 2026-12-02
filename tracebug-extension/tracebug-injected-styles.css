@@ -393,7 +393,8 @@ body.tb-blur-cursor-active { cursor: crosshair !important; }
 #tracebug-quick-bug-modal .tb-qb-left { padding:20px 22px; overflow-y:auto; min-width:0; border-right:1px solid var(--tb-border); }
 #tracebug-quick-bug-modal .tb-qb-right { display:flex; flex-direction:column; min-width:0; overflow:hidden; background:var(--tb-bg-secondary); }
 
-#tracebug-quick-bug-modal .tb-qb-lbl { font-size:10px; color:var(--tb-text-muted); display:block; margin-bottom:6px; text-transform:uppercase; letter-spacing:0.6px; font-weight:700; }
+#tracebug-quick-bug-modal .tb-qb-lbl-row { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+#tracebug-quick-bug-modal .tb-qb-lbl { font-size:12px; color:var(--tb-text-secondary); display:block; margin-bottom:10px; text-transform:uppercase; letter-spacing:0.5px; font-weight:700; }
 #tracebug-quick-bug-modal .tb-qb-input { width:100%; background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); color:var(--tb-text-primary); padding:10px 14px; font-size:14px; font-weight:500; font-family:inherit; margin-bottom:14px; outline:none; transition:border-color 0.15s, box-shadow 0.15s; }
 #tracebug-quick-bug-modal .tb-qb-input:hover { border-color:var(--tb-border-hover); }
 #tracebug-quick-bug-modal .tb-qb-preview { position:relative; border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); overflow:hidden; margin-bottom:8px; background:#000; display:flex; align-items:center; justify-content:center; }

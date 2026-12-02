@@ -105,8 +105,9 @@ export default function PrivacyPage() {
             <ul className="list-disc pl-6 space-y-1">
               <li>
                 <strong className="text-text-primary">Browser extension (2.0 and later):</strong>{" "}
-                the bug tickets you save are stored in the extension&apos;s own
-                storage (IndexedDB), which websites cannot read; a website can
+                the bug tickets you save, with their screen recordings, are
+                stored in the extension&apos;s own storage (IndexedDB), which
+                websites cannot read; a website can
                 reach only the tickets saved on that same website, and only the
                 extension&apos;s own pages (such as Home) list them all. Tickets
                 saved by earlier versions are moved there the next time you open
@@ -135,7 +136,8 @@ export default function PrivacyPage() {
                 page address, scores and how many problems were found; no page
                 content) so its Home page can list them, and which
                 getting-started steps you have done. Neither ever leaves your
-                device.
+                device. Home&apos;s Back up writes your tickets to a file on your own
+                computer; TraceBug sends it nowhere.
               </li>
               <li>
                 Voice-note transcripts are produced by your browser&apos;s

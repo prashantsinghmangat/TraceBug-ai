@@ -233,6 +233,13 @@ export interface StoredSession {
    *  isn't surprised by missing screenshots later. Cleared by a fresh save that
    *  includes screenshots. */
   screenshotsDropped?: boolean;
+  /** Extension: a small JPEG frame of the ticket's recording, set at Save when the
+   *  ticket has a video, so Home's card has a picture even without screenshots. */
+  videoPoster?: string;
+  /** startedAt of a recording the tester attached to this ticket although it
+   *  began before this capture (the page changed mid-recording, say). Without
+   *  it such a recording is never shown, which looked like a lost video. */
+  attachedVideoAt?: number;
   /** How many of this session's oldest events were evicted (the `maxEvents`
    *  limit, or trimming to fit full browser storage). Reported so a missing
    *  lead-up is never mistaken for one that didn't happen. */

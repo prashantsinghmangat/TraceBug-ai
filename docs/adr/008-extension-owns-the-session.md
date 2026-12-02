@@ -83,6 +83,9 @@ SDK is untouched.
 - MV3-only, as ADR 004 already commits; the Firefox event-page background
   needs the same treatment verified separately.
 - ADR 001 (local-first, no backend) is untouched: this is local-*er*.
+- **Note (2026-12, 2.0.0):** until this lands, the gap between pages is narrowed by an early buffer: the worker
+  injects `early-capture.js` into a captured tab on `tabs.onUpdated` "loading" (`injectImmediately`, MAIN world,
+  top frame, no new permission) and the SDK drains it on arrival. A worker-owned session would make it unneeded.
 
 ## Alternatives rejected
 
