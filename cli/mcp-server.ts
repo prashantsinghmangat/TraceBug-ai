@@ -17,6 +17,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { resolveStackWithMaps, type ResolvedFrame } from "./source-map";
 import { agentWorkflowSteps, auditFixWorkflowSteps, numberedSteps } from "../src/exporters/agent-workflow";
+import { FIXES_FILE, mergeFix } from "../src/agent-fixes";
 import type { AuditRun } from "./audit-tools";
 import { auditListing, toolCompareAudits, toolGetAudit, toolGetFinding, UNTRUSTED_NOTE } from "./audit-tools";
 
@@ -408,7 +409,40 @@ export function buildInvestigationGuide(p: ReportPayload): string[] {
   steps.push(
     "Finally: cross-reference the findings with the codebase — search for the failing endpoint path, the symbols in the stack trace, or the UI text near the error — to locate the root cause and propose a fix. get_fix_context bundles the failing request + triggering action + resolved stack in one call."
   );
+  steps.push(
+    "After the fix is in: mark_fixed with a short summary and the files you changed, so the tester's ticket in TraceBug moves to Dev done with your note."
+  );
   return steps;
+}
+
+// ── mark_fixed: the two-way loop (ADR 012) ───────────────────────────────
+// The one tool that writes, and only this: `tracebug-fixes.json` next to the
+// report. The extension can't be reached from here (stdio, no server), so the
+// tester imports that file in TraceBug Home, which sets the ticket to Dev done.
+
+export function toolMarkFixed(
+  baseDir: string,
+  args: { file: string; summary: string; files?: unknown },
+  now: () => number = Date.now,
+) {
+  const { payload, resolved } = requireReport(baseDir, args.file);
+  if (payload.audit) throw new Error("mark_fixed is for bug reports. For a Site Audit, re-run the audit and use compare_audits.");
+  const summary = typeof args.summary === "string" ? args.summary.trim() : "";
+  if (!summary) throw new Error("Give a short summary of what you changed and why.");
+  const files = Array.isArray(args.files) ? args.files.filter((f): f is string => typeof f === "string") : [];
+  const target = path.join(path.dirname(resolved), FIXES_FILE);
+  let existing: string | null = null;
+  try { existing = fs.readFileSync(target, "utf8"); } catch { /* first fix in this folder */ }
+  const entry = { id: payload.meta.sessionId, summary, files, title: payload.meta.title, at: now() };
+  fs.writeFileSync(target, mergeFix(existing, entry), "utf8");
+  return {
+    recorded: true,
+    ticket: payload.meta.sessionId,
+    fixesFile: target,
+    nextStep:
+      `Tell the user: in TraceBug Home → Captures, click "Import agent fixes" and pick ${target}. ` +
+      "The ticket moves to Dev done with your summary. Nothing was sent anywhere.",
+  };
 }
 
 export function toolListBugReports(baseDir: string, args: { dir?: string }) {
@@ -897,6 +931,21 @@ export const TOOL_DEFINITIONS = [
       required: ["before", "after"],
     },
   },
+  {
+    name: "mark_fixed",
+    description:
+      "Call after you fixed the bug in a TraceBug report: records your summary and the files you changed in tracebug-fixes.json next to the report (the only file this server ever writes; nothing is sent anywhere). The tester imports it in TraceBug Home and the ticket moves to Dev done with your note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...FILE_PROP,
+        summary: { type: "string", description: "What you changed and why, in two or three sentences." },
+        files: { type: "array", items: { type: "string" }, description: "Repo-relative paths of the files you changed." },
+      },
+      required: ["file", "summary"],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
 ];
 
 // ── MCP prompts (prompts/list + prompts/get) ─────────────────────────────
@@ -997,6 +1046,8 @@ export function callTool(baseDir: string, name: string, args: Record<string, unk
         return textResult(toolGetFinding(loadReport(baseDir), args as { file: string; findingId?: string; id?: string; searchDir?: string }));
       case "compare_audits":
         return textResult(toolCompareAudits(loadReport(baseDir), args as { before: string; after: string }));
+      case "mark_fixed":
+        return textResult(toolMarkFixed(baseDir, args as { file: string; summary: string; files?: unknown }));
       default:
         return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
     }

@@ -228,6 +228,28 @@ export default function PrivacyPage() {
                 services then handle that data under their own privacy policies.
               </li>
               <li>
+                <strong className="text-text-primary">&ldquo;Write it for me&rdquo;</strong>{" "}
+                — fills the ticket&apos;s title and steps with Chrome&apos;s on-device
+                AI where your browser has it: the text stays on your computer.
+                Without it, and only if you saved your own AI key, it goes to that
+                AI provider like AI analysis does, after you confirm.
+              </li>
+              <li>
+                <strong className="text-text-primary">Share link</strong>{" "}
+                — when you click it in TraceBug Home and confirm, the report&apos;s
+                .html replay is saved as a secret Gist in your own GitHub account,
+                using your GitHub token. Anyone you give the link to can open it.
+                You can delete it on GitHub at any time.
+              </li>
+              <li>
+                <strong className="text-text-primary">Report a problem</strong>{" "}
+                — opens a GitHub issue or an email in your own mail app, filled in
+                with what you typed and, if you leave it ticked, TraceBug&apos;s
+                diagnostics (its version, your browser, its permissions and recent
+                TraceBug errors; no web addresses or page content). You see it
+                first and send it yourself.
+              </li>
+              <li>
                 <strong className="text-text-primary">
                   &ldquo;Open in Claude&rdquo; or &ldquo;Open in ChatGPT&rdquo;
                 </strong>{" "}

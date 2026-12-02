@@ -82,6 +82,14 @@
     };
     state.stop = stop;
     timer = setTimeout(() => { stop(); buf.length = 0; }, GIVE_UP_MS);
+    // Option B (early-capture-gate.js): registered for a whole site, so in a tab
+    // that isn't being captured the gate switches this off and drops the buffer.
+    // A page firing it itself only loses its own early errors.
+    document.addEventListener("tracebug-early-off", () => {
+      stop();
+      buf.length = 0;
+      try { delete window.__tbEarly; } catch {}
+    }, { once: true });
     Object.defineProperty(window, "__tbEarly", { value: state, configurable: true });
   } catch {}
   return "new";

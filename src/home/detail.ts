@@ -149,7 +149,7 @@ export function firstShotAttachment(shots: ScreenshotData[] | undefined): IssueA
 
 /** A created issue's link, only if it really points at GitHub — or, for a
  *  Jira issue, at an https ".../browse/KEY-12" page (the user's own site). */
-export function issueLink(issue: { url?: string; ref?: string; tracker?: string } | undefined): { url: string; ref: string; tracker: "github" | "jira" } | null {
+export function issueLink(issue: { url?: string; ref?: string; tracker?: string } | undefined): { url: string; ref: string; tracker: "github" | "jira" | "linear" } | null {
   if (!issue || typeof issue.url !== "string") return null;
   try {
     const u = new URL(issue.url);
@@ -158,6 +158,11 @@ export function issueLink(issue: { url?: string; ref?: string; tracker?: string 
       const key = /\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)$/.exec(u.pathname);
       if (!key || u.search || u.hash) return null;
       return { url: u.href, ref: typeof issue.ref === "string" && issue.ref ? issue.ref.slice(0, 40) : key[1], tracker: "jira" };
+    }
+    if (issue.tracker === "linear") {
+      const key = /^\/[\w-]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(\/[\w-]*)?$/.exec(u.pathname);
+      if (u.hostname !== "linear.app" || !key || u.search || u.hash) return null;
+      return { url: u.href, ref: typeof issue.ref === "string" && issue.ref ? issue.ref.slice(0, 40) : key[1], tracker: "linear" };
     }
     if (u.hostname !== "github.com") return null;
     const ref = typeof issue.ref === "string" && issue.ref ? issue.ref.slice(0, 40) : (/\/issues\/(\d+)/.exec(u.pathname)?.[1] ? `#${/\/issues\/(\d+)/.exec(u.pathname)![1]}` : "Issue");

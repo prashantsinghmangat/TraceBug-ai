@@ -103,6 +103,7 @@ const SHARED_FILES = [
   "tracebug-injected-styles.css",
   "tracebug-init.js",
   "early-capture.js",
+  "early-capture-gate.js",
   // tracebug-sdk.js is NOT packaged here — the extension never loads it
   // (background.js's injectPageWorld injects tracebug-sdk-ext.js exclusively,
   // under its own window.__TraceBugExtension global; see

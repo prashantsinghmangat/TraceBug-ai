@@ -86,6 +86,9 @@ SDK is untouched.
 - **Note (2026-12, 2.0.0):** until this lands, the gap between pages is narrowed by an early buffer: the worker
   injects `early-capture.js` into a captured tab on `tabs.onUpdated` "loading" (`injectImmediately`, MAIN world,
   top frame, no new permission) and the SDK drains it on arrival. A worker-owned session would make it unneeded.
+  Where the user already granted access to the captured site, the worker also registers the same stub at
+  `document_start` for that site (`registerContentScripts`, option B), with an isolated-world gate that switches it
+  off in any other tab; registrations follow capture state and are cleared at worker start.
 
 ## Alternatives rejected
 

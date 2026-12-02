@@ -183,8 +183,8 @@ export function displayTitle(m: Pick<TicketMeta, "title" | "errorSummary">): str
 }
 
 /** Home's routes: the grid, or one capture. */
-export type SectionView = "audits" | "connections" | "usage" | "account" | "share";
-export const SECTION_VIEWS: readonly SectionView[] = ["audits", "connections", "usage", "account", "share"];
+export type SectionView = "audits" | "connections" | "usage" | "account" | "share" | "help";
+export const SECTION_VIEWS: readonly SectionView[] = ["audits", "connections", "usage", "account", "share", "help"];
 export type Route = { view: "captures" } | { view: SectionView } | { view: "capture"; id: string; tab?: string };
 
 /** `#capture/<id>` or `#capture/<id>/<tab>`. The id is URI-encoded, so it

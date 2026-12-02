@@ -6006,21 +6006,9 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
       return true;
     }
   }
-  function issueSignatureMarkdown() {
-    return `_[${TEXT}](${storeUrl("issue")})_`;
-  }
   function issueFooterMarkdown(sessionId) {
     const session = `Session \`${String(sessionId || "").slice(0, 8)}\``;
     return issueSignatureEnabled() ? `_[${TEXT}](${storeUrl("issue")}) \xB7 ${session}_` : `_${session}_`;
-  }
-  function signIssueBody(body) {
-    if (!issueSignatureEnabled()) return body;
-    if (body.includes(TEXT)) return body;
-    return `${body.replace(/\s+$/, "")}
-
----
-
-${issueSignatureMarkdown()}`;
   }
 
   // src/ext-transport.ts
@@ -6028,9 +6016,8 @@ ${issueSignatureMarkdown()}`;
   var _status = { ...EMPTY };
 
   // src/integrations/tracker-client.ts
-  function issueTitle(report, github = false) {
+  function issueTitle(report) {
     let raw = report.title || "Bug report";
-    if (!github) return raw.match(/^[🔴🟠🟡🟢]/u) ? raw : `${severityTitlePrefix(report.severity)}${raw}`;
     if (isPlaceholderTitle(raw) && report.sessionSteps && report.sessionSteps.length && report.session) {
       try {
         raw = generateBugTitle(report.session);
@@ -6039,10 +6026,7 @@ ${issueSignatureMarkdown()}`;
     }
     return raw;
   }
-  function issueBody(report, filedOnGitHub = false) {
-    if (!filedOnGitHub) {
-      return signIssueBody(generateGitHubIssue(report, { legacyText: true }).replace(/^##\s+[^\n]+\n+/, ""));
-    }
+  function issueBody(report) {
     const md = generateGitHubIssue(report, { filed: true, footer: false }).replace(/^##\s+[^\n]+\n+/, "");
     return `${md.replace(/\s+$/, "")}
 
@@ -6052,6 +6036,63 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
   }
   function jiraIssueWiki(report) {
     return generateJiraTicket(report, { filed: true, footer: issueSignatureEnabled() }).description;
+  }
+
+  // src/agent-fixes.ts
+  var FIXES_FORMAT = "tracebug-fixes";
+  var MAX_SUMMARY = 2e3;
+  var MAX_FILES = 50;
+  var MAX_PATH = 300;
+  var MAX_ENTRIES = 500;
+  var ID_RE = /^[\w.-]{1,128}$/;
+  function cleanText2(v, max) {
+    return typeof v === "string" ? v.replace(/\r\n?/g, "\n").trim().slice(0, max) : "";
+  }
+  function cleanFix(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const r = raw;
+    const id = typeof r.id === "string" && ID_RE.test(r.id) ? r.id : "";
+    const summary = cleanText2(r.summary, MAX_SUMMARY);
+    const at = typeof r.at === "number" && Number.isFinite(r.at) && r.at > 0 ? Math.floor(r.at) : 0;
+    if (!id || !summary || !at) return null;
+    const files = Array.isArray(r.files) ? r.files.map((f) => cleanText2(f, MAX_PATH)).filter((f) => f && !/[\n<>]/.test(f)).slice(0, MAX_FILES) : [];
+    return { id, summary, files, title: cleanText2(r.title, 300), at };
+  }
+  function parseFixes(text) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      return [];
+    }
+    const f = data;
+    if (!f || f.format !== FIXES_FORMAT || !Array.isArray(f.fixes)) return [];
+    return f.fixes.map(cleanFix).filter((x) => !!x).slice(-MAX_ENTRIES);
+  }
+  function fixStamp(entry) {
+    return `Fix recorded ${new Date(entry.at).toISOString()}`;
+  }
+  function fixNote(entry) {
+    const files = entry.files.length ? `
+
+Files changed:
+${entry.files.map((f) => `- \`${f.replace(/`/g, "'")}\``).join("\n")}` : "";
+    return `**Fixed by your coding agent** (${fixStamp(entry)})
+
+${entry.summary}${files}`;
+  }
+  function withFixNote(description, entry) {
+    const d = typeof description === "string" ? description : "";
+    if (d.includes(fixStamp(entry))) return null;
+    return (d.trim() ? d.replace(/\s+$/, "") + "\n\n---\n\n" : "") + fixNote(entry);
+  }
+  function latestPerTicket(fixes) {
+    const by = /* @__PURE__ */ new Map();
+    for (const f of fixes) {
+      const cur = by.get(f.id);
+      if (!cur || f.at >= cur.at) by.set(f.id, f);
+    }
+    return [...by.values()];
   }
 
   // src/home/detail.ts
@@ -6141,6 +6182,11 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
         const key = /\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)$/.exec(u.pathname);
         if (!key || u.search || u.hash) return null;
         return { url: u.href, ref: typeof issue.ref === "string" && issue.ref ? issue.ref.slice(0, 40) : key[1], tracker: "jira" };
+      }
+      if (issue.tracker === "linear") {
+        const key = /^\/[\w-]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(\/[\w-]*)?$/.exec(u.pathname);
+        if (u.hostname !== "linear.app" || !key || u.search || u.hash) return null;
+        return { url: u.href, ref: typeof issue.ref === "string" && issue.ref ? issue.ref.slice(0, 40) : key[1], tracker: "linear" };
       }
       if (u.hostname !== "github.com") return null;
       const ref = typeof issue.ref === "string" && issue.ref ? issue.ref.slice(0, 40) : ((_a = /\/issues\/(\d+)/.exec(u.pathname)) == null ? void 0 : _a[1]) ? `#${/\/issues\/(\d+)/.exec(u.pathname)[1]}` : "Issue";
@@ -6386,7 +6432,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
   function displayTitle(m) {
     return m.title || m.errorSummary || "Untitled ticket";
   }
-  var SECTION_VIEWS = ["audits", "connections", "usage", "account", "share"];
+  var SECTION_VIEWS = ["audits", "connections", "usage", "account", "share", "help"];
   function parseRoute(hash) {
     const h2 = (hash || "").replace(/^#/, "");
     if (SECTION_VIEWS.includes(h2)) return { view: h2 };
@@ -6624,6 +6670,44 @@ ${link}`)}`;
     return !flags.dismissed && steps.some((s) => !s.done);
   }
 
+  // src/home/report-problem.ts
+  var ISSUE_URL = "https://github.com/prashantsinghmangat/TraceBug-ai/issues/new";
+  var SUPPORT_EMAIL = "tracebugdev@gmail.com";
+  var ISSUE_BODY_MAX = 6e3;
+  var MAIL_BODY_MAX = 1700;
+  function trim(text, max) {
+    return text.length > max ? text.slice(0, max - 1) + "\u2026" : text;
+  }
+  function problemTitle(what) {
+    const line = (what || "").replace(/\s+/g, " ").trim();
+    return line ? trim(line, 80) : "Problem report";
+  }
+  function problemIssueUrl(p) {
+    const diag = p.diagnostics ? trim(p.diagnostics, ISSUE_BODY_MAX - 600) : "";
+    const body = [
+      "**What happened?**",
+      "",
+      p.what.trim() || "_(not filled in)_",
+      "",
+      "**What did you expect?**",
+      "",
+      p.expected.trim() || "_(not filled in)_",
+      ...diag ? ["", "<details><summary>Diagnostics</summary>", "", "```", diag, "```", "", "</details>"] : []
+    ].join("\n");
+    return `${ISSUE_URL}?labels=bug&title=${encodeURIComponent(problemTitle(p.what))}&body=${encodeURIComponent(trim(body, ISSUE_BODY_MAX))}`;
+  }
+  function problemMailto(p) {
+    const body = [
+      "What happened?",
+      p.what.trim(),
+      "",
+      "What did you expect?",
+      p.expected.trim(),
+      ...p.diagnostics ? ["", "Diagnostics:", p.diagnostics] : []
+    ].join("\n");
+    return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("TraceBug: " + problemTitle(p.what))}&body=${encodeURIComponent(trim(body, MAIL_BODY_MAX))}`;
+  }
+
   // src/home/sections.ts
   var GATE_KEY = "tb_audit_gate_v1";
   async function permit() {
@@ -6749,7 +6833,8 @@ ${link}`)}`;
     }
     content2.appendChild(section(
       "AI coding agents",
-      h("p", { class: "muted", text: "TraceBug's MCP server runs on your computer and reads the reports you export, so TraceBug can't see whether an agent is set up. To check, ask your agent to run list_bug_reports." }),
+      h("p", { class: "muted", text: "TraceBug's MCP server runs on your computer and reads the reports you export, so TraceBug can't see whether an agent is set up. Check it from a terminal: it lists the agents that have it and the reports it can see." }),
+      copyRow("Check the connection", "npx -y tracebug check", "copy-mcp-check"),
       agents
     ));
   }
@@ -7033,6 +7118,62 @@ ${link}`)}`;
       void renderChecklist(lastDemoUrl, lastTickets);
     } catch (e) {
     }
+  }
+  function renderHelp(content2) {
+    content2.textContent = "";
+    content2.appendChild(sectionHead("Report a problem", "Something in TraceBug didn't work? Tell us here. Nothing is sent until you send it yourself."));
+    const what = h("textarea", { id: "probWhat", rows: "4", "data-home": "problem-what", placeholder: "Save Ticket said Saved, but the ticket isn't in Home." });
+    const expected = h("textarea", { id: "probExpected", rows: "2", "data-home": "problem-expected", placeholder: "The ticket listed under Captures." });
+    const withDiag = h("input", { type: "checkbox", id: "probDiag", checked: true, "data-home": "problem-diag" });
+    const diagText = h("pre", { class: "diag-text", "data-home": "problem-diag-text", text: "Reading diagnostics\u2026" });
+    const status = h("p", { class: "muted", role: "status", "data-home": "problem-status" });
+    let diagnostics = "";
+    const ready = (async () => {
+      try {
+        diagnostics = typeof TraceBugDiagnostics !== "undefined" ? await TraceBugDiagnostics.build({ pageState: "opened from TraceBug Home" }) : "";
+      } catch (e) {
+        diagnostics = "";
+      }
+      diagText.textContent = diagnostics || "Diagnostics aren't available in this build.";
+    })();
+    const problem = async () => {
+      await ready;
+      return { what: what.value, expected: expected.value, diagnostics: withDiag.checked ? diagnostics : "" };
+    };
+    const needsWhat = () => {
+      if (what.value.trim()) return false;
+      status.textContent = "Say what happened first.";
+      what.focus();
+      return true;
+    };
+    const gh = h("button", { type: "button", "data-action": "problem-github" }, mark("github", 16), h("span", { text: "Open as a GitHub issue" }));
+    const mail = h("button", { type: "button", class: "secondary", "data-action": "problem-email" }, h("span", { text: "Email it" }));
+    gh.addEventListener("click", async () => {
+      if (needsWhat()) return;
+      window.open(problemIssueUrl(await problem()), "_blank", "noopener");
+      status.textContent = "Opened on GitHub, filled in. Check it, then submit it there.";
+    });
+    mail.addEventListener("click", async () => {
+      if (needsWhat()) return;
+      window.open(problemMailto(await problem()), "_blank", "noopener");
+      status.textContent = `Opened in your mail app, to ${SUPPORT_EMAIL}. Check it, then send it.`;
+    });
+    content2.appendChild(section(
+      "Tell us what happened",
+      h("label", { class: "field-label", for: "probWhat", text: "What happened?" }),
+      what,
+      h("label", { class: "field-label", for: "probExpected", text: "What did you expect?" }),
+      expected,
+      h(
+        "label",
+        { class: "check-row", for: "probDiag" },
+        withDiag,
+        h("span", { text: "Include diagnostics: TraceBug's version, your browser, its permissions and recent TraceBug errors. No web addresses, page content or saved tickets." })
+      ),
+      h("details", { class: "diag" }, h("summary", { text: "See the diagnostics" }), diagText),
+      h("div", { class: "actions" }, gh, mail),
+      status
+    ));
   }
   function renderShare(content2) {
     content2.textContent = "";
@@ -7332,7 +7473,7 @@ ${link}`)}`;
   // src/home/app.ts
   var THEME_KEY = "tracebug_popup_theme";
   var DEMO_URL = "https://tracebug.dev/try.html?utm_source=home";
-  var SECTION_TITLES = { audits: "Site Audits", connections: "Connections", usage: "Usage", account: "Account", share: "Share TraceBug" };
+  var SECTION_TITLES = { audits: "Site Audits", connections: "Connections", usage: "Usage", account: "Account", share: "Share TraceBug", help: "Report a problem" };
   var state = { tickets: null, loadError: "", filter: { ...DEFAULT_FILTER }, selected: /* @__PURE__ */ new Set() };
   var content;
   var countEl;
@@ -7474,6 +7615,66 @@ ${report.steps}`;
     announce("Ticket deleted");
     return true;
   }
+  var DONE_OR_LATER = ["dev_done", "qa_ready", "uat_ready", "closed"];
+  function fixesControl() {
+    const file = h("input", { type: "file", accept: ".json,application/json", hidden: true, "data-home": "fixes-file", "aria-label": "tracebug-fixes.json from your coding agent" });
+    const btn = h("button", {
+      type: "button",
+      class: "secondary",
+      "data-action": "import-fixes",
+      title: "When your coding agent fixes a bug it can record it (MCP mark_fixed) in tracebug-fixes.json next to the report. Pick that file."
+    }, icon("upload"), h("span", { text: "Import agent fixes\u2026" }));
+    const status = h("p", { class: "muted", role: "status", "data-home": "fixes-status" });
+    btn.addEventListener("click", () => file.click());
+    file.addEventListener("change", () => {
+      const f = file.files && file.files[0];
+      file.value = "";
+      if (f) void importFixes(f, btn, status);
+    });
+    return h("div", { class: "actions" }, btn, file, status);
+  }
+  async function importFixes(f, btn, status) {
+    btn.disabled = true;
+    let text = "";
+    try {
+      text = await f.text();
+    } catch (e) {
+    }
+    const fixes = latestPerTicket(parseFixes(text.length > 2 * 1024 * 1024 ? "" : text));
+    let moved = 0, noted = 0, missing = 0, failed = 0;
+    for (const fix of fixes) {
+      const got = await send("tb:tickets:get", { id: fix.id });
+      if (!got.ok) {
+        missing++;
+        continue;
+      }
+      const next = withFixNote(got.ticket.description || "", fix);
+      if (next !== null) {
+        const r = await send("tb:tickets:set-description", { id: fix.id, description: next });
+        if (r.ok) noted++;
+        else failed++;
+      }
+      if (!DONE_OR_LATER.includes(statusOf2(got.meta))) {
+        const r = await send("tb:tickets:set-status", { id: fix.id, status: "dev_done" });
+        if (r.ok) moved++;
+        else failed++;
+      }
+    }
+    btn.disabled = false;
+    const words = !fixes.length ? "That file has no agent fixes in it. It's the tracebug-fixes.json your agent's mark_fixed writes next to the report." : [
+      `${moved} ticket${moved === 1 ? "" : "s"} moved to Dev done`,
+      noted ? `${noted} note${noted === 1 ? "" : "s"} added` : "",
+      missing ? `${missing} not in this browser` : "",
+      failed ? `${failed} couldn't be saved` : ""
+    ].filter(Boolean).join(" \xB7 ") + ".";
+    status.textContent = words;
+    announce(words);
+    if (moved || noted) {
+      await refresh();
+      const s2 = content.querySelector('[data-home="fixes-status"]');
+      if (s2) s2.textContent = words;
+    }
+  }
   function renderCaptures() {
     content.textContent = "";
     const head = h(
@@ -7483,6 +7684,7 @@ ${report.steps}`;
       h("p", { text: "Every ticket you saved with TraceBug, from every site. Kept in this browser only." })
     );
     content.appendChild(head);
+    if (state.tickets && state.tickets.length) head.appendChild(fixesControl());
     if (state.tickets === null) {
       if (state.loadError) {
         const retry = h("button", { type: "button", class: "secondary", text: "Try again" });
@@ -7789,6 +7991,10 @@ ${report.steps}`;
       void exportTicket(id, exportBtn);
     });
     const agentBtn = sendToAgent(d, exportBtn);
+    const shareBtn = iconButton(icon("external"), "Share link", { class: "secondary", "data-action": "share-gist", title: "A secret GitHub Gist with this report's .html replay: a link you can paste anywhere" });
+    shareBtn.addEventListener("click", () => {
+      askShare(d, shareBtn);
+    });
     const delBtn = iconButton(icon("trash"), "Delete", { class: "secondary", "data-action": "delete" }, false);
     delBtn.addEventListener("click", async () => {
       if (await armedDelete(id, delBtn)) location.hash = "";
@@ -7814,7 +8020,7 @@ ${report.steps}`;
           h("span", { "data-home": "issue-slot" }, issueBadge(meta))
         )
       ),
-      h("div", { class: "actions" }, exportBtn, moreExports(d), issueBtn, agentBtn, openSite, delBtn)
+      h("div", { class: "actions" }, exportBtn, moreExports(d), issueBtn, agentBtn, shareBtn, openSite, delBtn)
     ));
     content.appendChild(h("div", { class: "note", "data-home": "issue-note", hidden: true }));
     const list = h("div", { class: "tabs", role: "tablist", "aria-label": "Capture details" });
@@ -8502,7 +8708,7 @@ ${report.steps}`;
   function issueBadge(meta) {
     const link = issueLink(meta.issue);
     if (!link) return null;
-    const name = link.tracker === "jira" ? "Jira" : "GitHub";
+    const name = link.tracker === "jira" ? "Jira" : link.tracker === "linear" ? "Linear" : "GitHub";
     return h("a", {
       class: "issue-badge",
       href: link.url,
@@ -8527,6 +8733,56 @@ ${report.steps}`;
     el.textContent = "";
     for (const c of children) if (c) el.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
     el.hidden = children.length === 0;
+  }
+  function askShare(d, btn) {
+    const go = h("button", { type: "button", "data-action": "share-gist-go", text: "Create link" });
+    const cancel = h("button", { type: "button", class: "secondary", text: "Cancel" });
+    cancel.addEventListener("click", () => {
+      showIssueNote();
+      btn.focus();
+    });
+    go.addEventListener("click", () => {
+      void shareGist(d, go);
+    });
+    showIssueNote(
+      "Creates a secret Gist in your GitHub with this report's .html replay. It isn't listed anywhere, but anyone with the link can open it, with everything the report holds. ",
+      h("span", { class: "actions" }, go, cancel)
+    );
+    go.focus();
+  }
+  async function shareGist(d, go) {
+    if (!d.report) {
+      announce("This ticket's data couldn't be read.");
+      return;
+    }
+    go.disabled = true;
+    go.textContent = "Creating\u2026";
+    let content2 = "";
+    try {
+      content2 = await (await buildReplayBlob(d.ticket, ticketReport(d.ticket), {})).text();
+    } catch (e) {
+    }
+    if (!content2) {
+      showIssueNote("Couldn't build the report. Try Export .html instead.");
+      return;
+    }
+    const res = await send("tb:home:share-gist", { filename: `tracebug-report-${d.id.slice(0, 8).replace(/[^\w-]/g, "")}.html`, content: content2 });
+    if (!res.ok) {
+      const connect = res.code === "not_connected" || res.code === "no_gist" ? h("a", { href: "options.html#integrations:token=github", text: "GitHub in Settings" }) : null;
+      showIssueNote(`${res.error || "Couldn't create the Gist."} `, connect);
+      announce(res.error || "Couldn't create the Gist.");
+      return;
+    }
+    if (typeof res.url !== "string" || !/^https:\/\/gist\.github\.com\//.test(res.url)) {
+      showIssueNote("GitHub didn't return the Gist's link.");
+      return;
+    }
+    showIssueNote(
+      "Secret Gist created. Whoever opens it: Raw \u2192 save the page \u2192 open the file in a browser to replay. ",
+      copyRow("Share link", res.url, "share-link"),
+      h("a", { href: res.url, target: "_blank", rel: "noopener noreferrer", text: "Open the Gist" })
+    );
+    announce("Share link created");
   }
   async function createTarget() {
     const st = await ask({ type: "tb:tracker:status" }).catch(() => null);
@@ -8570,7 +8826,7 @@ ${report.steps}`;
     btn.disabled = true;
     const tracker = await createTarget();
     const files = tracker === "github" ? firstShotAttachment(d.ticket.screenshots) : await uploadAttachments(d, report);
-    const payload = { title: issueTitle(report, true), body: issueBody(report, true), wiki: jiraIssueWiki(report) };
+    const payload = { title: issueTitle(report), body: issueBody(report), wiki: jiraIssueWiki(report) };
     if (files.length) payload.attachments = files;
     const inPage = panelCapable();
     const res = await send(
@@ -8653,6 +8909,7 @@ ${report.steps}`;
         void loadTickets();
       });
       else if (r.view === "share") renderShare(content);
+      else if (r.view === "help") renderHelp(content);
       else await renderAccount(content, current("account"));
     } else {
       detail = null;

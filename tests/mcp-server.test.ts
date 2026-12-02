@@ -23,7 +23,9 @@ import {
   buildDebugPrompt,
   buildFixAuditPrompt,
   knownReportDirs,
+  toolMarkFixed,
 } from '../cli/mcp-server';
+import { FIXES_FILE, parseFixes } from '../src/agent-fixes';
 
 // 1×1 transparent PNG
 const TINY_PNG =
@@ -216,7 +218,8 @@ describe('tool handlers', () => {
     // Rage click in the fixture → repro steps flagged HIGH with signal count.
     expect(guide.find((s) => s.includes('get_repro_steps'))).toContain('[HIGH]');
     expect(guide.find((s) => s.includes('get_screenshot'))).toContain('1 screenshot');
-    expect(guide[guide.length - 1]).toContain('cross-reference');
+    expect(guide[guide.length - 2]).toContain('cross-reference');
+    expect(guide[guide.length - 1]).toContain('mark_fixed');
   });
 
   it('investigation guide adapts to what the report contains', () => {
@@ -333,14 +336,14 @@ describe('MCP protocol (handleMessage)', () => {
     expect(res.result.serverInfo.name).toBe('tracebug');
   });
 
-  it('lists all twelve tools with schemas', () => {
+  it('lists all thirteen tools with schemas', () => {
     const res = handleMessage(tmpDir, { jsonrpc: '2.0', id: 2, method: 'tools/list' }) as Record<string, any>;
-    expect(res.result.tools).toHaveLength(12);
+    expect(res.result.tools).toHaveLength(13);
     expect(TOOL_DEFINITIONS.map((t) => t.name)).toEqual([
       'list_bug_reports', 'get_bug_report', 'get_console_errors',
       'get_network_activity', 'get_repro_steps', 'get_screenshot',
       'get_playwright_test', 'resolve_stack', 'get_fix_context',
-      'get_audit', 'get_finding', 'compare_audits',
+      'get_audit', 'get_finding', 'compare_audits', 'mark_fixed',
     ]);
     for (const t of res.result.tools) expect(t.inputSchema.type).toBe('object');
   });
@@ -581,5 +584,37 @@ describe('fix-loop tools (get_playwright_test / resolve_stack / get_fix_context)
     const res = callTool(tmpDir, 'get_playwright_test', { file: 'spec-report.html' });
     expect(res.isError).toBeUndefined();
     expect((res.content[0] as { text: string }).text).toContain('vendor-update-fails.spec.ts');
+  });
+});
+
+describe('mark_fixed (ADR 012): the agent records its fix next to the report', () => {
+  it('writes tracebug-fixes.json beside the report, keyed by the ticket id, and appends', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-fix-'));
+    try {
+      const report = path.join(dir, 'tracebug-report-x.html');
+      fs.writeFileSync(report, buildReplayHtml(fixturePayload()), 'utf8');
+      const r1 = toolMarkFixed(dir, { file: report, summary: 'Guarded the null cart.', files: ['src/cart.ts', 42 as unknown as string] }, () => 1000);
+      expect(r1.ticket).toBe('sess_test_1');
+      expect(r1.fixesFile).toBe(path.join(dir, FIXES_FILE));
+      expect(r1.nextStep).toMatch(/Import agent fixes/);
+      toolMarkFixed(dir, { file: report, summary: 'Second pass.' }, () => 2000);
+      const fixes = parseFixes(fs.readFileSync(path.join(dir, FIXES_FILE), 'utf8'));
+      expect(fixes.map((f) => [f.id, f.summary, f.files, f.at])).toEqual([
+        ['sess_test_1', 'Guarded the null cart.', ['src/cart.ts'], 1000],
+        ['sess_test_1', 'Second pass.', [], 2000],
+      ]);
+      // Only that one file was written.
+      expect(fs.readdirSync(dir).sort()).toEqual(['tracebug-fixes.json', 'tracebug-report-x.html']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('needs a summary; through callTool an error is a tool error', () => {
+    expect(() => toolMarkFixed(tmpDir, { file: reportPath, summary: '  ' })).toThrow(/summary/);
+    const res = callTool(tmpDir, 'mark_fixed', { file: 'no-such-report.html', summary: 'x' });
+    expect(res.isError).toBe(true);
+  });
+
+  it('the investigation guide ends by asking for mark_fixed', () => {
+    expect(buildInvestigationGuide(fixturePayload() as never).at(-1)).toMatch(/mark_fixed/);
   });
 });

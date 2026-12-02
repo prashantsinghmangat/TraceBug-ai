@@ -356,6 +356,51 @@ export const github: TrackerAdapter = {
   },
 };
 
+// ── Share via a secret Gist (competitor gap: share without a server) ────────
+// The report's .html replay as a SECRET Gist in the user's own GitHub: a link
+// they can paste anywhere, stored by GitHub under their account, not by
+// TraceBug. Needs the "gist" scope (classic token) or the GitHub App's
+// "Gists: write" account permission (owner: not granted yet); either missing
+// answers 403/404, which gets its own sentence.
+
+export const GIST_MAX_BYTES = 10 * 1024 * 1024;
+const GIST_FILE_RE = /^tracebug-[\w.-]{1,100}\.html$/;
+
+export class GistNotAllowedError extends ProviderHttpError {
+  constructor(status: number, via: ResolvedAuth["via"]) {
+    super(via === "oauth"
+      ? "GitHub sign-in can't create Gists yet (the TraceBug App doesn't have the Gists permission). Use a classic token with the \"gist\" scope in Settings, or Export .html."
+      : "This GitHub token can't create Gists: it needs the \"gist\" scope (a classic token). Fine-grained tokens can't create Gists.", status);
+    this.name = "GistNotAllowedError";
+  }
+}
+
+export async function createSecretGist(
+  auth: ResolvedAuth,
+  file: { filename: string; content: string; description: string },
+  signal?: AbortSignal,
+): Promise<{ url: string }> {
+  if (!GIST_FILE_RE.test(file.filename)) throw new Error("That file name isn't one TraceBug makes.");
+  if (new TextEncoder().encode(file.content).byteLength > GIST_MAX_BYTES) throw new Error("This report is too large for a Gist (over 10 MB). Export the .html instead.");
+  const res = await fetch(`${GH_API}/gists`, {
+    method: "POST",
+    signal,
+    headers: { ...ghHeaders(auth), "content-type": "application/json" },
+    body: JSON.stringify({ public: false, description: file.description.slice(0, 250), files: { [file.filename]: { content: file.content } } }),
+  });
+  await throwIfGitHubSpecial(res);
+  if (res.status === 403 || res.status === 404) throw new GistNotAllowedError(res.status, auth.via);
+  const d = (await parseJsonOrThrow(res, "GitHub", "tracker")) as { html_url?: string };
+  if (!isGitHubGistUrl(d.html_url)) throw new Error("GitHub didn't return the Gist's link.");
+  return { url: d.html_url };
+}
+
+/** https://gist.github.com/… only: the link came over the network. */
+export function isGitHubGistUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  try { const u = new URL(url); return u.protocol === "https:" && u.hostname === "gist.github.com"; } catch { return false; }
+}
+
 // ── Linear ────────────────────────────────────────────────────────────────
 
 /** Linear takes a personal API key verbatim, and an OAuth token as Bearer. */

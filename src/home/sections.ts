@@ -18,6 +18,7 @@ import {
   SHARE_CHANNELS, SHARE_TEXT, shareLink, shareUrl, checklistSteps, showChecklist, type ChecklistFlags,
 } from "./share";
 import { copyText } from "../agent-handoff";
+import { problemIssueUrl, problemMailto, SUPPORT_EMAIL } from "./report-problem";
 
 declare const chrome: {
   storage: { local: {
@@ -144,7 +145,8 @@ export function renderConnections(content: HTMLElement): void {
       h("p", { class: "muted", text: s.where })));
   }
   content.appendChild(section("AI coding agents",
-    h("p", { class: "muted", text: "TraceBug's MCP server runs on your computer and reads the reports you export, so TraceBug can't see whether an agent is set up. To check, ask your agent to run list_bug_reports." }),
+    h("p", { class: "muted", text: "TraceBug's MCP server runs on your computer and reads the reports you export, so TraceBug can't see whether an agent is set up. Check it from a terminal: it lists the agents that have it and the reports it can see." }),
+    copyRow("Check the connection", "npx -y tracebug check", "copy-mcp-check"),
     agents));
 }
 
@@ -379,6 +381,60 @@ export async function setChecklistFlag(flag: keyof ChecklistFlags): Promise<void
     await chrome.storage.local.set({ [CHECKLIST_KEY]: { ...cur, [flag]: true } });
     void renderChecklist(lastDemoUrl, lastTickets);
   } catch { /* storage blocked */ }
+}
+
+// ── Help → Report a problem (PLAN-qa-workflow P0) ───────────────────────────
+// A short form plus the scrubbed diagnostics (diagnostics.js, shown before
+// anything opens). The user picks GitHub or email and sends it themselves:
+// TraceBug sends nothing.
+
+declare const TraceBugDiagnostics: { build(opts: { pageState: string }): Promise<string> } | undefined;
+
+export function renderHelp(content: HTMLElement): void {
+  content.textContent = "";
+  content.appendChild(sectionHead("Report a problem", "Something in TraceBug didn't work? Tell us here. Nothing is sent until you send it yourself."));
+  const what = h("textarea", { id: "probWhat", rows: "4", "data-home": "problem-what", placeholder: "Save Ticket said Saved, but the ticket isn't in Home." }) as HTMLTextAreaElement;
+  const expected = h("textarea", { id: "probExpected", rows: "2", "data-home": "problem-expected", placeholder: "The ticket listed under Captures." }) as HTMLTextAreaElement;
+  const withDiag = h("input", { type: "checkbox", id: "probDiag", checked: true, "data-home": "problem-diag" }) as HTMLInputElement;
+  const diagText = h("pre", { class: "diag-text", "data-home": "problem-diag-text", text: "Reading diagnostics…" });
+  const status = h("p", { class: "muted", role: "status", "data-home": "problem-status" });
+  let diagnostics = "";
+  const ready = (async () => {
+    try {
+      diagnostics = typeof TraceBugDiagnostics !== "undefined" ? await TraceBugDiagnostics.build({ pageState: "opened from TraceBug Home" }) : "";
+    } catch { diagnostics = ""; }
+    diagText.textContent = diagnostics || "Diagnostics aren't available in this build.";
+  })();
+  const problem = async () => {
+    await ready;
+    return { what: what.value, expected: expected.value, diagnostics: withDiag.checked ? diagnostics : "" };
+  };
+  const needsWhat = () => {
+    if (what.value.trim()) return false;
+    status.textContent = "Say what happened first.";
+    what.focus();
+    return true;
+  };
+  const gh = h("button", { type: "button", "data-action": "problem-github" }, mark("github", 16), h("span", { text: "Open as a GitHub issue" }));
+  const mail = h("button", { type: "button", class: "secondary", "data-action": "problem-email" }, h("span", { text: "Email it" }));
+  gh.addEventListener("click", async () => {
+    if (needsWhat()) return;
+    window.open(problemIssueUrl(await problem()), "_blank", "noopener");
+    status.textContent = "Opened on GitHub, filled in. Check it, then submit it there.";
+  });
+  mail.addEventListener("click", async () => {
+    if (needsWhat()) return;
+    window.open(problemMailto(await problem()), "_blank", "noopener");
+    status.textContent = `Opened in your mail app, to ${SUPPORT_EMAIL}. Check it, then send it.`;
+  });
+  content.appendChild(section("Tell us what happened",
+    h("label", { class: "field-label", for: "probWhat", text: "What happened?" }), what,
+    h("label", { class: "field-label", for: "probExpected", text: "What did you expect?" }), expected,
+    h("label", { class: "check-row", for: "probDiag" }, withDiag,
+      h("span", { text: "Include diagnostics: TraceBug's version, your browser, its permissions and recent TraceBug errors. No web addresses, page content or saved tickets." })),
+    h("details", { class: "diag" }, h("summary", { text: "See the diagnostics" }), diagText),
+    h("div", { class: "actions" }, gh, mail),
+    status));
 }
 
 export function renderShare(content: HTMLElement): void {

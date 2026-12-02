@@ -4,6 +4,10 @@ All notable changes to TraceBug are documented here.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-01
+
+**Home: your bugs in one place, never uploaded.** The extension gets a home page with every ticket saved in this browser, from every site, each one opening into Console, Network, Actions and an Agent tab that hands it to Claude Code, Cursor, VS Code, Codex or Windsurf. Saved tickets move out of the website's storage into TraceBug's own. Site Audits, connections, usage, an optional account and a getting-started list live there too. Inspect also learns React: it names the component and the file and line behind an element. No account is needed for any of it, and nothing leaves your browser unless you send it.
+
 ### Added
 
 - **Send to Jira** (extension; Jira Cloud and Data Center). Connect Jira in Settings → Integrations with your site,
@@ -17,12 +21,23 @@ All notable changes to TraceBug are documented here.
   finds the issue it already filed instead of filing it twice. The issue link is kept on the saved ticket in Home.
   The token stays in this browser and goes only to your Jira site. There is no "Sign in with Atlassian": Atlassian's
   sign-in for apps needs a secret only a server can keep, and TraceBug has no server.
-
-## [2.0.0] - 2026-12-01
-
-**Home: your bugs in one place, never uploaded.** The extension gets a home page with every ticket saved in this browser, from every site, each one opening into Console, Network, Actions and an Agent tab that hands it to Claude Code, Cursor, VS Code, Codex or Windsurf. Saved tickets move out of the website's storage into TraceBug's own. Site Audits, connections, usage, an optional account and a getting-started list live there too. Inspect also learns React: it names the component and the file and line behind an element. No account is needed for any of it, and nothing leaves your browser unless you send it.
-
-### Added
+- **Write it for me** (ticket). Fills the title, the steps, what you expected and what happened, from what was
+  captured. It uses Chrome's on-device AI where your Chrome has it, so nothing leaves your computer; otherwise your
+  own AI key (the same confirmation as AI analysis). **Undo** puts your text back.
+- **Your coding agent can close the loop.** After it fixes a bug, the MCP tool `mark_fixed` records a short summary
+  and the files it changed in `tracebug-fixes.json` next to the report (the only file the MCP server writes).
+  Home → Captures → **Import agent fixes…** moves each ticket to **Dev done** with that note. `npx tracebug check`
+  shows which coding agents have TraceBug set up and which reports it can see.
+- **Share link** (Home). A secret GitHub Gist with the ticket's .html replay, in your own GitHub: a link to paste
+  anywhere, stored by GitHub, never by TraceBug. Needs a classic GitHub token with the `gist` scope for now.
+- **Report a problem** (Home, and the popup's footer): what happened, what you expected, and TraceBug's scrubbed
+  diagnostics (shown before anything opens), as a prefilled GitHub issue or an email you send yourself.
+- **Your first capture, guided.** Opened from TraceBug, the demo page shows three steps that tick as you go.
+- **Linear gets the same issue text as GitHub** (no severity prefix in the title, one footer), and its issue link
+  is kept on the saved ticket like GitHub's and Jira's.
+- **Errors from the very first scripts of a page** are caught on sites you've given TraceBug access to (it starts
+  listening before the page's own scripts run, in the captured tab only).
+- The "Send to agent" card leads with Claude Code and Copy; other apps are under **More**.
 
 - **Home: every saved ticket in one place** (extension). The popup's new Home
   button, or the toolbar's **Saved tickets** button, opens a page with every ticket saved in this

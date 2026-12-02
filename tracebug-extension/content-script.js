@@ -564,7 +564,7 @@ window.addEventListener("tracebug-rec-request", (e) => safeRun(() => {
 // The worker validates all of this again (provider-bridge.js). Two layers is
 // deliberate — this one can be bypassed by a future refactor of the event
 // shape, and that one can't.
-var PROVIDER_RPC_TYPES = new Set(["tb:provider:send", "tb:llm:analyze"]);
+var PROVIDER_RPC_TYPES = new Set(["tb:provider:send", "tb:llm:analyze", "tb:ai:local"]);
 
 // Above this, the payload goes through chrome.storage.local instead of
 // sendMessage, the same way recordings do. The worker deletes the key in a
@@ -587,12 +587,13 @@ function rebuildProviderPayload(type, provider, raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { error: "Malformed payload." };
   }
-  var keys = type === "tb:llm:analyze" ? ["prompt"]
+  var keys = type === "tb:llm:analyze" || type === "tb:ai:local" ? ["prompt"]
     : provider === "slack" ? ["text"]
     : ["title", "body"];
   // Phase 13 step 4: issue sends may carry files to attach, and (Jira) the
   // same report as wiki markup, so the Create panel can switch tracker.
-  var optional = type === "tb:provider:send" && (provider === "github" || provider === "linear" || provider === "jira") ? ["attachments", "wiki"] : [];
+  var optional = type === "tb:provider:send" && (provider === "github" || provider === "linear" || provider === "jira") ? ["attachments", "wiki"]
+    : type === "tb:llm:analyze" ? ["task"] : [];
   var given = Object.keys(raw);
   for (var i = 0; i < given.length; i++) {
     if (keys.indexOf(given[i]) === -1 && optional.indexOf(given[i]) === -1) {
@@ -603,6 +604,10 @@ function rebuildProviderPayload(type, provider, raw) {
   for (var j = 0; j < keys.length; j++) {
     var v = raw[keys[j]];
     out[keys[j]] = typeof v === "string" ? v : "";
+  }
+  if (raw.task !== undefined) {
+    if (raw.task !== "write") return { error: "Unknown task." };
+    out.task = raw.task;
   }
   if (raw.wiki !== undefined) {
     if (typeof raw.wiki !== "string") return { error: 'Field "wiki" must be a string.' };

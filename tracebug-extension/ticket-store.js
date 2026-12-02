@@ -80,15 +80,18 @@
 
   function fail(code, error) { return { ok: false, code: code, error: error }; }
 
-  // An issue link a ticket may keep: GitHub's (github.com), or a Jira issue on
-  // the user's own site (https, ".../browse/KEY-12"), marked tracker "jira".
+  // An issue link a ticket may keep: GitHub's (github.com), a Jira issue on the
+  // user's own site (https, ".../browse/KEY-12"), marked tracker "jira", or a
+  // Linear issue (linear.app/<team>/issue/KEY-12), marked "linear".
   var JIRA_ISSUE_RE = /^https:\/\/[^\/\s?#]+(\/[^\s?#]*)?\/browse\/[A-Za-z][A-Za-z0-9_]*-\d+$/;
+  var LINEAR_ISSUE_RE = /^https:\/\/linear\.app\/[\w-]+\/issue\/[A-Za-z][A-Za-z0-9]*-\d+(\/[\w-]*)?$/;
   function cleanIssue(issue, at) {
     if (!issue || typeof issue.url !== "string" || issue.url.length > 500) return null;
-    var jira = issue.tracker === "jira";
-    if (jira ? !JIRA_ISSUE_RE.test(issue.url) : !/^https:\/\/github\.com\//.test(issue.url)) return null;
+    var tracker = issue.tracker === "jira" || issue.tracker === "linear" ? issue.tracker : "github";
+    var re = tracker === "jira" ? JIRA_ISSUE_RE : tracker === "linear" ? LINEAR_ISSUE_RE : /^https:\/\/github\.com\//;
+    if (!re.test(issue.url)) return null;
     var out = { url: issue.url, ref: typeof issue.ref === "string" ? issue.ref.slice(0, 40) : "", at: at };
-    if (jira) out.tracker = "jira";
+    if (tracker !== "github") out.tracker = tracker;
     return out;
   }
 

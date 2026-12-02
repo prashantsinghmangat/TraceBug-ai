@@ -431,6 +431,35 @@ try {
     const li = [...document.querySelectorAll('[data-home="grid"] li')].find((x) => x.querySelector(".card-title")?.textContent === "Login broken on A");
     return li?.querySelector(".issue-badge")?.textContent === "GitHub #12";
   }));
+
+  // ── Import agent fixes (ADR 012): MCP mark_fixed's file → Dev done + the note ──
+  const tbMsg = (m) => home.evaluate((x) => chrome.runtime.sendMessage(x), m);
+  const preFix = await tbMsg({ type: "tb:tickets:get", data: { id: capId } });
+  await tbMsg({ type: "tb:tickets:set-status", data: { id: capId, status: "open" } });
+  const fixPath = join(tmpdir(), `tb-fixes-${Date.now()}.json`);
+  (await import("node:fs")).writeFileSync(fixPath, JSON.stringify({ format: "tracebug-fixes", version: 1, fixes: [
+    { id: capId, summary: "Guarded the login request.", files: ["src/login.ts"], title: "Login broken on A", at: 1767225600000 },
+    { id: "not-in-this-browser", summary: "Elsewhere.", files: [], title: "", at: 1767225600000 },
+  ] }));
+  await home.setInputFiles('[data-home="fixes-file"]', fixPath);
+  await home.waitForFunction(() => /moved to Dev done/.test(document.querySelector('[data-home="fixes-status"]')?.textContent || ""), null, { timeout: 10000 }).catch(() => {});
+  const fixMsg = await home.evaluate(() => document.querySelector('[data-home="fixes-status"]')?.textContent || "");
+  const fixed = await tbMsg({ type: "tb:tickets:get", data: { id: capId } });
+  check("Import agent fixes: the ticket moves to Dev done with the agent's note and files",
+    fixed?.ok && fixed.meta.status === "dev_done" && /Guarded the login request\./.test(fixed.ticket.description || "") && /src\/login\.ts/.test(fixed.ticket.description || ""),
+    fixMsg);
+  check("…a fix for a ticket not in this browser is counted, nothing is created", /1 ticket moved to Dev done · 1 note added · 1 not in this browser/.test(fixMsg), fixMsg);
+  await home.setInputFiles('[data-home="fixes-file"]', fixPath);
+  await home.waitForFunction(() => /^0 tickets moved/.test(document.querySelector('[data-home="fixes-status"]')?.textContent || ""), null, { timeout: 10000 }).catch(() => {});
+  const again = await tbMsg({ type: "tb:tickets:get", data: { id: capId } });
+  check("…importing the same file again changes nothing",
+    ((again?.ticket?.description || "").match(/Fixed by your coding agent/g) || []).length === 1,
+    await home.evaluate(() => document.querySelector('[data-home="fixes-status"]')?.textContent || ""));
+  // Put the ticket back as it was for the checks below.
+  await tbMsg({ type: "tb:tickets:set-description", data: { id: capId, description: preFix?.ticket?.description || "" } });
+  await tbMsg({ type: "tb:tickets:set-status", data: { id: capId, status: preFix?.meta?.status || "open" } });
+  await home.goto(HOME, { waitUntil: "load" });
+  await sleep(600);
   await home.evaluate(() => [...document.querySelectorAll(".card-title")].find((a) => a.textContent === "Login broken on A")?.click());
   await home.waitForSelector('[data-home="detail"]', { timeout: 8000 }).catch(() => {});
   await sleep(500);
@@ -803,6 +832,26 @@ try {
   check("Usage counts saved tickets and the audit allowance", /Saved tickets/.test(usage.counts) && /2 of 3 free audits left/.test(usage.counts), usage.counts.slice(0, 160));
 
   // Account
+  // ── Help → Report a problem (PLAN-qa-workflow P0) ──
+  await home.click('[data-nav="help"]');
+  await home.waitForSelector('[data-home="problem-what"]', { timeout: 8000 }).catch(() => {});
+  await home.waitForFunction(() => !/Reading/.test(document.querySelector('[data-home="problem-diag-text"]')?.textContent || "Reading"), null, { timeout: 8000 }).catch(() => {});
+  const diag = await home.evaluate(() => document.querySelector('[data-home="problem-diag-text"]')?.textContent || "");
+  check("Report a problem: the form, with the scrubbed diagnostics shown before anything opens",
+    await home.isVisible('[data-home="problem-expected"]') && /TraceBug/i.test(diag) && !/localhost:\d+/.test(diag), diag.slice(0, 120));
+  await home.click('[data-action="problem-github"]');
+  check("…it asks for what happened first", /Say what happened/.test(await home.textContent('[data-home="problem-status"]')));
+  await home.fill('[data-home="problem-what"]', "Save Ticket said Saved but Home is empty");
+  // No live GitHub in a test: the new-issue page is stubbed.
+  await ctx.route("https://github.com/prashantsinghmangat/TraceBug-ai/issues/new**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<title>New issue</title>" }));
+  const ghTab = ctx.waitForEvent("page", { timeout: 8000 }).catch(() => null);
+  await home.click('[data-action="problem-github"]');
+  const gh = await ghTab;
+  const ghUrl = gh ? gh.url() : "";
+  check("…opens a prefilled GitHub issue on the TraceBug repo, sent by nobody but the user",
+    ghUrl.startsWith("https://github.com/prashantsinghmangat/TraceBug-ai/issues/new?") && /Save\+Ticket\+said|Save%20Ticket%20said/.test(ghUrl), ghUrl.slice(0, 120));
+  if (gh) await gh.close().catch(() => {});
+
   await home.click('[data-nav="account"]');
   await home.waitForSelector('[data-home="account"]', { timeout: 8000 }).catch(() => {});
   const acct = await home.evaluate(() => ({

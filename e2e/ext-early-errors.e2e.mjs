@@ -84,6 +84,21 @@ try {
   check("the HUD is up", await page.waitForSelector("#tracebug-recording-hud", { timeout: 12000 }).then(() => true, () => false));
   await sleep(600);
 
+  // Option B: access to this site is granted here, so the stub is registered
+  // at document_start for it — for the captured tab only (the gate).
+  const regs = await sw.evaluate(() => chrome.scripting.getRegisteredContentScripts({ ids: ["tb-early-main", "tb-early-gate"] }));
+  check("option B: the stub and its gate are registered for this site at document_start",
+    regs.length === 2 && regs.every((r) => r.runAt === "document_start" && JSON.stringify(r.matches) === '["http://localhost/*"]') &&
+    regs.find((r) => r.id === "tb-early-main").world === "MAIN", JSON.stringify(regs.map((r) => [r.id, r.matches, r.world])));
+  const other = await ctx.newPage();
+  await other.goto(`http://localhost:${PORT}/`, { waitUntil: "load" });
+  await other.evaluate(() => console.error("tb-other-tab"));
+  await sleep(400);
+  check("…another tab on the same site isn't captured: the gate switched the stub off there",
+    await other.evaluate(() => !window.__tbEarly && /native code/.test(String(console.error))));
+  await other.close();
+  await page.bringToFront();
+
   // The page change mid-capture: a real click.
   const clickedAt = Date.now();
   await page.click("#go");
@@ -118,11 +133,11 @@ try {
   });
   const html = await page.evaluate(() => document.querySelector("#tracebug-quick-bug-modal")?.innerHTML || "");
   const find = (m) => events.filter((e) => e.msg.includes(m));
-  // A <head> script that runs before the stub can land is the known gap of
-  // option A (the plan's option B, a document_start script, would close it).
-  // Reported, not failed; but never twice.
+  // A <head> script runs before option A's stub can land; option B (access
+  // granted, as here) registers the stub at document_start, so it's caught.
   const inline = find("tb-early-inline").length;
-  check('"tb-early-inline" (head script, known gap) is never recorded twice', inline <= 1, inline ? "caught" : "not caught: known gap of option A");
+  check('"tb-early-inline" (head script) is in the ticket once (option B)', inline === 1, `${inline} events`);
+  check("the other tab's error is not in the ticket", find("tb-other-tab").length === 0);
   for (const m of ["tb-early-dcl", "tb-early-throw"]) {
     const hits = find(m);
     check(`"${m}" is in the ticket once`, hits.length === 1, `${hits.length} events`);
@@ -133,6 +148,9 @@ try {
   const order = ["tb-early-dcl", "tb-late-load", "tb-after-sdk"].map((m) => (find(m)[0] || {}).ts || 0);
   check("in the order they happened", order.every((t, i) => t > 0 && (i === 0 || t >= order[i - 1])), JSON.stringify(order.map((t) => t - order[0])));
   check("the ticket's Console shows them", ["tb-early-dcl", "tb-early-throw"].every((m) => html.includes(m)));
+  await sleep(500);
+  const left = await sw.evaluate(() => chrome.scripting.getRegisteredContentScripts({ ids: ["tb-early-main", "tb-early-gate"] }));
+  check("option B: Stop removes the registration", left.length === 0, JSON.stringify(left.map((r) => r.id)));
 } catch (e) {
   check("run completes", false, String(e && e.stack || e).split("\n").slice(0, 2).join(" "));
 } finally {

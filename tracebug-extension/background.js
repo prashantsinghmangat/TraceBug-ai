@@ -278,6 +278,8 @@ function persistState() {
   // the tab closing, and the toolbar's ✕. Hooking the single choke point
   // here is why a held update cannot be forgotten by one of them.
   maybeApplyUpdate();
+  // Same choke point for capture state: early capture option B follows it.
+  syncEarlyRegistration().catch(() => {});
 }
 
 /**
@@ -703,6 +705,73 @@ async function injectEarlyCapture(tabId) {
   }
 }
 
+// ── Early capture, option B (PLAN-early-capture.md step 5) ──────────────────
+// Option A lands a few ms after a new document starts, so a <head> script can
+// run first. Where the user already granted access to a captured site, register
+// the same stub at document_start for that site — no new permission: the grant
+// is the optional <all_urls> or that origin. A registration covers every tab on
+// the site, so early-capture-gate.js (isolated world) asks tb:early:mine and
+// switches the stub off anywhere but the captured tab. Kept in step with
+// capture state on every persistState(); recomputed at worker start, which also
+// clears a registration a crashed worker left behind. A browser that refuses a
+// MAIN-world registration (feature detection, not the user agent) stays on A.
+var EARLY_IDS = ["tb-early-main", "tb-early-gate"];
+var _earlyRegKey = null;
+var _earlyRegSupported = true;
+var _earlySync = Promise.resolve();
+
+/** "https://shop.test/*" for each captured origin TraceBug may already run on. */
+async function earlyOriginPatterns() {
+  const origins = new Set();
+  for (const v of captureTabs.values()) if (v && v.origin) origins.add(v.origin);
+  if (_recordingTabId != null) {
+    try {
+      // tab.url is there only where host access is granted — exactly B's case.
+      const t = await chrome.tabs.get(_recordingTabId);
+      if (t && t.url) origins.add(new URL(t.url).origin);
+    } catch {}
+  }
+  const out = [];
+  for (const o of origins) {
+    let u;
+    try { u = new URL(o); } catch { continue; }
+    if (u.protocol !== "https:" && u.protocol !== "http:") continue;
+    const pattern = u.protocol + "//" + u.hostname + "/*";
+    if (!out.includes(pattern) && (await hasHostAccess(pattern))) out.push(pattern);
+  }
+  return out.sort();
+}
+
+function syncEarlyRegistration() {
+  // `var`s above: persistState() can run before these lines have.
+  if (!_earlySync) _earlySync = Promise.resolve();
+  _earlySync = _earlySync.then(async () => {
+    const sc = chrome.scripting;
+    if (!EARLY_IDS || !_earlyRegSupported || !sc || typeof sc.registerContentScripts !== "function") return;
+    const patterns = await earlyOriginPatterns();
+    const key = patterns.join(" ");
+    if (key === _earlyRegKey) return;
+    try { await sc.unregisterContentScripts({ ids: EARLY_IDS }); } catch { /* none registered */ }
+    _earlyRegKey = "";
+    if (!patterns.length) return;
+    try {
+      await sc.registerContentScripts([
+        { id: "tb-early-main", matches: patterns, js: ["early-capture.js"], runAt: "document_start", world: "MAIN", allFrames: false, persistAcrossSessions: false },
+        { id: "tb-early-gate", matches: patterns, js: ["early-capture-gate.js"], runAt: "document_start", allFrames: false, persistAcrossSessions: false },
+      ]);
+      _earlyRegKey = key;
+    } catch (err) {
+      // No MAIN-world registration here (or another refusal): option A only.
+      if (/world|MAIN/i.test(String(err && err.message))) _earlyRegSupported = false;
+      try { await sc.unregisterContentScripts({ ids: EARLY_IDS }); } catch {}
+    }
+  });
+  return _earlySync;
+}
+
+// Worker start: drop anything a previous worker registered, then match state.
+_hydrated.then(() => { _earlyRegKey = null; return syncEarlyRegistration(); }).catch(() => {});
+
 // ── Auto-inject on navigation complete ──────────────────────────────────────
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -968,6 +1037,18 @@ if (chrome.commands && chrome.commands.onCommand) {
 // ── Message handler ─────────────────────────────────────────────────────────
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // Early capture option B's gate: is the asking tab's top frame the captured
+  // tab? Only our own content script asks; the answer is one boolean.
+  if (message && message.type === "tb:early:mine") {
+    const tabId = sender && sender.tab && sender.tab.id;
+    _hydrated.then(() => {
+      const mine = sender.id === chrome.runtime.id && sender.frameId === 0 && typeof tabId === "number" &&
+        (captureTabs.has(tabId) || _recordingTabId === tabId);
+      sendResponse({ mine });
+    }).catch(() => sendResponse({ mine: false }));
+    return true;
+  }
+
   // GET_STATE now returns whether the SDK is currently injected on the tab,
   // not whether the site is on a persistent allowlist (allowlist is gone).
   // The popup uses this to show a "loaded / not loaded" indicator.
@@ -1194,6 +1275,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   // Home (Phase 4): file a saved ticket as a GitHub issue. Same confirm
   // window and Create panel as the ticket's send; accepted ONLY from home.html.
+  // Home: share a saved ticket's .html replay as a secret Gist (the user's own
+  // GitHub). Accepted ONLY from home.html; the token never leaves this worker.
+  if (message.type === "tb:home:share-gist") {
+    homeShareGist(message, sender)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: (err && err.message) || "Could not create the Gist." }));
+    return true;
+  }
+
   if (message.type === "tb:home:create-issue") {
     homeCreateIssue(message, sender)
       .then((res) => sendResponse(res))
@@ -1297,7 +1387,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // abuse them — a destination, a credential — is absent from the wire format
   // by design, and every tracker send is confirmed by the user in a window
   // this worker owns. See provider-bridge.js for the full reasoning.
-  if (message.type === "tb:provider:send" || message.type === "tb:llm:analyze") {
+  if (message.type === "tb:provider:send" || message.type === "tb:llm:analyze" || message.type === "tb:ai:local") {
     handleProviderRequest(message, sender)
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ error: (err && err.message) || "Request failed." }));
@@ -1930,6 +2020,20 @@ async function handleProviderRequest(message, sender) {
     if (v.kind === "tracker") attachFiles = payload.attachments;
     payload = Object.assign({}, payload);
     delete payload.attachments;
+  }
+
+  // "Write it for me" on this computer: Chrome's built-in model, run here.
+  // Nothing leaves the machine, so there is no confirmation; still rate-limited
+  // per site like the key-based path, so a page can't spin the model.
+  if (v.kind === "local-ai") {
+    const rates = await sessionGet(RATE_KEY, {});
+    const rl = b.rateLimit(origin, Date.now(), rates);
+    await sessionSet({ [RATE_KEY]: rl.state });
+    if (!rl.allow) return ackError(rl.error);
+    runLocalAi(payload.prompt)
+      .then((result) => tellTab(tabId, { type: "tb:provider:result", id, ok: true, result }))
+      .catch((err) => tellTab(tabId, { type: "tb:provider:result", id, error: (err && err.message) || "On-device AI failed." }));
+    return { pending: true, id };
   }
 
   const cfgAll = await localGet([INT_KEY, AI_CFG_KEY, LLM_SITES_KEY, TRACKER_AUTH_KEY], {});
@@ -3397,6 +3501,34 @@ async function requestForUi(message, sender) {
 // and presses Create in the worker's confirm window. Home can't name a repo,
 // a token or a destination. The ticket must exist in the store; the created
 // issue's link is written back to it for the Captures badge.
+async function homeShareGist(message, sender) {
+  const b = bridgeLib();
+  let base = "";
+  try { base = chrome.runtime.getURL(""); } catch {}
+  if (!b || !b.validateExtensionPageSender(sender, chrome.runtime.id, base, ["home.html"])) return { ok: false, code: "rejected", error: "Rejected." };
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  if (typeof data.filename !== "string" || typeof data.content !== "string") return { ok: false, code: "bad_payload", error: "Nothing to share." };
+  const got = await localGet([INT_KEY, TRACKER_AUTH_KEY], {});
+  const integrations = got[INT_KEY] || {};
+  if (!hasProviderConfig("github", integrations, got[TRACKER_AUTH_KEY])) {
+    return { ok: false, code: "not_connected", error: "Connect GitHub in Settings first (a classic token with the \"gist\" scope)." };
+  }
+  const api = providerApi();
+  if (!api || typeof api.createSecretGist !== "function") return { ok: false, error: "TraceBug could not load its GitHub code. Reload the extension." };
+  if (!(await hasHostAccess(api.PROVIDER_ORIGINS.github))) return { ok: false, code: "no_access", error: noAccessMessage("api.github.com") };
+  const adapter = api.trackerAdapter("github");
+  try {
+    const r = await api.withTrackerAuth(authContext(adapter, integrations), (auth) => api.createSecretGist(auth, {
+      filename: data.filename,
+      content: data.content,
+      description: "TraceBug bug report — download the .html file (Raw → Save) and open it in a browser to replay.",
+    }, AbortSignal.timeout(60 * 1000)));
+    return { ok: true, url: r.url };
+  } catch (err) {
+    return { ok: false, code: err && err.name === "GistNotAllowedError" ? "no_gist" : "error", error: api.mapProviderError(err, "GitHub") };
+  }
+}
+
 async function homeCreateIssue(message, sender) {
   const b = bridgeLib();
   if (!b) return { ok: false, error: "TraceBug could not start the send (provider scripts missing). Reload the extension." };
@@ -3453,11 +3585,11 @@ async function homeCreateIssue(message, sender) {
 async function noteIssueOnTicket(req, result) {
   if (!req || !req.ticketId || !result || typeof result.url !== "string") return;
   const tracker = req.choice && req.choice.tracker ? req.choice.tracker : req.target;
-  if (tracker !== "github" && tracker !== "jira") return;
+  if (tracker !== "github" && tracker !== "jira" && tracker !== "linear") return;
   const store = ticketStore();
   if (!store || typeof store.setIssue !== "function") return;
   const issue = { url: result.url, ref: result.ref || "" };
-  if (tracker === "jira") issue.tracker = "jira";
+  if (tracker !== "github") issue.tracker = tracker;
   try { await store.setIssue(req.ticketId, issue); } catch {}
 }
 
@@ -3770,7 +3902,29 @@ async function callLLMFromWorker(api, req) {
   if (pattern && !(await hasHostAccess(pattern))) {
     throw new Error(noAccessMessage(hostLabel));
   }
-  return api.callLLM(cfg, req.payload.prompt);
+  return api.callLLM(cfg, req.payload.prompt, undefined,
+    req.payload.task === "write" ? api.WRITER_SYSTEM_PROMPT : api.SYSTEM_PROMPT);
+}
+
+/**
+ * Chrome's built-in model (Prompt API, extensions: Chrome 138+), in this
+ * worker. Feature-detected: Firefox and Chrome without the model answer
+ * { unavailable } and the ticket falls back to the user's key or Copy for
+ * agent. A model that still needs downloading isn't started from here (that
+ * takes a click in a TraceBug page); the answer says so.
+ */
+async function runLocalAi(prompt) {
+  const LM = typeof self !== "undefined" ? self.LanguageModel : undefined;
+  if (!LM || typeof LM.availability !== "function") return { unavailable: "none" };
+  let state = "unavailable";
+  try { state = await LM.availability(); } catch {}
+  if (state !== "available") return { unavailable: state };
+  const session = await LM.create();
+  try {
+    return { text: String(await session.prompt(String(prompt || "").slice(0, 20000))) };
+  } finally {
+    try { session.destroy(); } catch {}
+  }
 }
 
 // ── Expiry, window-close, tab-close ────────────────────────────────────────

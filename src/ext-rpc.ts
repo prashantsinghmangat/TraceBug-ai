@@ -171,6 +171,11 @@ export function sendTrackerViaBridge(
 }
 
 /** Run LLM analysis from the service worker. `prompt` is already sanitized. */
-export function analyzeViaBridge(prompt: string): Promise<AIAnalysisResult> {
-  return callProvider<AIAnalysisResult>("tb:llm:analyze", { payload: { prompt } });
+export function analyzeViaBridge(prompt: string, task?: "write"): Promise<AIAnalysisResult> {
+  return callProvider<AIAnalysisResult>("tb:llm:analyze", { payload: task ? { prompt, task } : { prompt } });
+}
+
+/** "Write it for me" on this computer: Chrome's on-device model, run by the worker. */
+export function localAiViaBridge(prompt: string): Promise<{ text?: string; unavailable?: string }> {
+  return callProvider<{ text?: string; unavailable?: string }>("tb:ai:local", { payload: { prompt } }, 120 * 1000);
 }

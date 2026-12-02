@@ -520,6 +520,9 @@ const watchPermissionRequests = (frame) => frame.evaluate(() => {
     check("C4. a working token: checked, saved, shown masked (\"Using a personal token\")", /Using a personal token ghp_…ABCD/.test(await frame.textContent("#account")),
       (await frame.textContent("#account")).trim());
     check("…the field is cleared", (await frame.inputValue("#tokenInput").catch(() => "")) === "");
+    // The message lands after the status redraw; under load (a full gate run)
+    // reading it at once raced it.
+    await frame.waitForFunction(() => /Connected as .* with a personal token\./.test(document.getElementById("panelMsg").textContent), null, { timeout: 8000 }).catch(() => {});
     check("…\"personal token\" is marked in the header, and the panel says it's connected with one",
       (await frame.textContent("#account .tok").catch(() => "")) === "personal token" &&
       /Connected as .* with a personal token\./.test(await frame.textContent("#panelMsg")), (await frame.textContent("#panelMsg")).trim());

@@ -50,7 +50,8 @@
     "addons.opera.com",
   ];
 
-  var DEMO_URL = "https://tracebug.dev/try.html";
+  // utm_source=popup: the demo page shows its first-capture guide.
+  var DEMO_URL = "https://tracebug.dev/try.html?utm_source=popup";
 
   function hostOf(url) {
     try { return new URL(url).hostname.toLowerCase(); } catch (e) { return ""; }

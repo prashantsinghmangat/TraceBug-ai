@@ -18,13 +18,14 @@ import {
 import { MCP_SETUP } from "../exporters/agent-setup";
 import { issueTitle, issueBody, jiraIssueWiki } from "../integrations/tracker-client";
 import { buildReplayBlob } from "../exporters/html-replay";
+import { parseFixes, latestPerTicket, withFixNote } from "../agent-fixes";
 import { copyText } from "../agent-handoff";
 import {
   DETAIL_TABS, isDetailTab, offset, consoleRows, filterConsole, networkRows, filterNetwork, actionRows,
   agentPrompt, firstShotAttachment, issueLink,
   type DetailTab, type ConsoleFilter, type NetworkFilter, type IssueAttachment,
 } from "./detail";
-import { renderAudits, renderConnections, renderUsage, renderAccount, renderShare, renderChecklist, setChecklistFlag } from "./sections";
+import { renderAudits, renderConnections, renderUsage, renderAccount, renderShare, renderHelp, renderChecklist, setChecklistFlag } from "./sections";
 import { openIssuePanel, panelCapable } from "./issue-panel";
 import { icon, mark } from "./icons";
 import { renderMarkdownView } from "../ui/md-view";
@@ -36,7 +37,7 @@ import {
 
 const THEME_KEY = "tracebug_popup_theme";
 const DEMO_URL = "https://tracebug.dev/try.html?utm_source=home";
-const SECTION_TITLES = { audits: "Site Audits", connections: "Connections", usage: "Usage", account: "Account", share: "Share TraceBug" } as const;
+const SECTION_TITLES = { audits: "Site Audits", connections: "Connections", usage: "Usage", account: "Account", share: "Share TraceBug", help: "Report a problem" } as const;
 
 // ── State ───────────────────────────────────────────────────────────────────
 interface State {
@@ -189,6 +190,63 @@ async function armedDelete(id: string, btn: HTMLButtonElement): Promise<boolean>
   return true;
 }
 
+// ── Import agent fixes (ADR 012) ────────────────────────────────────────────
+// A coding agent's MCP `mark_fixed` writes tracebug-fixes.json next to the
+// report. The user picks that file here; each ticket it names moves to Dev
+// done (unless it's already further on) with the agent's note added to its
+// description. Re-importing the same file changes nothing.
+
+const DONE_OR_LATER: readonly string[] = ["dev_done", "qa_ready", "uat_ready", "closed"];
+
+function fixesControl(): HTMLElement {
+  const file = h("input", { type: "file", accept: ".json,application/json", hidden: true, "data-home": "fixes-file", "aria-label": "tracebug-fixes.json from your coding agent" }) as HTMLInputElement;
+  const btn = h("button", {
+    type: "button", class: "secondary", "data-action": "import-fixes",
+    title: "When your coding agent fixes a bug it can record it (MCP mark_fixed) in tracebug-fixes.json next to the report. Pick that file.",
+  }, icon("upload"), h("span", { text: "Import agent fixes…" })) as HTMLButtonElement;
+  const status = h("p", { class: "muted", role: "status", "data-home": "fixes-status" });
+  btn.addEventListener("click", () => file.click());
+  file.addEventListener("change", () => {
+    const f = file.files && file.files[0];
+    file.value = "";
+    if (f) void importFixes(f, btn, status);
+  });
+  return h("div", { class: "actions" }, btn, file, status);
+}
+
+async function importFixes(f: File, btn: HTMLButtonElement, status: HTMLElement): Promise<void> {
+  btn.disabled = true;
+  let text = "";
+  try { text = await f.text(); } catch { /* unreadable: no fixes */ }
+  const fixes = latestPerTicket(parseFixes(text.length > 2 * 1024 * 1024 ? "" : text));
+  let moved = 0, noted = 0, missing = 0, failed = 0;
+  for (const fix of fixes) {
+    const got = await send<{ meta: TicketMeta; ticket: StoredSession }>("tb:tickets:get", { id: fix.id });
+    if (!got.ok) { missing++; continue; }
+    const next = withFixNote(got.ticket.description || "", fix);
+    if (next !== null) {
+      const r = await send("tb:tickets:set-description", { id: fix.id, description: next });
+      if (r.ok) noted++; else failed++;
+    }
+    if (!DONE_OR_LATER.includes(statusOf(got.meta))) {
+      const r = await send("tb:tickets:set-status", { id: fix.id, status: "dev_done" });
+      if (r.ok) moved++; else failed++;
+    }
+  }
+  btn.disabled = false;
+  const words = !fixes.length
+    ? "That file has no agent fixes in it. It's the tracebug-fixes.json your agent's mark_fixed writes next to the report."
+    : [
+      `${moved} ticket${moved === 1 ? "" : "s"} moved to Dev done`,
+      noted ? `${noted} note${noted === 1 ? "" : "s"} added` : "",
+      missing ? `${missing} not in this browser` : "",
+      failed ? `${failed} couldn't be saved` : "",
+    ].filter(Boolean).join(" · ") + ".";
+  status.textContent = words;
+  announce(words);
+  if (moved || noted) { await refresh(); const s2 = content.querySelector<HTMLElement>('[data-home="fixes-status"]'); if (s2) s2.textContent = words; }
+}
+
 // ── Captures grid ───────────────────────────────────────────────────────────
 function renderCaptures(): void {
   content.textContent = "";
@@ -197,6 +255,7 @@ function renderCaptures(): void {
     h("p", { text: "Every ticket you saved with TraceBug, from every site. Kept in this browser only." }),
   );
   content.appendChild(head);
+  if (state.tickets && state.tickets.length) head.appendChild(fixesControl());
 
   if (state.tickets === null) {
     if (state.loadError) {
@@ -474,6 +533,8 @@ async function renderCapture(id: string, tab: string | undefined): Promise<void>
   const exportBtn = iconButton(icon("download"), "Export .html", { "data-action": "export" });
   exportBtn.addEventListener("click", () => { void exportTicket(id, exportBtn); });
   const agentBtn = sendToAgent(d, exportBtn);
+  const shareBtn = iconButton(icon("external"), "Share link", { class: "secondary", "data-action": "share-gist", title: "A secret GitHub Gist with this report's .html replay: a link you can paste anywhere" });
+  shareBtn.addEventListener("click", () => { askShare(d, shareBtn); });
   const delBtn = iconButton(icon("trash"), "Delete", { class: "secondary", "data-action": "delete" }, false);
   delBtn.addEventListener("click", async () => {
     if (await armedDelete(id, delBtn)) location.hash = "";
@@ -491,7 +552,7 @@ async function renderCapture(id: string, tab: string | undefined): Promise<void>
         h("span", { class: "muted" }, hostOf(meta.origin), " · ", formatWhen(captureTime(meta), Date.now()), " · ", statsLine(meta)),
         h("span", { "data-home": "issue-slot" }, issueBadge(meta))),
     ),
-    h("div", { class: "actions" }, exportBtn, moreExports(d), issueBtn, agentBtn, openSite, delBtn),
+    h("div", { class: "actions" }, exportBtn, moreExports(d), issueBtn, agentBtn, shareBtn, openSite, delBtn),
   ));
   content.appendChild(h("div", { class: "note", "data-home": "issue-note", hidden: true }));
 
@@ -1043,7 +1104,7 @@ function statusPicker(d: Detail): HTMLElement {
 function issueBadge(meta: TicketMeta): HTMLElement | null {
   const link = issueLink(meta.issue);
   if (!link) return null;
-  const name = link.tracker === "jira" ? "Jira" : "GitHub";
+  const name = link.tracker === "jira" ? "Jira" : link.tracker === "linear" ? "Linear" : "GitHub";
   return h("a", {
     class: "issue-badge", href: link.url, target: "_blank", rel: "noopener noreferrer",
     "data-home": "issue-badge", title: `Open the ${name} issue`, text: `${name} ${link.ref}`,
@@ -1062,6 +1123,46 @@ function showIssueNote(...children: Child[]): void {
   el.textContent = "";
   for (const c of children) if (c) el.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
   el.hidden = children.length === 0;
+}
+
+// ── Share link: a secret Gist (competitor gap "share without a server") ─────
+// Stored by GitHub in the user's own account, never by TraceBug. Asked first:
+// a secret Gist isn't listed, but anyone with the link can open it.
+
+function askShare(d: Detail, btn: HTMLButtonElement): void {
+  const go = h("button", { type: "button", "data-action": "share-gist-go", text: "Create link" }) as HTMLButtonElement;
+  const cancel = h("button", { type: "button", class: "secondary", text: "Cancel" });
+  cancel.addEventListener("click", () => { showIssueNote(); btn.focus(); });
+  go.addEventListener("click", () => { void shareGist(d, go); });
+  showIssueNote(
+    "Creates a secret Gist in your GitHub with this report's .html replay. It isn't listed anywhere, but anyone with the link can open it, with everything the report holds. ",
+    h("span", { class: "actions" }, go, cancel));
+  go.focus();
+}
+
+async function shareGist(d: Detail, go: HTMLButtonElement): Promise<void> {
+  if (!d.report) { announce("This ticket's data couldn't be read."); return; }
+  go.disabled = true;
+  go.textContent = "Creating…";
+  let content = "";
+  try { content = await (await buildReplayBlob(d.ticket, ticketReport(d.ticket), {})).text(); } catch { /* reported below */ }
+  if (!content) { showIssueNote("Couldn't build the report. Try Export .html instead."); return; }
+  const res = await send<{ url: string }>("tb:home:share-gist", { filename: `tracebug-report-${d.id.slice(0, 8).replace(/[^\w-]/g, "")}.html`, content });
+  if (!res.ok) {
+    const connect = res.code === "not_connected" || res.code === "no_gist"
+      ? h("a", { href: "options.html#integrations:token=github", text: "GitHub in Settings" }) : null;
+    showIssueNote(`${res.error || "Couldn't create the Gist."} `, connect);
+    announce(res.error || "Couldn't create the Gist.");
+    return;
+  }
+  if (typeof res.url !== "string" || !/^https:\/\/gist\.github\.com\//.test(res.url)) {
+    showIssueNote("GitHub didn't return the Gist's link.");
+    return;
+  }
+  showIssueNote("Secret Gist created. Whoever opens it: Raw → save the page → open the file in a browser to replay. ",
+    copyRow("Share link", res.url, "share-link"),
+    h("a", { href: res.url, target: "_blank", rel: "noopener noreferrer", text: "Open the Gist" }));
+  announce("Share link created");
 }
 
 /** The tracker Create starts on: the default connection when it files issues, else GitHub. */
@@ -1108,7 +1209,7 @@ async function createIssue(d: Detail, btn: HTMLButtonElement): Promise<void> {
   const tracker = await createTarget();
   const files = tracker === "github" ? firstShotAttachment(d.ticket.screenshots) : await uploadAttachments(d, report);
   // Markdown for GitHub/Linear and Jira's wiki markup: the panel can switch tracker.
-  const payload: Record<string, unknown> = { title: issueTitle(report, true), body: issueBody(report, true), wiki: jiraIssueWiki(report) };
+  const payload: Record<string, unknown> = { title: issueTitle(report), body: issueBody(report), wiki: jiraIssueWiki(report) };
   if (files.length) payload.attachments = files;
   const inPage = panelCapable();
   const res = await send<{ pending: boolean; panel?: { id: string; nonce: string } | null }>(
@@ -1185,6 +1286,7 @@ async function route(focus = true): Promise<void> {
     else if (r.view === "connections") renderConnections(content);
     else if (r.view === "usage") await renderUsage(content, current("usage"), () => { void loadTickets(); });
     else if (r.view === "share") renderShare(content);
+    else if (r.view === "help") renderHelp(content);
     else await renderAccount(content, current("account"));
   } else {
     detail = null;

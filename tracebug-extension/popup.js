@@ -40,7 +40,7 @@ let boundShortcut = "";
 // rather than throwing out of DOMContentLoaded — a blank popup would be a
 // worse failure than the one we are here to fix.
 const PageSupport = globalThis.TraceBugPageSupport || {
-  DEMO_URL: "https://tracebug.dev/try.html",
+  DEMO_URL: "https://tracebug.dev/try.html?utm_source=popup",
   classifyPage: () => ({ ok: true }),
   explainInjectionError: (e) => ({
     ok: false,
@@ -298,6 +298,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("shareLink")?.addEventListener("click", (e) => {
     e.preventDefault();
     try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html#share") }); } catch {}
+    window.close();
+  });
+
+  // Report a problem: Home's Help form (diagnostics shown before anything opens).
+  document.getElementById("problemLink")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html#help") }); } catch {}
     window.close();
   });
 
@@ -1213,8 +1220,8 @@ const WHATS_NEW = {
     label: "New in 2.0.0",
     lines: [
       "Home: every ticket you saved, with its recording, from every site (the house icon above)",
-      "Open a ticket for its console, network and actions, or hand it to your AI agent",
-      "Create GitHub issues from Home, and Inspect names the React component and file",
+      "Send to GitHub or Jira, and Write it for me fills the ticket with on-device AI",
+      "Your coding agent can mark a bug fixed, and Inspect names the React component",
     ],
   },
   "1.13.0": {

@@ -136,5 +136,9 @@ describe("GitHub hand-off", () => {
     expect(issueLink({ url: "https://acme.atlassian.net/secure/x", tracker: "jira" })).toBeNull();
     expect(issueLink({ url: "http://acme.atlassian.net/browse/ENG-4", tracker: "jira" })).toBeNull();
     expect(issueLink({ url: "https://acme.atlassian.net/browse/ENG-4" })).toBeNull();
+    // Linear (unfrozen in 2.0): linear.app/<team>/issue/KEY-N[/slug] only.
+    expect(issueLink({ url: "https://linear.app/acme/issue/ENG-7/checkout-breaks", tracker: "linear" }))
+      .toEqual({ url: "https://linear.app/acme/issue/ENG-7/checkout-breaks", ref: "ENG-7", tracker: "linear" });
+    expect(issueLink({ url: "https://evil.test/acme/issue/ENG-7", tracker: "linear" })).toBeNull();
   });
 });

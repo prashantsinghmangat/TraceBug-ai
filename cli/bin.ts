@@ -30,6 +30,11 @@ async function main() {
     return
   }
 
+  if (command === 'check') {
+    await runCheck()
+    return
+  }
+
   if (command === 'mcp') {
     // `mcp --help` used to start the server and sit waiting on stdin.
     if (args.slice(1).some((a) => HELP_FLAGS.has(a))) {
@@ -71,12 +76,37 @@ async function startMcpServer() {
   await runMcpServer(baseDir, await readVersion(), !hasExplicitDir)
 }
 
+async function runCheck() {
+  const { checkAgentConfigs, checkReport } = await import('./check')
+  const { collectReports } = await import('./mcp-server')
+  const os = await import('os')
+  const fs = await import('fs')
+  const path = await import('path')
+  const cwd = process.cwd()
+  const reports = collectReports(cwd)
+  let newest: { name: string; ageMs: number } | null = null
+  for (const f of reports) {
+    try {
+      const t = fs.statSync(f).mtimeMs
+      if (!newest || Date.now() - t < newest.ageMs) newest = { name: path.basename(f), ageMs: Date.now() - t }
+    } catch { /* gone */ }
+  }
+  console.log(`
+${BOLD}TraceBug check${RESET} ${DIM}(reads config files and lists reports; changes nothing)${RESET}
+`)
+  for (const line of checkReport(checkAgentConfigs(os.homedir(), cwd), reports, newest)) {
+    console.log(line.startsWith('  ✓') ? GREEN + line + RESET : line.startsWith('  –') ? DIM + line + RESET : line)
+  }
+  console.log('')
+}
+
 function printHelp() {
   console.log(`
 ${BOLD}TraceBug CLI${RESET} — Debug bugs in seconds, not hours
 
 ${BOLD}Commands:${RESET}
   ${CYAN}init${RESET}    Print the exact TraceBug setup for your framework (incl. the gotcha)
+  ${CYAN}check${RESET}   Is the MCP server set up in your agents, and which reports can it see?
   ${CYAN}mcp${RESET}     Start the MCP server so AI agents (Claude Code, Cursor, Windsurf,
           VS Code) can read exported bug reports and audits. ${DIM}tracebug mcp --help${RESET}
   ${CYAN}help${RESET}    Show this help message (also ${DIM}--help${RESET}, ${DIM}-h${RESET})

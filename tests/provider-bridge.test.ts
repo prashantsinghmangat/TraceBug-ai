@@ -59,8 +59,17 @@ const pageSender = (over: Record<string, unknown> = {}) => ({
 const goodIssue = { title: 'Login fails', body: 'Steps: 1. click' };
 
 describe('verb allowlist', () => {
-  it('allows exactly the two provider verbs', () => {
-    expect(B.VERBS).toEqual(['tb:provider:send', 'tb:llm:analyze']);
+  it('allows exactly the three provider verbs', () => {
+    expect(B.VERBS).toEqual(['tb:provider:send', 'tb:llm:analyze', 'tb:ai:local']);
+  });
+
+  it('"Write it for me": the on-device verb takes a prompt only; the key path may name the write task', () => {
+    const local = B.validateRequest('tb:ai:local', { payload: { prompt: 'session' } }, EXT_ID, pageSender());
+    expect(local).toMatchObject({ ok: true, kind: 'local-ai' });
+    expect(B.validateRequest('tb:ai:local', { payload: { prompt: 'x', model: 'gpt' } }, EXT_ID, pageSender()).ok).toBe(false);
+    const write = B.validateRequest('tb:llm:analyze', { payload: { prompt: 'x', task: 'write' } }, EXT_ID, pageSender());
+    expect(write).toMatchObject({ ok: true, kind: 'llm', payload: { prompt: 'x', task: 'write' } });
+    expect(B.validateRequest('tb:llm:analyze', { payload: { prompt: 'x', task: 'exfiltrate' } }, EXT_ID, pageSender()).ok).toBe(false);
   });
 
   it.each([

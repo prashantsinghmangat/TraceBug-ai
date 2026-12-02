@@ -234,11 +234,21 @@ describe("Home: file a saved ticket as a GitHub issue (Phase 4)", () => {
     await send({ type: "tb:tickets:save", data: { ticket: ticket("a1", { updatedAt: 5 }) } }, page(A));
     list = await send({ type: "tb:tickets:list" }, extPage("home.html"));
     expect(list.tickets[0].issue.ref).toBe("#12");
-    // Only GitHub links, only GitHub sends.
+    // Only real issue links: a GitHub URL "filed" to Linear is not one.
     expect((await sb.ticketStore().setIssue("a1", { url: "https://evil.test/x" })).code).toBe("bad_issue");
     await sb.noteIssueOnTicket({ ticketId: "a1", target: "linear" }, { url: "https://github.com/o/r/issues/99", ref: "#99" });
     list = await send({ type: "tb:tickets:list" }, extPage("home.html"));
     expect(list.tickets[0].issue.ref).toBe("#12");
+  });
+
+  it("Share link: only Home may ask, and without GitHub it says to connect it", async () => {
+    const share = { type: "tb:home:share-gist", data: { filename: "tracebug-report-a1.html", content: "<html></html>" } };
+    expect((await send(share, page(A))).code).toBe("rejected");
+    expect((await send(share, extPage("player.html"))).code).toBe("rejected");
+    mock.localStore.tb_integrations_v1 = {};
+    const res = await send(share, extPage("home.html"));
+    expect(res).toMatchObject({ ok: false, code: "not_connected" });
+    expect(res.error).toMatch(/gist/);
   });
 
   it("Jira: Home can start on Jira, and the Jira issue is written onto the ticket", async () => {
@@ -258,6 +268,11 @@ describe("Home: file a saved ticket as a GitHub issue (Phase 4)", () => {
     // A Jira link must be a /browse/KEY-N page on https.
     expect((await sb.ticketStore().setIssue("a1", { url: "https://acme.atlassian.net/secure/x", tracker: "jira" })).code).toBe("bad_issue");
     expect((await sb.ticketStore().setIssue("a1", { url: "http://acme.atlassian.net/browse/ENG-4", tracker: "jira" })).code).toBe("bad_issue");
+    // Linear (unfrozen in 2.0): its issue link is kept too, linear.app only.
+    await sb.noteIssueOnTicket({ ticketId: "a1", target: "linear" }, { url: "https://linear.app/acme/issue/ENG-7/checkout", ref: "ENG-7" });
+    const l = await send({ type: "tb:tickets:list" }, extPage("home.html"));
+    expect(l.tickets[0].issue).toMatchObject({ url: "https://linear.app/acme/issue/ENG-7/checkout", tracker: "linear" });
+    expect((await sb.ticketStore().setIssue("a1", { url: "https://evil.test/acme/issue/ENG-7", tracker: "linear" })).code).toBe("bad_issue");
   });
 });
 

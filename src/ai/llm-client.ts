@@ -20,8 +20,9 @@ import type { BugReport } from "../types";
 import { generateAIPrompt } from "../exporters/ai-prompt";
 import { sanitizeTokenShapes } from "../sanitize/cloud-upload";
 import { isExtensionMode, getIntegrationStatus } from "../ext-transport";
-import { analyzeViaBridge } from "../ext-rpc";
-import { callLLM } from "../providers/api";
+import { analyzeViaBridge, localAiViaBridge } from "../ext-rpc";
+import { buildWriterPrompt, inlineWriterPrompt, parseWriterAnswer, type WrittenTicket } from "./ticket-writer";
+import { callLLM, WRITER_SYSTEM_PROMPT } from "../providers/api";
 import type { AIProvider, AIConfig, AIAnalysisResult } from "../providers/api";
 
 // The wire types, the system prompt and the fetch adapters live in
@@ -134,6 +135,53 @@ export function buildAnalysisPrompt(report: BugReport): string {
   // Scrub token shapes that may have slipped into console/network snippets
   // before anything leaves the browser.
   return sanitizeTokenShapes(prompt);
+}
+
+// ── "Write it for me" (src/ai/ticket-writer.ts) ────────────────────────────
+
+export type WriterOutcome =
+  | { ok: true; written: WrittenTicket; via: "on-device" | "key" }
+  | { ok: false; reason: "no-model" | "unreadable"; message: string };
+
+/** The page's own built-in AI (Chrome's web Prompt API), when the page has it. */
+async function pageLocalModel(prompt: string): Promise<string | null> {
+  const LM = (globalThis as unknown as { LanguageModel?: { availability(): Promise<string>; create(): Promise<{ prompt(p: string): Promise<string>; destroy(): void }> } }).LanguageModel;
+  if (!LM) return null;
+  try {
+    if ((await LM.availability()) !== "available") return null;
+    const s = await LM.create();
+    try { return await s.prompt(prompt); } finally { s.destroy(); }
+  } catch { return null; }
+}
+
+/**
+ * On this computer first (Chrome's built-in model: the extension's worker, or
+ * the page's own API in SDK mode), the user's own key second, else say how.
+ */
+export async function writeTicket(report: BugReport): Promise<WriterOutcome> {
+  const local = isExtensionMode()
+    ? await localAiViaBridge(inlineWriterPrompt(report)).then((r) => r.text || null).catch(() => null)
+    : await pageLocalModel(inlineWriterPrompt(report));
+  if (local) {
+    const w = parseWriterAnswer(local);
+    if (w) return { ok: true, written: w, via: "on-device" };
+  }
+  if (hasAIKey()) {
+    const prompt = buildWriterPrompt(report);
+    const r = isExtensionMode()
+      ? await analyzeViaBridge(prompt, "write")
+      : await callLLM(getAIConfig()!, prompt, undefined, WRITER_SYSTEM_PROMPT);
+    const w = parseWriterAnswer(r.text);
+    if (w) return { ok: true, written: w, via: "key" };
+    return { ok: false, reason: "unreadable", message: "The AI's answer wasn't a ticket. Try again, or write it yourself." };
+  }
+  return {
+    ok: false,
+    reason: local === null ? "no-model" : "unreadable",
+    message: local === null
+      ? "Chrome's on-device AI isn't ready on this computer, and no AI key is set. Add your own key in TraceBug settings, or use Copy for agent."
+      : "The on-device AI's answer wasn't a ticket. Try again, or write it yourself.",
+  };
 }
 
 // ── Public entry point ────────────────────────────────────────────────────

@@ -16,7 +16,9 @@
   // ── Verb allowlist ────────────────────────────────────────────────────────
   // Exactly two. Anything else — including the tb:rec:* recording verbs, which
   // have their own separate allowlist — is rejected here.
-  var VERBS = ["tb:provider:send", "tb:llm:analyze"];
+  // tb:ai:local: "Write it for me" with Chrome's on-device model, run by the
+  // worker. Nothing leaves the machine, so no window; rate-limited like LLM.
+  var VERBS = ["tb:provider:send", "tb:llm:analyze", "tb:ai:local"];
 
   var TRACKERS = ["github", "linear", "slack", "jira"];
 
@@ -89,7 +91,10 @@
   // attach (Linear uploads them; GitHub can't and ignores them).
   // `wiki`: the same report as Jira wiki markup, on every issue send, so the
   // Create panel can switch to (or from) Jira after the page built the body.
-  var OPTIONAL = { github: ["attachments", "wiki"], linear: ["attachments", "wiki"], jira: ["attachments", "wiki"] };
+  var OPTIONAL = { github: ["attachments", "wiki"], linear: ["attachments", "wiki"], jira: ["attachments", "wiki"], llm: ["task"] };
+  // An LLM request's task: absent = the debugging analysis, "write" = the
+  // ticket writer (its own system prompt, chosen by the worker).
+  var LLM_TASKS = ["write"];
   var ATTACH_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "text/html": "html" };
   // GitHub only: the recording rides along for the panel's "Download
   // recording" after Create. GitHub's API never receives files, and Linear
@@ -288,6 +293,10 @@
       total += len;
       out[k] = v;
     }
+    if (payload.task !== undefined) {
+      if (LLM_TASKS.indexOf(payload.task) === -1) return { ok: false, error: "Unknown task." };
+      out.task = payload.task;
+    }
     if (payload.wiki !== undefined) {
       if (typeof payload.wiki !== "string") return { ok: false, error: 'Field "wiki" must be a string.' };
       var wlen = byteLen(payload.wiki);
@@ -348,10 +357,10 @@
     if (!validateSender(sender, runtimeId)) return { ok: false, error: "Request rejected." };
     if (!data || typeof data !== "object") return { ok: false, error: "Malformed request." };
 
-    if (verb === "tb:llm:analyze") {
+    if (verb === "tb:llm:analyze" || verb === "tb:ai:local") {
       var p = validatePayload("llm", data.payload);
       if (!p.ok) return p;
-      return { ok: true, kind: "llm", target: "llm", payload: p.payload, bytes: p.bytes, viaStorage: p.viaStorage };
+      return { ok: true, kind: verb === "tb:ai:local" ? "local-ai" : "llm", target: "llm", payload: p.payload, bytes: p.bytes, viaStorage: p.viaStorage };
     }
 
     var provider = data.provider;

@@ -151,6 +151,7 @@ Diagnosis tools tell the agent *what broke*; the fix-loop tools close the rest:
 1. `get_fix_context` — where to look: original source positions plus the failing endpoint.
 2. `get_playwright_test` — save the spec, run it: **red** confirms the reproduction.
 3. Patch the code, re-run: **green** proves the captured failure is gone.
+4. `mark_fixed` — record a short summary and the files you changed. It writes `tracebug-fixes.json` next to the report (the only file the server ever writes; nothing is sent anywhere). The tester clicks **Import agent fixes…** in TraceBug Home → Captures and picks that file: the ticket moves to **Dev done** with your note ([ADR 012](adr/012-agent-fixes-without-a-channel.md)).
 
 Every tool's `file` argument is forgiving: pass a path, a bare filename (found anywhere under the scan dir), or a case-insensitive fragment of the filename or report title — `get_bug_report("vendor update")` works. Unresolvable names error with the list of available reports.
 

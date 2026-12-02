@@ -39,10 +39,11 @@ import { MCP_SETUP } from "../exporters/agent-setup";
 // PHASE2-CLOUD: import { resolveCloudEndpoint, DEFAULT_CLOUD_ENDPOINT } from "../cloud-endpoint";
 import { generateAIPrompt, generateMcpPrompt, openInClaude, openInChatGPT, openInClaudeCode, openInClaudeApp, CLAUDE_CODE_HINT, exportReportAsMarkdown, exportReportAsAiHtml } from "../exporters/ai-prompt";
 import {
-  runLLMAnalysis, getAIConfig, setAIConfig, clearAIConfig,
+  runLLMAnalysis, getAIConfig, setAIConfig, clearAIConfig, writeTicket,
   PROVIDER_LABELS, DEFAULT_MODELS, ANTHROPIC_MODEL_CHOICES,
   type AIProvider, type AIConfig,
 } from "../ai/llm-client";
+import { writtenDescription } from "../ai/ticket-writer";
 // PHASE2-CLOUD: import { getBridge } from "../auth/iframe-bridge";
 import { injectTheme, type ThemeMode } from "../theme";
 import { getElementAnnotations, getDrawRegions } from "../annotation-store";
@@ -796,6 +797,11 @@ function _openModal(
                becomes its implicit control, so clicking the word "Title"
                would fire Discard. -->
           <button data-action="discard-draft" title="This title and description were restored from your last unsaved ticket. Discard to start fresh from this capture." style="font:600 10px system-ui,sans-serif;color:var(--tb-accent,#FF5C6C);background:rgba(255,92,108,0.12);border:1px solid rgba(255,92,108,0.3);border-radius:999px;padding:2px 8px;cursor:pointer;text-transform:none;letter-spacing:0">Restored draft · Discard</button>` : ""}
+          <!-- "Write it for me": Chrome's on-device AI first (nothing leaves the
+               computer), else the user's own AI key. Fills the title and the
+               description (steps, expected, actual); Undo puts them back. -->
+          <button type="button" data-action="ai-write" title="Writes the title, steps, expected and actual result from what was captured: Chrome's on-device AI where it's available (nothing leaves your computer), else your own AI key." style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;font:600 11px system-ui,sans-serif;color:var(--tb-text,#E6E6E6);background:transparent;border:1px solid var(--tb-border,rgba(255,255,255,0.14));border-radius:999px;padding:3px 10px;cursor:pointer">${_ic("sparkles")} <span>Write it for me</span></button>
+          <button type="button" data-action="ai-write-undo" hidden style="font:600 11px system-ui,sans-serif;color:var(--tb-muted,#A1A1AA);background:transparent;border:0;padding:3px 4px;cursor:pointer;text-decoration:underline">Undo</button>
         </div>
         <input id="tb-qb-title" type="text" value="${escapeHtml(data.title)}" class="tb-qb-input" />
 
@@ -2092,6 +2098,47 @@ ${report.steps}` : userDesc)
       showToast("Failed to open Linear", root);
     }
   };
+
+  // "Write it for me" (src/ai/ticket-writer.ts, writeTicket in llm-client).
+  const aiBtn = modal.querySelector<HTMLButtonElement>('[data-action="ai-write"]');
+  const aiUndo = modal.querySelector<HTMLButtonElement>('[data-action="ai-write-undo"]');
+  let aiBefore: { title: string; description: string } | null = null;
+  const fillDraft = (title: string, description: string) => {
+    const t = modal.querySelector<HTMLInputElement>("#tb-qb-title");
+    const d = modal.querySelector<HTMLTextAreaElement>("#tb-qb-desc");
+    const v = modal.querySelector<HTMLElement>("#tb-qb-desc-view");
+    if (t) { t.value = title; t.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (d) { d.value = description; d.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (v && d) setInnerHTML(v, _descViewHtml(d.value));
+  };
+  aiBtn?.addEventListener("click", async () => {
+    const { title, description } = getFilingDraft();
+    const r = _reportFromDraft(title, description);
+    if (!r) { showToast("Nothing captured yet — take a screenshot or record first", root); return; }
+    const label = aiBtn.querySelector("span");
+    aiBtn.disabled = true;
+    if (label) label.textContent = "Writing…";
+    try {
+      const out = await writeTicket(r);
+      if (!out.ok) { showToast(out.message, root); return; }
+      aiBefore = { title, description };
+      // A description the user wrote stays, under the written one.
+      const keep = description;
+      fillDraft(out.written.title, writtenDescription(out.written) + (keep.trim() ? `\n\n---\n\n${keep}` : ""));
+      if (aiUndo) aiUndo.hidden = false;
+      showToast(out.via === "on-device" ? "✓ Written on this computer — check it before you send" : "✓ Written with your AI key — check it before you send", root);
+    } catch (err) {
+      if ((err as Error)?.name !== "TraceBugCancelled") showToast(`Couldn't write it: ${(err as Error)?.message || "error"}`, root);
+    } finally {
+      aiBtn.disabled = false;
+      if (label) label.textContent = "Write it for me";
+    }
+  });
+  aiUndo?.addEventListener("click", () => {
+    if (aiBefore) fillDraft(aiBefore.title, aiBefore.description);
+    aiBefore = null;
+    aiUndo.hidden = true;
+  });
 
   // Jira — only offered once connected: the worker files it on the user's site.
   const jiraHandler = async () => {
@@ -4481,6 +4528,25 @@ function showAIPromptPopover(_anchor: HTMLElement, prompt: string, _root: HTMLEl
         padding:10px 14px;border:0;border-radius:8px;cursor:pointer;
         background:#CC785C;color:#fff;font:600 13px system-ui,-apple-system,sans-serif;
       ">Claude Code</button>
+      <button data-ai-action="copy" style="
+        display:inline-flex;align-items:center;justify-content:center;gap:6px;
+        padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
+        background:transparent;color:#FAFAFA;font:600 13px system-ui,-apple-system,sans-serif;
+      ">${_ic("copy")} Copy again</button>
+      <button data-ai-action="more" aria-expanded="false" aria-controls="tb-ai-more" style="
+        display:inline-flex;align-items:center;justify-content:center;gap:6px;
+        padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
+        background:transparent;color:#A1A1AA;font:600 13px system-ui,-apple-system,sans-serif;
+      ">More ▾</button>
+      <button data-ai-action="close" aria-label="Close" style="
+        display:inline-flex;align-items:center;justify-content:center;
+        width:38px;padding:10px 0;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
+        background:transparent;color:#A1A1AA;font:600 14px system-ui,-apple-system,sans-serif;
+      ">✕</button>
+    </div>
+    <!-- One default path (PLAN-qa-workflow P0): Claude Code, or Copy. The
+         other apps are one click away, not five equal choices. -->
+    <div id="tb-ai-more" hidden style="padding:0 14px 12px;display:flex;gap:8px;flex-wrap:wrap;background:#11151A">
       <button data-ai-action="claude-app" title="Opens the Claude desktop app on a new chat (claude://)" style="
         flex:1 1 110px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
         padding:10px 14px;border:1px solid rgba(204,120,92,0.6);border-radius:8px;cursor:pointer;
@@ -4496,16 +4562,6 @@ function showAIPromptPopover(_anchor: HTMLElement, prompt: string, _root: HTMLEl
         padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
         background:transparent;color:#FAFAFA;font:600 13px system-ui,-apple-system,sans-serif;
       ">ChatGPT</button>
-      <button data-ai-action="copy" style="
-        display:inline-flex;align-items:center;justify-content:center;gap:6px;
-        padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
-        background:transparent;color:#FAFAFA;font:600 13px system-ui,-apple-system,sans-serif;
-      ">${_ic("copy")} Copy again</button>
-      <button data-ai-action="close" aria-label="Close" style="
-        display:inline-flex;align-items:center;justify-content:center;
-        width:38px;padding:10px 0;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
-        background:transparent;color:#A1A1AA;font:600 14px system-ui,-apple-system,sans-serif;
-      ">✕</button>
     </div>
     <div style="padding:0 14px 12px;background:#11151A;font-size:11px;color:#8A8F98">${escapeHtml(CLAUDE_CODE_HINT)}</div>
   `);
@@ -4529,6 +4585,12 @@ function showAIPromptPopover(_anchor: HTMLElement, prompt: string, _root: HTMLEl
     const action = target.closest("[data-ai-action]")?.getAttribute("data-ai-action");
     // Desktop apps first (owner, 2026-12-01). The prompt is already on the
     // clipboard, so a long one that doesn't fit the link can be pasted.
+    if (action === "more") {
+      const more = card.querySelector<HTMLElement>("#tb-ai-more");
+      const btn = target.closest<HTMLElement>("[data-ai-action]");
+      if (more && btn) { more.hidden = !more.hidden; btn.setAttribute("aria-expanded", String(!more.hidden)); }
+      return;
+    }
     if (action === "claude-code") { openInClaudeCode(prompt); close(); }
     else if (action === "claude-app") { openInClaudeApp(prompt); close(); }
     else if (action === "claude") { openInClaude(prompt); close(); }

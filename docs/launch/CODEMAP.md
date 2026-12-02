@@ -119,6 +119,16 @@ the same step.
   `text` + `required` (`panel-fields.js`, `renderField`). Ticket `_jiraSendable`, `data-action="jira-send"`. Home
   `createTarget`/`uploadAttachments`; store `cleanIssue` (Jira `/browse/KEY-N`). Tests `tests/tracker-jira.test.ts`;
   e2e `e2e/ext-jira.e2e.mjs` (`e2e:jira`), Jira leg in `ext-firefox-token-path`.
+  **2.0 gaps (PLAN-2.0-gaps.md):** early capture B — worker `syncEarlyRegistration` (on every `persistState`,
+  ids `tb-early-main`/`tb-early-gate`), `tracebug-extension/early-capture-gate.js` (asks `tb:early:mine`), stub's
+  `tracebug-early-off` listener · agent fixes (ADR 012) — `src/agent-fixes.ts`, MCP `toolMarkFixed` (cli/mcp-server.ts),
+  Home `fixesControl`/`importFixes` (app.ts) · `npx tracebug check` — `cli/check.ts`, bin.ts `runCheck` · AI writer —
+  `src/ai/ticket-writer.ts` (prompt/parse), llm-client `writeTicket`, ext-rpc `localAiViaBridge`, bridge verb
+  `tb:ai:local` + LLM `task: "write"`, worker `runLocalAi` (LanguageModel), `api.ts` `WRITER_SYSTEM_PROMPT`, ticket
+  `[data-action="ai-write"]` · Report a problem — Home `#help` `renderHelp` (sections.ts), `src/home/report-problem.ts`,
+  `diagnostics.js` on home.html · Share link — `trackers.ts` `createSecretGist`, worker `homeShareGist`
+  (`tb:home:share-gist`), Home `askShare`/`shareGist` · demo guide — `website/public/try.html` `#guide`
+  (gate `e2e:demo-guide`) · Linear unfrozen — `issueTitle`/`issueBody` one style; store `cleanIssue` Linear links.
   Tests `tests/tracker-{oauth,auth-store,adapters}.test.ts`; e2e `e2e/ext-tracker-create.e2e.mjs` (`e2e:tracker`,
   token path) and `e2e/ext-github-connect.e2e.mjs` (`e2e:github-connect`, device flow) stub GitHub with
   `context.route`, which reaches the worker's fetches but NOT tabs the extension opens.
