@@ -1,6 +1,6 @@
 // Manual harness (not a gate) for the Site Audit acceptance test:
 // "a coding agent fixes one planted issue from the exported file"
-// (docs/audit-quality/implementation-plan.md, sprint days 7–8).
+// (docs-internal/research/site-audit-quality-plan.md, sprint days 7–8).
 //
 //   node e2e/audit-agent-loop.mjs setup  <dir>   writes a small app to <dir>/app,
 //                                                audits it in Chromium and saves

@@ -1,4 +1,4 @@
-// T-06 (docs/audit/product-review.md): while a capture is already running,
+// T-06 (docs-internal/research/product-review.md): while a capture is already running,
 // the error-detected card must not offer its own Capture Bug button — the
 // running capture already covers the error, and a second "start a capture"
 // action is either redundant or confusing. Outside a capture, the button

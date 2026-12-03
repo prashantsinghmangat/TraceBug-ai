@@ -5,6 +5,9 @@ import { PHASE2_CLOUD_LIVE } from "@/lib/flags";
 
 export const dynamic = "force-dynamic";
 
+// Signed-in page: keep it out of search (it would otherwise inherit the home canonical).
+export const metadata = { robots: { index: false, follow: false } };
+
 // PHASE2-CLOUD: cloud dashboard is not live — 404 until Phase 2 ships (see auth/page.tsx).
 
 // Server side: only enforce auth + pass identity to the client. Data fetch

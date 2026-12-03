@@ -479,7 +479,12 @@ var TraceBugHome = (() => {
   var TRACKER_TIMEOUT_MS = 10 * 60 * 1e3 + 3e4;
 
   // src/recording-end.ts
-  function endReasonText(reason, limitMinutes = 2) {
+  var RECORDING_LIMIT_S = 600;
+  var REASONS = ["share-ended", "tab-closed", "recorder-closed", "time-limit", "error"];
+  function isEndReason(x) {
+    return typeof x === "string" && REASONS.includes(x);
+  }
+  function endReasonText(reason, limitMinutes = RECORDING_LIMIT_S / 60) {
     switch (reason) {
       case "share-ended":
         return "The recording stopped when screen sharing ended (Stop sharing in the browser's bar, or the shared window or screen closed).";
@@ -1540,7 +1545,7 @@ var TraceBugHome = (() => {
 
   // src/evidence-summary.ts
   var ACTION_TYPES = /* @__PURE__ */ new Set(["click", "input", "select_change", "form_submit", "route_change"]);
-  var VIDEO_CAP_MS = 12e4;
+  var VIDEO_CAP_MS = RECORDING_LIMIT_S * 1e3;
   var plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   function summarizeEvidence(report) {
     var _a, _b, _c;
@@ -1589,7 +1594,7 @@ var TraceBugHome = (() => {
     const capped = getConsoleCapped();
     if (capped.length) dropped.push(`console.${capped.join(", console.")} output after the first 50 of each`);
     if (hasVideo && (report.video.durationMs || 0) >= VIDEO_CAP_MS - 500) {
-      dropped.push("everything after 2 minutes of screen video (recordings stop at the 2-minute limit)");
+      dropped.push(`everything after ${RECORDING_LIMIT_S / 60} minutes of screen video (recordings stop at the ${RECORDING_LIMIT_S / 60}-minute limit)`);
     }
     if (hasReplay && pages.length > 1) {
       dropped.push(`DOM replay of the earlier pages (${pages.slice(0, -1).join(", ")}); the replay covers only ${lastPage}`);
@@ -4050,6 +4055,36 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   // Decode the base64 data URL into a Blob URL only when the user actually
   // wants to play. Keeps initial load fast.
   var videoLoaded = false;
+  // A MediaRecorder WebM has no length in its header: the browser says
+  // "Infinity" (a live-style progress bar) until it has scanned the file.
+  // Seek far past the end to make it scan, then back to 0:00, before playing.
+  // Same fix as the ticket's player (quick-bug.ts) and player.js. While it
+  // runs, the timeupdate handler ignores the jump (it would otherwise "pass"
+  // the error and use up the pause-at-error).
+  var fixingDuration = false;
+  function fixDurationThen(then) {
+    var expectedS = (data.video && data.video.durationMs || 0) / 1000;
+    var done = false;
+    var finish = function(){
+      if (done) return;
+      done = true;
+      video.removeEventListener("seeked", finish);
+      try { video.currentTime = 0; } catch(e) {}
+      fixingDuration = false;
+      if (then) then();
+    };
+    var check = function(){
+      var d = video.duration;
+      if (isFinite(d) && d > 0 && !(expectedS > 1 && d < expectedS - 1.5)) { if (then) then(); return; }
+      fixingDuration = true;
+      video.addEventListener("seeked", finish);
+      setTimeout(finish, 2500);
+      try { video.currentTime = 1e7; } catch(e) { finish(); }
+    };
+    if (video.readyState >= 1) check(); else video.addEventListener("loadedmetadata", check, { once: true });
+  }
+  var playNow = function(){ try { video.play(); } catch(e) {} };
+
   function loadVideo(autoplay) {
     if (videoLoaded || !hasVideo) { if (autoplay) try { video.play(); } catch(e) {} return; }
     videoLoaded = true;
@@ -4071,14 +4106,14 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
       video.style.display = "block";
       img.style.display = "none";
       if (playOverlay) playOverlay.style.display = "none";
-      if (autoplay) try { video.play(); } catch(e) {}
+      fixDurationThen(autoplay ? playNow : null);
     } catch (err) {
       // Fallback to direct data URL if decoding fails.
       video.src = data.video.dataUrl;
       video.style.display = "block";
       img.style.display = "none";
       if (playOverlay) playOverlay.style.display = "none";
-      if (autoplay) try { video.play(); } catch(e) {}
+      fixDurationThen(autoplay ? playNow : null);
     }
     // A fresh load always plays from 0:00 \u2014 snap the scrubber to the video's
     // start so the readout and handle move WITH playback instead of visibly
@@ -4101,6 +4136,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   if (video) {
     video.addEventListener("timeupdate", function(){
       if (!data.video || !data.video.startedAt) return;
+      if (fixingDuration) return; // the length fix's far seek, not playback
       if (dragging) return; // user owns the handle mid-drag \u2014 don't fight them
       var ts = data.video.startedAt + video.currentTime * 1000;
       var prevTs = current;
@@ -4155,10 +4191,12 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     if (existing) existing.remove();
     var t = document.createElement("div");
     t.className = "tb-rs-err-toast";
-    t.textContent = "\u23F8 Paused at error \u2014 " + String(marker.description || "").slice(0, 60);
+    // Stays until playback resumes: a toast gone after 2.5 s left a video that
+    // looked like it had simply stopped.
+    t.textContent = "\u23F8 Paused at the error \u2014 " + String(marker.description || "").slice(0, 60) + ". Press play to continue.";
     var host = document.getElementById("scrubber");
     if (host) host.appendChild(t);
-    setTimeout(function(){ try { t.remove(); } catch(_e){} }, 2500);
+    if (video) video.addEventListener("play", function(){ try { t.remove(); } catch(_e){} }, { once: true });
   }
 
   function findClosest(list, ts) {
@@ -7263,20 +7301,90 @@ ${link}`)}`;
         h("span", { class: "sr-only", text: s.done ? " (done)" : " (to do)" })
       ));
     }
-    const hide = h("button", { type: "button", class: "link-btn", "data-action": "dismiss-checklist", "aria-label": "Hide the getting-started list", text: "Hide" });
+    const hide = h("button", { type: "button", class: "link-btn", "data-action": "dismiss-checklist", "aria-label": "Hide the getting-started list", text: "Hide checklist" });
     hide.addEventListener("click", async () => {
       await setChecklistFlag("dismissed");
       slot.hidden = true;
       announce("Getting started list hidden");
     });
-    slot.appendChild(h(
+    const next = steps.find((s) => !s.done);
+    const open2 = checklistOpen();
+    const body = h(
       "div",
-      { class: "check-head" },
-      h("h2", { id: "checklistTitle", text: "Getting started" }),
-      hide
-    ));
-    slot.appendChild(h("p", { class: "check-progress", text: `${done} of ${steps.length} done` }));
-    slot.appendChild(list);
+      { class: "check-body", id: "checklistBody", hidden: !open2 },
+      h("div", { class: "check-dismiss" }, hide),
+      list
+    );
+    const toggle = h(
+      "button",
+      {
+        type: "button",
+        class: "check-toggle",
+        "data-action": "toggle-checklist",
+        "aria-expanded": String(open2),
+        "aria-controls": "checklistBody"
+      },
+      progressRing(done, steps.length),
+      h(
+        "span",
+        { class: "check-titles" },
+        h("span", { class: "check-next", text: next ? next.label : "All set" }),
+        h("span", { class: "check-progress", text: `${done} of ${steps.length} done` })
+      ),
+      icon("chevron", 16)
+    );
+    toggle.addEventListener("click", () => {
+      const nowOpen = body.hidden;
+      body.hidden = !nowOpen;
+      toggle.setAttribute("aria-expanded", String(nowOpen));
+      setChecklistOpen(nowOpen);
+    });
+    slot.appendChild(h("h2", { id: "checklistTitle", class: "sr-only", text: "Getting started" }));
+    slot.appendChild(toggle);
+    slot.appendChild(body);
+  }
+  var CHECKLIST_OPEN_KEY = "tb_home_checklist_open";
+  function checklistOpen() {
+    try {
+      return localStorage.getItem(CHECKLIST_OPEN_KEY) !== "0";
+    } catch (e) {
+      return true;
+    }
+  }
+  function setChecklistOpen(on) {
+    try {
+      localStorage.setItem(CHECKLIST_OPEN_KEY, on ? "1" : "0");
+    } catch (e) {
+    }
+  }
+  function progressRing(done, total) {
+    const NS2 = "http://www.w3.org/2000/svg";
+    const r = 9;
+    const c = 2 * Math.PI * r;
+    const svg2 = document.createElementNS(NS2, "svg");
+    svg2.setAttribute("class", "check-ring");
+    svg2.setAttribute("width", "24");
+    svg2.setAttribute("height", "24");
+    svg2.setAttribute("viewBox", "0 0 24 24");
+    svg2.setAttribute("aria-hidden", "true");
+    const circle = (cls, dash) => {
+      const el = document.createElementNS(NS2, "circle");
+      el.setAttribute("class", cls);
+      el.setAttribute("cx", "12");
+      el.setAttribute("cy", "12");
+      el.setAttribute("r", String(r));
+      el.setAttribute("fill", "none");
+      el.setAttribute("stroke-width", "3");
+      if (dash) {
+        el.setAttribute("stroke-dasharray", dash);
+        el.setAttribute("stroke-linecap", "round");
+        el.setAttribute("transform", "rotate(-90 12 12)");
+      }
+      return el;
+    };
+    const filled = total ? Math.min(done, total) / total * c : 0;
+    svg2.append(circle("ring-track"), circle("ring-fill", `${filled.toFixed(2)} ${c.toFixed(2)}`));
+    return svg2;
   }
 
   // src/home/issue-panel.ts
@@ -7593,7 +7701,8 @@ ${report.steps}`;
             durationMs: v.durationMs,
             sizeBytes: v.sizeBytes || blob.size,
             comments: ((_a = report.video) == null ? void 0 : _a.comments) || [],
-            startedAt: ((_b = report.video) == null ? void 0 : _b.startedAt) || got.ticket.createdAt
+            startedAt: ((_b = report.video) == null ? void 0 : _b.startedAt) || got.ticket.createdAt,
+            ...isEndReason(v.endReason) ? { endReason: v.endReason } : {}
           };
           name = (await exportSessionAsHtml(got.ticket, report, { includeVideo: true, filename })).filename;
         } finally {
@@ -8120,6 +8229,31 @@ ${report.steps}`;
     if (d.tab === "actions") return renderActions(panel, d.report);
     renderAgent(panel, d);
   }
+  function fixVideoLength(video, expectedS) {
+    const check = () => {
+      const d = video.duration;
+      if (isFinite(d) && d > 0 && !(expectedS > 1 && d < expectedS - 1.5)) return;
+      let done = false;
+      const back = () => {
+        if (done) return;
+        done = true;
+        video.removeEventListener("seeked", back);
+        try {
+          video.currentTime = 0;
+        } catch (e) {
+        }
+      };
+      video.addEventListener("seeked", back);
+      setTimeout(back, 2500);
+      try {
+        video.currentTime = 1e7;
+      } catch (e) {
+        back();
+      }
+    };
+    if (video.readyState >= 1) check();
+    else video.addEventListener("loadedmetadata", check, { once: true });
+  }
   function renderInfo(panel, d) {
     var _a;
     const { meta, ticket, report } = d;
@@ -8129,7 +8263,8 @@ ${report.steps}`;
       const note = h("p", { class: "muted", "data-home": "video-note", text: "Loading the recording\u2026" });
       const secs = Math.round((v.durationMs || 0) / 1e3);
       const len = secs ? ` \xB7 ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "";
-      panel.appendChild(section(`Recording (${formatSize(v.sizeBytes) || "video"}${len})`, player, note));
+      const ended = isEndReason(v.endReason) ? h("p", { class: "muted", "data-home": "video-ended", text: endReasonText(v.endReason) }) : null;
+      panel.appendChild(section(`Recording (${formatSize(v.sizeBytes) || "video"}${len})`, player, note, ended));
       void (async () => {
         const blob = _videoUrl && player.dataset.src === _videoUrl ? null : await loadTicketVideo(d.id, v);
         if (!player.isConnected) return;
@@ -8142,6 +8277,7 @@ ${report.steps}`;
         player.src = _videoUrl;
         player.dataset.src = _videoUrl;
         note.remove();
+        fixVideoLength(player, (v.durationMs || 0) / 1e3);
       })();
     }
     const errorText = ticket.errorSummary || ticket.errorMessage || "";

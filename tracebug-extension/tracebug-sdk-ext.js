@@ -21656,7 +21656,7 @@ var TraceBugExtensionModule = (() => {
   function isEndReason(x) {
     return typeof x === "string" && REASONS.includes(x);
   }
-  function endReasonText(reason, limitMinutes = 2) {
+  function endReasonText(reason, limitMinutes = RECORDING_LIMIT_S / 60) {
     switch (reason) {
       case "share-ended":
         return "The recording stopped when screen sharing ended (Stop sharing in the browser's bar, or the shared window or screen closed).";
@@ -21670,10 +21670,11 @@ var TraceBugExtensionModule = (() => {
         return "The recording stopped because the browser's recorder failed.";
     }
   }
-  var REASONS;
+  var RECORDING_LIMIT_S, REASONS;
   var init_recording_end = __esm({
     "src/recording-end.ts"() {
       "use strict";
+      RECORDING_LIMIT_S = 600;
       REASONS = ["share-ended", "tab-closed", "recorder-closed", "time-limit", "error"];
     }
   });
@@ -22233,16 +22234,27 @@ var TraceBugExtensionModule = (() => {
       _autoStopTimer = null;
     }
   }
+  function msLeftInRecording(startedAt, now = Date.now()) {
+    const elapsed = startedAt > 0 && startedAt <= now ? now - startedAt : 0;
+    return Math.max(0, RECORDING_LIMIT_S * 1e3 - elapsed);
+  }
   function scheduleDurationCap() {
     clearDurationCapTimers();
-    _warnTimer = setTimeout(() => {
-      if (!_active2) return;
-      _onStatus == null ? void 0 : _onStatus("warning", `${MAX_CLOUD_RECORDING_S - WARN_AT_S} seconds left: recordings stop at ${MAX_CLOUD_RECORDING_S / 60} minutes`);
-    }, WARN_AT_S * 1e3);
-    _finalWarnTimer = setTimeout(() => {
-      if (!_active2) return;
-      _onStatus == null ? void 0 : _onStatus("warning", `Recording stops in ${MAX_CLOUD_RECORDING_S - FINAL_WARN_AT_S} seconds`);
-    }, FINAL_WARN_AT_S * 1e3);
+    const left = msLeftInRecording(_startedAt);
+    const warnIn = left - WARN_BEFORE_S * 1e3;
+    if (warnIn > 0) {
+      _warnTimer = setTimeout(() => {
+        if (!_active2) return;
+        _onStatus == null ? void 0 : _onStatus("warning", `${WARN_BEFORE_S} seconds left: recordings stop at ${RECORDING_LIMIT_S / 60} minutes`);
+      }, warnIn);
+    }
+    const finalIn = left - FINAL_WARN_BEFORE_S * 1e3;
+    if (finalIn > 0) {
+      _finalWarnTimer = setTimeout(() => {
+        if (!_active2) return;
+        _onStatus == null ? void 0 : _onStatus("warning", `Recording stops in ${FINAL_WARN_BEFORE_S} seconds`);
+      }, finalIn);
+    }
     _autoStopTimer = setTimeout(async () => {
       if (!_active2) return;
       _lastEndReason = "time-limit";
@@ -22253,7 +22265,7 @@ var TraceBugExtensionModule = (() => {
       } catch (e2) {
         _onAutoStop == null ? void 0 : _onAutoStop(null);
       }
-    }, MAX_CLOUD_RECORDING_S * 1e3);
+    }, left);
   }
   function takeLastEndReason() {
     const r2 = _lastEndReason;
@@ -22518,6 +22530,7 @@ var TraceBugExtensionModule = (() => {
     _startedAt = status.startedAt || Date.now() - (status.elapsedMs || 0);
     _setExtMicState(!!status.micIncluded, !!status.micMuted);
     _liveAt = typeof status.liveAt === "number" && status.liveAt > 0 ? status.liveAt : 0;
+    scheduleDurationCap();
     return true;
   }
   async function restoreLastRecordingFromOffscreen() {
@@ -22915,7 +22928,7 @@ var TraceBugExtensionModule = (() => {
       return new Blob([], { type: mime });
     }
   }
-  var _active2, _startedAt, _mimeType, _mode, _comments, _capturesTaken, _lastRecording, _onStatus, MAX_CLOUD_RECORDING_S, WARN_AT_S, FINAL_WARN_AT_S, _warnTimer, _finalWarnTimer, _autoStopTimer, _recorder, _stream, _chunks, _stopping, _onAutoStop, _lastEndReason, _paused, _pausedAt, _pausedMs, VIDEO_ENABLED_IN_EXTENSION, _extMicIncluded, _extMicMuted, _liveAt, _onLive, LIVE_FALLBACK_MS, _startInFlight, _autoStopWired, _onStarted, _startedWired, _reloadGuardsInstalled;
+  var _active2, _startedAt, _mimeType, _mode, _comments, _capturesTaken, _lastRecording, _onStatus, WARN_BEFORE_S, FINAL_WARN_BEFORE_S, _warnTimer, _finalWarnTimer, _autoStopTimer, _recorder, _stream, _chunks, _stopping, _onAutoStop, _lastEndReason, _paused, _pausedAt, _pausedMs, VIDEO_ENABLED_IN_EXTENSION, _extMicIncluded, _extMicMuted, _liveAt, _onLive, LIVE_FALLBACK_MS, _startInFlight, _autoStopWired, _onStarted, _startedWired, _reloadGuardsInstalled;
   var init_video_recorder = __esm({
     "src/video-recorder.ts"() {
       "use strict";
@@ -22932,9 +22945,8 @@ var TraceBugExtensionModule = (() => {
       _capturesTaken = 0;
       _lastRecording = null;
       _onStatus = null;
-      MAX_CLOUD_RECORDING_S = 120;
-      WARN_AT_S = 90;
-      FINAL_WARN_AT_S = 115;
+      WARN_BEFORE_S = 30;
+      FINAL_WARN_BEFORE_S = 5;
       _warnTimer = null;
       _finalWarnTimer = null;
       _autoStopTimer = null;
@@ -23986,7 +23998,7 @@ var TraceBugExtensionModule = (() => {
     const capped = getConsoleCapped();
     if (capped.length) dropped.push(`console.${capped.join(", console.")} output after the first 50 of each`);
     if (hasVideo && (report.video.durationMs || 0) >= VIDEO_CAP_MS - 500) {
-      dropped.push("everything after 2 minutes of screen video (recordings stop at the 2-minute limit)");
+      dropped.push(`everything after ${RECORDING_LIMIT_S / 60} minutes of screen video (recordings stop at the ${RECORDING_LIMIT_S / 60}-minute limit)`);
     }
     if (hasReplay && pages.length > 1) {
       dropped.push(`DOM replay of the earlier pages (${pages.slice(0, -1).join(", ")}); the replay covers only ${lastPage}`);
@@ -24016,8 +24028,9 @@ var TraceBugExtensionModule = (() => {
       "use strict";
       init_redaction_summary();
       init_collectors();
+      init_recording_end();
       ACTION_TYPES = /* @__PURE__ */ new Set(["click", "input", "select_change", "form_submit", "route_change"]);
-      VIDEO_CAP_MS = 12e4;
+      VIDEO_CAP_MS = RECORDING_LIMIT_S * 1e3;
       plural = (n2, one, many = `${one}s`) => `${n2} ${n2 === 1 ? one : many}`;
     }
   });
@@ -29643,6 +29656,36 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   // Decode the base64 data URL into a Blob URL only when the user actually
   // wants to play. Keeps initial load fast.
   var videoLoaded = false;
+  // A MediaRecorder WebM has no length in its header: the browser says
+  // "Infinity" (a live-style progress bar) until it has scanned the file.
+  // Seek far past the end to make it scan, then back to 0:00, before playing.
+  // Same fix as the ticket's player (quick-bug.ts) and player.js. While it
+  // runs, the timeupdate handler ignores the jump (it would otherwise "pass"
+  // the error and use up the pause-at-error).
+  var fixingDuration = false;
+  function fixDurationThen(then) {
+    var expectedS = (data.video && data.video.durationMs || 0) / 1000;
+    var done = false;
+    var finish = function(){
+      if (done) return;
+      done = true;
+      video.removeEventListener("seeked", finish);
+      try { video.currentTime = 0; } catch(e) {}
+      fixingDuration = false;
+      if (then) then();
+    };
+    var check = function(){
+      var d = video.duration;
+      if (isFinite(d) && d > 0 && !(expectedS > 1 && d < expectedS - 1.5)) { if (then) then(); return; }
+      fixingDuration = true;
+      video.addEventListener("seeked", finish);
+      setTimeout(finish, 2500);
+      try { video.currentTime = 1e7; } catch(e) { finish(); }
+    };
+    if (video.readyState >= 1) check(); else video.addEventListener("loadedmetadata", check, { once: true });
+  }
+  var playNow = function(){ try { video.play(); } catch(e) {} };
+
   function loadVideo(autoplay) {
     if (videoLoaded || !hasVideo) { if (autoplay) try { video.play(); } catch(e) {} return; }
     videoLoaded = true;
@@ -29664,14 +29707,14 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
       video.style.display = "block";
       img.style.display = "none";
       if (playOverlay) playOverlay.style.display = "none";
-      if (autoplay) try { video.play(); } catch(e) {}
+      fixDurationThen(autoplay ? playNow : null);
     } catch (err) {
       // Fallback to direct data URL if decoding fails.
       video.src = data.video.dataUrl;
       video.style.display = "block";
       img.style.display = "none";
       if (playOverlay) playOverlay.style.display = "none";
-      if (autoplay) try { video.play(); } catch(e) {}
+      fixDurationThen(autoplay ? playNow : null);
     }
     // A fresh load always plays from 0:00 \u2014 snap the scrubber to the video's
     // start so the readout and handle move WITH playback instead of visibly
@@ -29694,6 +29737,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   if (video) {
     video.addEventListener("timeupdate", function(){
       if (!data.video || !data.video.startedAt) return;
+      if (fixingDuration) return; // the length fix's far seek, not playback
       if (dragging) return; // user owns the handle mid-drag \u2014 don't fight them
       var ts = data.video.startedAt + video.currentTime * 1000;
       var prevTs = current;
@@ -29748,10 +29792,12 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     if (existing) existing.remove();
     var t = document.createElement("div");
     t.className = "tb-rs-err-toast";
-    t.textContent = "\u23F8 Paused at error \u2014 " + String(marker.description || "").slice(0, 60);
+    // Stays until playback resumes: a toast gone after 2.5 s left a video that
+    // looked like it had simply stopped.
+    t.textContent = "\u23F8 Paused at the error \u2014 " + String(marker.description || "").slice(0, 60) + ". Press play to continue.";
     var host = document.getElementById("scrubber");
     if (host) host.appendChild(t);
-    setTimeout(function(){ try { t.remove(); } catch(_e){} }, 2500);
+    if (video) video.addEventListener("play", function(){ try { t.remove(); } catch(_e){} }, { once: true });
   }
 
   function findClosest(list, ts) {
@@ -30727,7 +30773,9 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
         data,
         mimeType: src.mimeType || "video/webm",
         sizeBytes: src.sizeBytes,
-        durationMs: src.durationMs
+        durationMs: src.durationMs,
+        // Why it stopped by itself (recording-end.ts), kept for Home's export.
+        ...src.endReason ? { endReason: src.endReason } : {}
       });
       if (!last.ok) return last;
       onProgress == null ? void 0 : onProgress((i2 + 1) / pieces.total);

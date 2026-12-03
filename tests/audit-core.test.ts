@@ -6,7 +6,7 @@ import { buildAuditRun, MAX_AUDIT_FINDINGS, MAX_EVIDENCE_HTML, MAX_HINTS, userAg
 import { compareAudits } from '../src/audit/compare';
 import type { AuditCategory, AuditRun, Issue, IssueSeverity } from '../src/types';
 
-// Site Audit core (docs/audit-quality/implementation-plan.md §3, §7).
+// Site Audit core (docs-internal/research/site-audit-quality-plan.md §3, §7).
 
 const finding = (o: Partial<Issue> & { category: AuditCategory; ruleId: string }): Issue => ({
   id: o.id ?? Math.random().toString(36),

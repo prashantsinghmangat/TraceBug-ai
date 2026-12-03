@@ -1,7 +1,7 @@
 // Run: node e2e/site-audit.e2e.mjs   (--headful to watch, --verbose for every check)
 //
 // SITE AUDIT — the audit engine against a page with planted defects
-// (docs/audit-quality/implementation-plan.md §7). Uses the script-tag SDK
+// (docs-internal/research/site-audit-quality-plan.md §7). Uses the script-tag SDK
 // (website/public/tracebug-sdk.js, which bundles axe-core) in real Chromium,
 // because the layout checks need real layout. The extension path (packaged
 // axe file, popup "Run audit") is step 2b and gets its own coverage.

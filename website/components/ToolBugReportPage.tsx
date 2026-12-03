@@ -3,6 +3,7 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import FinalCTA from "@/components/FinalCTA";
 import { Button } from "@/components/ui/button";
+import { JsonLd, breadcrumbLd } from "@/components/JsonLd";
 
 // Shared template for the per-tool exact-match landing pages
 // (/claude-code-bug-reports, /cursor-bug-reports). Each page supplies genuinely
@@ -28,9 +29,18 @@ export interface ToolBugReportData {
   setupDocPath: string;
 }
 
+const AGENTS = [
+  { tool: "Claude Code", slug: "claude-code" },
+  { tool: "Cursor", slug: "cursor" },
+  { tool: "Windsurf", slug: "windsurf" },
+  { tool: "VS Code", slug: "vscode" },
+  { tool: "Codex", slug: "codex" },
+];
+
 export function ToolBugReportPage({ data }: { data: ToolBugReportData }) {
   return (
     <main className="min-h-screen bg-background">
+      <JsonLd data={breadcrumbLd([{ name: `${data.tool} bug reports`, path: `/${data.slug}-bug-reports` }])} />
       <Navbar />
       <div className="pt-28 pb-20">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
@@ -140,6 +150,17 @@ export function ToolBugReportPage({ data }: { data: ToolBugReportData }) {
               </a>
             </Button>
           </div>
+
+          {/* Every agent page links the others: internal links, and the right page for the reader's agent. */}
+          <p className="mt-10 text-[14px] text-text-muted">
+            Using another agent?{" "}
+            {AGENTS.filter((a) => a.slug !== data.slug).map((a, i, arr) => (
+              <span key={a.slug}>
+                <a href={`/${a.slug}-bug-reports`} className="text-primary hover:underline">{a.tool}</a>
+                {i < arr.length - 1 ? " · " : ""}
+              </span>
+            ))}
+          </p>
         </div>
       </div>
       <FinalCTA />

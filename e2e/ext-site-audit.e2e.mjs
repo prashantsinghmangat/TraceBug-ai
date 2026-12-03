@@ -1,6 +1,6 @@
 // Run: node e2e/ext-site-audit.e2e.mjs   (--headful to watch, --verbose for every check)
 //
-// SITE AUDIT through the shipped extension (docs/audit-quality/implementation-plan.md
+// SITE AUDIT through the shipped extension (docs-internal/research/site-audit-quality-plan.md
 // step 2b). Loads the PACKAGED Chrome build (tracebug-extension/dist/chrome) and runs
 // the popup's "Audit" action through the worker's real handleComboAction, so the
 // path under test is the one users get:

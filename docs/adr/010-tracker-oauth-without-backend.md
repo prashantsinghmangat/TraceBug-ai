@@ -1,7 +1,7 @@
 # ADR 010 — Tracker sign-in without a backend
 
 **Status:** Accepted 2026-11-17 (owner). Builds on ADR 001 (no backend), 004 (MV3), 005 (no dependencies).
-Plan: `docs/launch/PLAN.md` Phase 13.
+Plan: `docs-internal/archive/PLAN-1.11.md` Phase 13.
 
 ## Context
 
@@ -55,7 +55,7 @@ the extension is public.
      boolean), so the ticket's status icon names the tracker but never the repository, team or account. The popup
      doesn't run sign-in itself: it closes when a sign-in window takes focus, so it hands off to settings.
 
-     Firefox keeps the window (its build doesn't expose the frame). Design: `docs/audit/github-integration-design.md`
+     Firefox keeps the window (its build doesn't expose the frame). Design: `docs-internal/archive/github-integration-1.14/github-integration-design.md`
      (local).
    - This replaces the brief's "extend `tb:provider:send` with list messages" and "panel in the ticket UI".
    - Side benefits: `permissions.request` needs a user gesture in an extension page, which this window is, and the
@@ -182,7 +182,7 @@ the extension is public.
 - **So the sign-in is site URL + email + API token (Basic auth).**
   - Tokens expire in at most 1 year, so the panel shows the expiry hint.
   - Scoped tokens go through `api.atlassian.com`, which is approved.
-- **Built 2026-12-02 (token path only, owner-approved plan `docs/launch/PLAN-jira.md`).** Rechecked that day: Cloud
+- **Built 2026-12-02 (token path only, owner-approved plan `docs-internal/plans/done/PLAN-jira.md`).** Rechecked that day: Cloud
   3LO still needs `client_secret`; ECO-283 is still a suggestion. Jira Data Center's own OAuth 2.0 provider does
   document PKCE for public clients, a later option for Data Center only.
   - Cloud: site + account email + API token (Basic). Data Center: site (a context path is kept) + personal access

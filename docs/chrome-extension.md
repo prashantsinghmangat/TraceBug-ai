@@ -120,7 +120,7 @@ the worker makes the call and shows you what it is about to send first.
 **A fourth context, restored in 1.11.2:** screen recording runs in an **offscreen document**, because
 service workers can't hold a `MediaStream` and get killed when idle; the offscreen document keeps a
 recording alive across page reloads, navigation and tab switches. It was paused for 1.11/1.11.1 — see
-`docs/launch/video-1.11.1.md`.
+`docs-internal/plans/done/video-1.11.1.md`.
 
 **Why proxy storage through the background?** `chrome.runtime.sendMessage` silently truncates responses larger than ~10 MB. A 30-second recording's base64 dataUrl is several MB, so we keep it out of IPC entirely: the recorder writes to storage, content-script reads from storage, page receives the bytes via a CustomEvent (in-process, no size limit).
 

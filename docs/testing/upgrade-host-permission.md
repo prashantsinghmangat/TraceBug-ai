@@ -2,9 +2,9 @@
 
 > **Updated for 1.11.2 (T-13).** The popup no longer has a row that requests or shows `<all_urls>` — it
 > bought only cosmetic toolbar-visibility on the next site, not a real capability, since a capture always
-> ends at the site it started on regardless (`docs/audit/product-review.md`). The manifest still declares
+> ends at the site it started on regardless (`docs-internal/research/product-review.md`). The manifest still declares
 > `<all_urls>` in `optional_host_permissions` (it is what lets settings request one custom Ollama host;
-> whether to narrow it is open — `docs/audit/product-review.md`, T-13), so a grant from an
+> whether to narrow it is open — `docs-internal/research/product-review.md`, T-13), so a grant from an
 > earlier version is still real and still has to be proven to survive an update. What changed is only
 > **where** that state is surfaced and **how** it is removed: the options page now shows an "Access to all
 > sites" card with a **Remove** button when it is granted, and nothing in the popup ever requests it again.
@@ -129,7 +129,7 @@ version. Keep Ollama unconfigured here too, or use `example.com` → `example.or
 step 6.
 
 - The install dialog lists **no permission warning at all** (see the before/after table in
-  `docs/launch/PROGRESS.md`).
+  `docs-internal/now/PROGRESS.md`).
 - **The popup still knows which page you are on.** Open it on a normal `https://` page: it must show that
   page's hostname and path, **not** "Can't run on this page". This is the one thing in Phase 1 that cannot be
   verified automatically, and the highest-risk item: `popup.js` reads `tab.url`, which without a host
@@ -146,7 +146,7 @@ step 6.
   capture, click something, then navigate to a **different site**. **Pass:** the capture bar is gone on the
   new site, and a notice there reads *"Capture ended when you left `<host>` … go back to `<host>` to open
   its ticket"* — this is unconditional as of 1.11.2, independent of any permission (row 10a in
-  `docs/RELEASE_CHECKLIST.md`). Note what does *not* stop: a **video recording keeps running**, because it
+  `docs-internal/release/RELEASE_CHECKLIST.md`). Note what does *not* stop: a **video recording keeps running**, because it
   lives in the offscreen document and never depended on page access. Do not mark this failed because the
   recording continued — that is correct behaviour.
 - **The toolbar does not silently reappear on the new site**, since nothing ever requested `<all_urls>` for

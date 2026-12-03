@@ -1,6 +1,6 @@
 # tracebug
 
-The TraceBug CLI — a **local MCP server** that lets AI coding agents debug [TraceBug](https://github.com/prashantsinghmangat/tracebug-ai) bug-report exports, plus one-command framework setup.
+The TraceBug CLI — a **local MCP server** that lets AI coding agents (Claude Code, Cursor, VS Code, Windsurf, Codex) debug [TraceBug](https://github.com/prashantsinghmangat/tracebug-ai) browser bug reports: console errors, network requests, repro steps and replay, plus a generated Playwright test. Also one-command framework setup.
 
 Zero dependencies. ~70 KB unpacked. Node ≥ 18.
 

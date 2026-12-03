@@ -120,7 +120,7 @@ describe('orphaned tabs — ping, repair, or say so', () => {
   it('pings before dispatching, and dispatches when the tab answers', async () => {
     // First action on a fresh tab: full injection, then the action message.
     // pageSdk MUST be false here — injectSDK() now pings and defers entirely
-    // (docs/launch/sdk-isolation-1.11.2.md) when it finds a host page's own
+    // (docs-internal/plans/done/sdk-isolation-1.11.2.md) when it finds a host page's own
     // TraceBug UI already up, which `true` would simulate.
     mock.setTabLive(TAB, true, false);
     const res = await ask(mock, { type: 'TB_CAPTURE_NOW', tabId: TAB });
@@ -168,7 +168,7 @@ describe('orphaned tabs — ping, repair, or say so', () => {
     expect(repair.some((i) => i.world === 'MAIN' && i.files.includes('tracebug-sdk-ext.js'))).toBe(true);
   });
 
-  it('defers entirely on a tab that already has a host TraceBug UI (docs/launch/sdk-isolation-1.11.2.md)', async () => {
+  it('defers entirely on a tab that already has a host TraceBug UI (docs-internal/plans/done/sdk-isolation-1.11.2.md)', async () => {
     // A tab the worker has NEVER injected before, whose content script
     // reports pageSdk: true — unlike the repair tests above, this can only
     // mean a host page's own TraceBug, not a prior extension instance of ours.

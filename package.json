@@ -111,7 +111,19 @@
     "vue",
     "angular",
     "typescript",
-    "javascript"
+    "javascript",
+    "bug-report",
+    "bug-capture",
+    "bug-reporter",
+    "screen-recording",
+    "screen-recorder",
+    "linear",
+    "mcp",
+    "ai-debugging",
+    "playwright",
+    "console-logs",
+    "network-logs",
+    "tracebug"
   ],
   "author": {
     "name": "Prashant Singh Mangat",

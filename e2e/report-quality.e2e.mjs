@@ -1,6 +1,6 @@
 // Run: node e2e/report-quality.e2e.mjs   (--headful to watch, --verbose for every check)
 //
-// THE REPORT-QUALITY BENCHMARK — the 1.12 release gate (docs/launch/master-plan.md,
+// THE REPORT-QUALITY BENCHMARK — the 1.12 release gate (docs-internal/business/positioning.md,
 // "Acceptance gate"). Drives the real extension through five bug scenarios on a
 // small local shop and checks each report against an answer key: does the report
 // name the action that caused the bug, the real failure (and only real ones),

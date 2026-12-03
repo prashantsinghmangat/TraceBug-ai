@@ -6,6 +6,7 @@ import InstallButtons from "@/components/InstallButtons";
 import { notFound } from "next/navigation";
 import { social } from "@/lib/social";
 import { comparisons } from "@/lib/comparisons";
+import { JsonLd, breadcrumbLd } from "@/components/JsonLd";
 
 export async function generateStaticParams() {
   return Object.keys(comparisons).map((slug) => ({ slug }));
@@ -28,6 +29,7 @@ export default function ComparePage({ params }: { params: { slug: string } }) {
 
   return (
     <main className="min-h-screen bg-background">
+      <JsonLd data={breadcrumbLd([{ name: "Compare", path: "/compare" }, { name: data.title, path: `/compare/${params.slug}` }])} />
       <Navbar />
       <div className="pt-24 pb-20">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">

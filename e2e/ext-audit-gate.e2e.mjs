@@ -1,4 +1,4 @@
-// Site Audit sign-in gate (ADR 009, docs/launch/sign-in-gate-plan.md).
+// Site Audit sign-in gate (ADR 009, docs-internal/plans/done/accounts-and-email.md).
 //
 // Proves: 3 audits are free with a "N left" note; the 4th asks for a free account
 // while the saved result stays visible and exportable; sign-in happens on the

@@ -22,7 +22,7 @@ import { startDomRecording, stopDomRecording, snapshotDomEvents } from "./rrweb-
 // The page→content-script→background RPC helper moved to src/ext-rpc.ts in
 // Phase 2b so the provider bridge could share its id/timeout shape.
 import { rpcCall } from "./ext-rpc";
-import { isEndReason, type RecordingEndReason } from "./recording-end";
+import { isEndReason, RECORDING_LIMIT_S, type RecordingEndReason } from "./recording-end";
 import { showPickerHint, hidePickerHint } from "./ui/pre-record";
 import { isSystemPermissionDenial, explainCaptureFailure } from "./capture-errors";
 
@@ -100,15 +100,14 @@ let _lastRecording: VideoRecording | null = null;
 // point at any caller that forgets.
 let _onStatus: ((status: "recording" | "stopped" | "error" | "warning" | "blocked", message?: string) => void) | null = null;
 
-// ── Cloud share duration cap ─────────────────────────────────────────────
-// Free-tier cloud share allows max 2 min videos (50 MB upload cap at typical
-// WebM quality). Warn at 1:30, final warning at 1:55, auto-stop at 2:00.
-// All recordings are capped — users who don't want the limit simply don't
-// upload (the existing local .html export is unaffected by this).
+// ── Recording length limit (recording-end.ts RECORDING_LIMIT_S) ──────────
+// Warn 30 s and 5 s before, then stop and say why. Counted from when the
+// recording STARTED (the recorder's own start time), not from this page's
+// load: a recording carried across pages re-arms here and must not get a
+// fresh allowance each time.
 
-const MAX_CLOUD_RECORDING_S = 120;
-const WARN_AT_S = 90;
-const FINAL_WARN_AT_S = 115;
+const WARN_BEFORE_S = 30;
+const FINAL_WARN_BEFORE_S = 5;
 
 let _warnTimer: ReturnType<typeof setTimeout> | null = null;
 let _finalWarnTimer: ReturnType<typeof setTimeout> | null = null;
@@ -120,16 +119,29 @@ function clearDurationCapTimers(): void {
   if (_autoStopTimer) { clearTimeout(_autoStopTimer); _autoStopTimer = null; }
 }
 
+/** ms until the limit, from the recording's own start (exported for tests). */
+export function msLeftInRecording(startedAt: number, now: number = Date.now()): number {
+  const elapsed = startedAt > 0 && startedAt <= now ? now - startedAt : 0;
+  return Math.max(0, RECORDING_LIMIT_S * 1000 - elapsed);
+}
+
 function scheduleDurationCap(): void {
   clearDurationCapTimers();
-  _warnTimer = setTimeout(() => {
-    if (!_active) return;
-    _onStatus?.("warning", `${MAX_CLOUD_RECORDING_S - WARN_AT_S} seconds left: recordings stop at ${MAX_CLOUD_RECORDING_S / 60} minutes`);
-  }, WARN_AT_S * 1000);
-  _finalWarnTimer = setTimeout(() => {
-    if (!_active) return;
-    _onStatus?.("warning", `Recording stops in ${MAX_CLOUD_RECORDING_S - FINAL_WARN_AT_S} seconds`);
-  }, FINAL_WARN_AT_S * 1000);
+  const left = msLeftInRecording(_startedAt);
+  const warnIn = left - WARN_BEFORE_S * 1000;
+  if (warnIn > 0) {
+    _warnTimer = setTimeout(() => {
+      if (!_active) return;
+      _onStatus?.("warning", `${WARN_BEFORE_S} seconds left: recordings stop at ${RECORDING_LIMIT_S / 60} minutes`);
+    }, warnIn);
+  }
+  const finalIn = left - FINAL_WARN_BEFORE_S * 1000;
+  if (finalIn > 0) {
+    _finalWarnTimer = setTimeout(() => {
+      if (!_active) return;
+      _onStatus?.("warning", `Recording stops in ${FINAL_WARN_BEFORE_S} seconds`);
+    }, finalIn);
+  }
   _autoStopTimer = setTimeout(async () => {
     if (!_active) return;
     _lastEndReason = "time-limit";
@@ -140,7 +152,7 @@ function scheduleDurationCap(): void {
     } catch {
       _onAutoStop?.(null);
     }
-  }, MAX_CLOUD_RECORDING_S * 1000);
+  }, left);
 }
 
 // ── In-page-only state (null when extension transport is in use) ─────────
@@ -586,6 +598,8 @@ export async function restoreFromOffscreenIfActive(): Promise<boolean> {
   // A page re-injected mid-recording missed the live broadcast if it came
   // while the page was navigating; the offscreen remembers it.
   _liveAt = typeof status.liveAt === "number" && status.liveAt > 0 ? status.liveAt : 0;
+  // The limit carries over: counted from the recording's start, not this page.
+  scheduleDurationCap();
   return true;
 }
 

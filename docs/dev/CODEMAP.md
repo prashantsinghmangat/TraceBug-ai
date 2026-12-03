@@ -96,7 +96,7 @@ the same step.
   `connectFromOptions`); `<dialog id="disconnectDialog">` (`openDisconnect`, `disconnectWords`); results in
   `#intStatus` (`.revoke-link`). `#intGlobal` Preferences (`.pref-row`s). `renderTrackerAccounts`,
   `renderDefaultTracker` (+ `.default-pill`), `flashSaved`, `saveTrackerSecret` (via `tb:tracker:save-token`), hand-offs
-  `#integrations:connect=<id>` (dialog, Sign in focused) / `:token=<id>`. Screenshots: `docs/audit/settings-ui/shots.mjs`. Ticket: `quick-bug.ts`
+  `#integrations:connect=<id>` (dialog, Sign in focused) / `:token=<id>`. Screenshots: `docs-internal/design/settings-ui/shots.mjs`. Ticket: `quick-bug.ts`
   `_primaryTarget`/`_sendButtonHtml`/`_primarySendHtml` (ONE button `[data-tb-split-main]` in `[data-tb-send-split]`, tooltip + dot + Alt+↓; no ▾ since U1/U2), logos `src/ui/brand-logos.ts` (copy in the hub JS).
   Tests `tests/integration-status.test.ts`, e2e `e2e/ext-integrations-hub.e2e.mjs` (`e2e:hub`).
   **GitHub hardening (first release):** `src/providers/api.ts` `githubSpecialError` / `GitHubSsoError` /
@@ -138,7 +138,7 @@ the same step.
 - **Scanner** `src/scanner/` (~660 total): `index.ts` `scan()` runs detectors in parallel → `Issue[]` in
   memory; detectors in `detectors/` (`a11y.ts` axe, `broken-images`, `mixed-content`, `session-data`,
   `frustration`). `Issue` type: `src/types.ts` ~L577. UI: `src/ui/issues-panel.ts`. Public API
-  `TraceBug.scanPage()` in `index.ts`. **Site Audit plan:** `docs/audit-quality/implementation-plan.md`.
+  `TraceBug.scanPage()` in `index.ts`. **Site Audit plan:** `docs-internal/research/site-audit-quality-plan.md`.
 - **Audit core** `src/audit/` (pure, no DOM): `fingerprint.ts` `auditFingerprint`/`normalizeSelector` · `run.ts`
   `buildAuditRun` (caps, redaction, `MAX_*` limits) · `compare.ts` `compareAudits` (generic) · `types.ts` audit types,
   dependency-free because the CLI imports them (`src/types.ts` re-exports, `AuditRun = AuditRunOf<Issue>`).
@@ -168,7 +168,7 @@ the same step.
   chat/MCP prompts `src/exporters/ai-prompt.ts`.
 - **Theme** `src/theme.ts`: `DARK_THEME`/`LIGHT_THEME` tokens · `injectTheme` · `applyThemeToRoot`
   (called by `mountDashboard`). Export viewer has its own tokens in `html-template.ts` `REPLAY_CSS`.
-- **Release** `scripts/release-sheet.mjs` → `docs/release-sheets/<ver>.md` (keeps newest 10) ·
+- **Release** `scripts/release-sheet.mjs` → `docs-internal/release/sheets/<ver>.md` (keeps newest 10) ·
   `scripts/check.mjs` gates · `scripts/check-versions.mjs` version surfaces.
 - **Marketing images** `e2e/marketing-screenshots.mjs` → `assets/screenshots/product/`; frames and
   banners under `assets/source/` (index `assets/README.md`).

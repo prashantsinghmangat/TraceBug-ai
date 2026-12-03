@@ -352,6 +352,13 @@ describe("ticket store: recordings saved with tickets (owner, 2026-12-01)", () =
     expect(usage).toMatchObject({ videos: 1, videoBytes: 12 });
   });
 
+  it("keeps why the recording stopped by itself, only a known reason", async () => {
+    const r = await put(A, { i: 0, total: 1, data: piece("abc"), endReason: "time-limit" });
+    expect(r.meta.video.endReason).toBe("time-limit");
+    const r2 = await put(A, { i: 0, total: 1, data: piece("abc"), endReason: "<script>" });
+    expect(r2.meta.video.endReason).toBeUndefined();
+  });
+
   it("refuses a missing piece, another site, bad data and a non-video type", async () => {
     await put(A, { i: 0, total: 3, data: piece("abc") });
     expect((await put(A, { i: 2, total: 3, data: piece("ghi") })).code).toBe("unverified");

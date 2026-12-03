@@ -1,6 +1,6 @@
 # ADR 009 — A free account for Site Audit after 3 audits
 
-**Status:** Accepted 2026-11-13 (owner). Amends ADR 001 for Site Audit only. Plan: `docs/launch/sign-in-gate-plan.md`.
+**Status:** Accepted 2026-11-13 (owner). Amends ADR 001 for Site Audit only. Plan: `docs-internal/plans/done/accounts-and-email.md`.
 
 ## Context
 

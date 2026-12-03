@@ -2,7 +2,7 @@
 //
 // Real-browser coverage for 1.11.3's "Tab" record mode — no browser
 // share-picker, via chrome.tabCapture.getMediaStreamId resolved in
-// background.js (docs/audit/capture-flow-1.11.3.md). Modeled on
+// background.js (docs-internal/research/capture-flow-1.11.3.md). Modeled on
 // ext-video-recording.e2e.mjs, which covers the existing getDisplayMedia
 // "Desktop" path; this file is the same shape for the new path.
 //

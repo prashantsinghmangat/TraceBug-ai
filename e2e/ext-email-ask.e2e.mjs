@@ -1,4 +1,4 @@
-// Optional email ask in the extension popup (docs/launch/email-capture-plan.md).
+// Optional email ask in the extension popup (docs-internal/plans/done/accounts-and-email.md).
 //
 // Proves: a real audit sends the success signal and the worker counts it; the
 // ask is due only after the 2nd saved ticket/export (audits are counted but don't trigger it — ADR 009); the popup shows it once, sends only the

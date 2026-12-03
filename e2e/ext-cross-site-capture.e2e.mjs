@@ -3,7 +3,7 @@
 // The zombie capture, as a spec.
 //
 // A capture's state used to live only in the host page's localStorage, which
-// is per-origin. The audit (docs/audit/capture-architecture.md §2.1) measured
+// is per-origin. The audit (docs-internal/research/capture-architecture.md §2.1) measured
 // what that did: capture on site A, move to site B — the HUD vanishes with no
 // Stop control and nothing says why; go back to A and the HUD RETURNS, timer
 // still counting, for a capture that ended minutes ago.

@@ -1,7 +1,7 @@
 // Run: node e2e/ext-early-errors.e2e.mjs   (gate e2e:early-errors)
 //
 // Errors a page logs while it loads, after a page change mid-capture
-// (docs/launch/PLAN-early-capture.md). The SDK only comes back on the tab's
+// (docs-internal/plans/done/PLAN-early-capture.md). The SDK only comes back on the tab's
 // "complete" — the end of the whole load — so before early-capture.js, errors
 // from the page's own startup never reached the ticket. The second page here
 // logs an error inline, at DOMContentLoaded and on window load, while a slow

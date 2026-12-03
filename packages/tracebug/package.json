@@ -34,7 +34,17 @@
     "browser-debugging",
     "playwright",
     "accessibility",
-    "site-audit"
+    "site-audit",
+    "jira",
+    "github-issues",
+    "linear",
+    "qa",
+    "qa-testing",
+    "console-logs",
+    "network-logs",
+    "ai-debugging",
+    "codex",
+    "playwright-test"
   ],
   "author": {
     "name": "Prashant Singh Mangat",

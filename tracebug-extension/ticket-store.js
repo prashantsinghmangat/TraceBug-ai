@@ -39,6 +39,7 @@
   var BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
   /** A ticket's workflow status, set from Home (owner, 2026-12-01). None = open. */
   var STATUSES = ["open", "in_progress", "dev_done", "qa_ready", "uat_ready", "closed"];
+  var END_REASONS = ["share-ended", "tab-closed", "recorder-closed", "time-limit", "error"];
 
   /** One ticket, serialised (UTF-16 bytes). Video lands later with its own cap. */
   var MAX_TICKET_BYTES = 30 * 1024 * 1024;
@@ -218,6 +219,8 @@
         pieces: total,
         at: clock(),
       };
+      // Why it stopped by itself (src/recording-end.ts); only a known reason.
+      if (END_REASONS.indexOf(v.endReason) !== -1) fresh.video.endReason = v.endReason;
       try { await backend.put(fresh, body); } catch (e) { return fail("write_failed", "The video could not be saved."); }
       var back = await backend.getMeta(id);
       if (!back || !back.video || back.video.pieces !== total) return fail("unverified", "The video could not be saved.");

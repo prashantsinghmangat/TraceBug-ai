@@ -165,13 +165,13 @@ Full API: [api-reference.md](api-reference.md). Options: [configuration.md](conf
 
 | Need | Look at |
 | --- | --- |
-| Current status | `docs/launch/STATE.md` (read first), then `docs/launch/CODEMAP.md` |
+| Current status | `docs-internal/now/STATE.md` (read first), then `docs/dev/CODEMAP.md` |
 | Site Audit code | `src/audit/` (`index.ts`, `run.ts`, `score.ts`, `detectors/`), panel `src/ui/audit-panel.ts` |
 | MCP server | `cli/mcp-server.ts`, `cli/audit-tools.ts` |
 | Extension | `tracebug-extension/` (`popup.*`, `background.js`, `content-script.js`) |
 | Architecture | `ARCHITECTURE.md`, `docs/architecture.md`, `docs/adr/` |
 | User docs | `docs/README.md` (index), `docs/site-audit.md`, `docs/chrome-extension.md` |
-| Store text | `docs/STORE-LISTINGS.md` |
+| Store text | `docs-internal/release/STORE-LISTINGS.md` |
 | Changes | `CHANGELOG.md` |
 | Tests | `tests/` (Vitest), `e2e/` (Playwright: `site-audit.e2e.mjs`, `ext-site-audit.e2e.mjs`, noise study `audit-noise.mjs`) |
 | Website | `website/` (Next.js; `public/llms.txt` for AI agents) |

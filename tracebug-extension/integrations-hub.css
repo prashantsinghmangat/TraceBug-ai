@@ -98,3 +98,25 @@
 .tbh-advanced summary { cursor: pointer; color: var(--h-muted); font-size: 12px; }
 .tbh-advanced h4 { margin: 0; font-size: 12.5px; }
 .tbh-link { display: inline-block; margin-top: 8px; color: var(--h-accent); font-size: 12px; }
+
+/* On a page that styles every <button> (Home: filled primary, hover darker),
+   the hub's own buttons keep their look. Home's `button:hover:not(:disabled)`
+   outranks `.tbh-tile:hover`, so these restate hover with more weight
+   (owner, 2026-12-03: tabs and tiles turned solid crimson on Home). */
+.tbh button.tbh-tab, .tbh button.tbh-tab:hover:not(:disabled) {
+  background: none; border: 0; border-bottom: 2px solid transparent; color: var(--h-muted); height: auto; box-shadow: none;
+}
+.tbh button.tbh-tab:hover:not(:disabled) { color: var(--h-text); }
+.tbh button.tbh-tab[aria-selected="true"], .tbh button.tbh-tab[aria-selected="true"]:hover:not(:disabled) {
+  color: var(--h-text); border-bottom-color: var(--h-accent);
+}
+.tbh button.tbh-tile, .tbh button.tbh-tile:hover:not(:disabled) {
+  background: var(--h-bg); color: var(--h-text); border: 1px solid var(--h-line); height: auto; box-shadow: none;
+}
+.tbh button.tbh-tile:hover:not(:disabled) { border-color: var(--h-muted); }
+.tbh button.tbh-tile.busy, .tbh button.tbh-tile.busy:hover:not(:disabled) { border-color: var(--h-accent); }
+.tbh button.tbh-x, .tbh button.tbh-x:hover:not(:disabled) { background: none; border: 0; color: var(--h-muted); height: auto; box-shadow: none; }
+.tbh button.tbh-x:hover:not(:disabled) { color: var(--h-text); }
+.tbh button.tbh-btn.danger:hover:not(:disabled), .tbh button.tbh-btn.ghost:hover:not(:disabled) { background: transparent; }
+.tbh button.tbh-btn.ghost:hover:not(:disabled) { color: var(--h-text); border-color: var(--h-muted); }
+.tbh button.tbh-btn.danger:hover:not(:disabled) { color: var(--h-err); border-color: var(--h-err); }

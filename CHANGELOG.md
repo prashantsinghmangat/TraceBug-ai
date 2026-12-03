@@ -38,12 +38,17 @@ All notable changes to TraceBug are documented here.
 - **Errors from the very first scripts of a page** are caught on sites you've given TraceBug access to (it starts
   listening before the page's own scripts run, in the captured tab only).
 - The "Send to agent" card leads with Claude Code and Copy; other apps are under **More**.
+- **Settings looks like Home**: the same full-width layout, with the sidebar flush left, and the same menu (Share
+  TraceBug and Report a problem included).
+- **Home's Getting started list folds away**: its header shows a progress ring, the next step and "N of 6 done";
+  the chevron opens and closes the list, and Home remembers which.
 - **Site Audit accuracy is measured every release**: fixture pages with planted problems and clean look-alikes, scored
   for precision and recall per category (all 1.00 today), plus W3C's before/after accessibility demo (33 findings
   before the repair, 2 after). See docs/site-audit.md, "How accurate is it?".
 - **A recording that stops by itself says why**: Stop sharing in the browser's bar, the recorded tab closed, the
-  recorder window closed, the recorder failed, or TraceBug's 2-minute limit. The ticket says it when it opens, and the
-  export, the GitHub/Jira text and the agent's `get_bug_report` carry it.
+  recorder window closed, the recorder failed, or TraceBug's time limit. The ticket says it when it opens, and the
+  export, the GitHub/Jira text and the agent's `get_bug_report` carry it. The limit is now **10 minutes** (it was 2,
+  left over from a cloud upload cap), counted from when the recording started, also across page changes.
 
 - **Home: every saved ticket in one place** (extension). The popup's new Home
   button, or the toolbar's **Saved tickets** button, opens a page with every ticket saved in this
@@ -101,6 +106,15 @@ All notable changes to TraceBug are documented here.
 
 ### Fixed
 
+- **Long recordings play with their real length in Home and in the export.** A browser recording carries no length
+  in its header, so both showed a live-style progress bar until the file had been scanned. They now find the length
+  first and start at 0:00, like the ticket's player. The export's "Paused at the error" note now stays until you
+  press play (it vanished after 2.5 s, so the video looked like it had just stopped), and Home and its export now
+  say why a saved recording stopped (e.g. the 10-minute limit).
+- **UI polish.** Dropdowns share one look on every TraceBug page (Chrome draws the open list in TraceBug's colours;
+  Firefox keeps its own). The integrations grid on Home no longer turns solid crimson on hover or focus. Jira's site
+  and email fields match the other fields. More room between the Captures heading and Import agent fixes, around
+  Report a problem's buttons and under the Share link note.
 - **Voice Note's privacy wording.** It said speech is recognised "by the browser's built-in" speech API. In Chrome
   and Edge the browser sends your voice to Google's or Microsoft's speech service; the Voice Note dialog and the
   privacy page now say so. TraceBug never receives the audio and keeps only the text.
@@ -141,6 +155,9 @@ All notable changes to TraceBug are documented here.
   Coral marks the main action on each screen (**Capture Bug** in the popup, **Create issue**, filled buttons and
   switches); other icons are grey and keyboard focus shows a blue ring. The send-confirmation window now follows
   light mode and the ticket's theme instead of always being dark.
+
+- **Store name and summary.** The extension is now "TraceBug: Bug Reporting & Screen Recorder", and its summary
+  names the trackers it files to (GitHub, Jira, Linear) and the logs it captures.
 
 ## [1.14.0] - 2026-11-27
 
@@ -214,7 +231,7 @@ All notable changes to TraceBug are documented here.
 
 ## [1.12.0] - 2026-11-12
 
-> Site Audit (plan: `docs/audit-quality/implementation-plan.md`): check the page you are on, re-run to see what changed, and hand the audit to a coding agent.
+> Site Audit (plan: `docs-internal/research/site-audit-quality-plan.md`): check the page you are on, re-run to see what changed, and hand the audit to a coding agent.
 
 ### Added
 
@@ -235,7 +252,7 @@ All notable changes to TraceBug are documented here.
 
 ## [1.11.6] - 2026-11-10
 
-> Evidence integrity (plan: `docs/launch/master-plan.md` Part 3, developed as "1.12") and fewer dead ends between a captured bug and an AI fix (`docs/launch/minimum-click-workflow.md`).
+> Evidence integrity (plan: `docs-internal/business/positioning.md` Part 3, developed as "1.12") and fewer dead ends between a captured bug and an AI fix (`docs-internal/plans/done/minimum-click-workflow.md`).
 
 ### Added
 
@@ -289,7 +306,7 @@ All notable changes to TraceBug are documented here.
 
 ## [1.11.5] - 2026-11-01
 
-> Tab recording that just starts: no permission prompt, no "Choose what to share" dialog, and your voice in the video. See `docs/audit/recording-architecture-proposal.md`.
+> Tab recording that just starts: no permission prompt, no "Choose what to share" dialog, and your voice in the video. See `docs-internal/research/recording-architecture-proposal.md`.
 
 ### Changed
 
@@ -331,12 +348,12 @@ All notable changes to TraceBug are documented here.
 
 ## [1.11.3] - 2026-10-28
 
-> Jam-style "record this tab" with no browser share picker, plus a real fix for the HUD mic-mute button that 1.11.2 left disabled on purpose. See `docs/audit/capture-flow-1.11.3.md`.
+> Jam-style "record this tab" with no browser share picker, plus a real fix for the HUD mic-mute button that 1.11.2 left disabled on purpose. See `docs-internal/research/capture-flow-1.11.3.md`.
 
 ### Added
 
 - **A Tab | Desktop switch in Record options.** Tab asks once for the optional `tabCapture` permission (Chrome shows "Read and change all your data on all websites" — the same wording as the existing all-sites permission) and then records the current tab directly, with no "Choose what to share" dialog. Desktop keeps today's picker. Decline the Tab prompt, or use Firefox (no equivalent API there), and it falls back to Desktop automatically, with a one-line notice. Settings shows the grant with a Remove button, the same as the all-sites permission.
-- **The HUD's mic-mute button now actually works during a tab/desktop recording in the extension.** It was wired to a stream the page never owned since 1.11.2 restored video (Bug 4, `docs/launch/video-1.11.1.md`) and rendered disabled rather than dead; it now forwards mute/unmute to the offscreen recorder over a new `tb:rec:mic-mute` message (which the content script now lets through; before, every mute was silently dropped there and the recording kept the mic).
+- **The HUD's mic-mute button now actually works during a tab/desktop recording in the extension.** It was wired to a stream the page never owned since 1.11.2 restored video (Bug 4, `docs-internal/plans/done/video-1.11.1.md`) and rendered disabled rather than dead; it now forwards mute/unmute to the offscreen recorder over a new `tb:rec:mic-mute` message (which the content script now lets through; before, every mute was silently dropped there and the recording kept the mic).
 - **Pick which microphone records.** Once the mic is allowed, the popup and TraceBug settings both list your microphones; the recorder uses the one you chose and falls back to the system default if it has been unplugged.
 - **The popup's Microphone row always shows its state** (off, not allowed yet, on with the chosen device, or blocked). Turning it on for the first time goes straight to the Microphone card in TraceBug settings and asks the browser there, one click instead of three; the explanation box now appears only when the mic is blocked.
 - **Mic toggle on the start countdown.** With a start delay set, a video recording's 3-2-1 overlay has a mic on/off switch, the last chance to catch a forgotten mic before recording starts.
@@ -364,7 +381,7 @@ All notable changes to TraceBug are documented here.
 
 ## [1.11.2] - 2026-10-23
 
-> Correctness, plus screen recording is back. Most of this came out of a full product-flow audit (`docs/audit/product-review.md`): small fixes that make each control do what it says. Video was paused for 1.11/1.11.1 while four bugs in the extension's offscreen-recorder seam got fixed — see `docs/launch/video-1.11.1.md`.
+> Correctness, plus screen recording is back. Most of this came out of a full product-flow audit (`docs-internal/research/product-review.md`): small fixes that make each control do what it says. Video was paused for 1.11/1.11.1 while four bugs in the extension's offscreen-recorder seam got fixed — see `docs-internal/plans/done/video-1.11.1.md`.
 
 ### Added
 
@@ -389,7 +406,7 @@ All notable changes to TraceBug are documented here.
 
 ## [1.11.1] - 2026-10-19
 
-> Capture fixes. A tester's ticket came back reading "1 screenshot attached · 0 events"; every cause was reproduced in a real browser and is written up in `docs/audit/capture-architecture.md`. Screen recording is still paused and now returns in 1.11.2 — these fixes matter to everyone, and holding them for video would delay them.
+> Capture fixes. A tester's ticket came back reading "1 screenshot attached · 0 events"; every cause was reproduced in a real browser and is written up in `docs-internal/research/capture-architecture.md`. Screen recording is still paused and now returns in 1.11.2 — these fixes matter to everyone, and holding them for video would delay them.
 
 ### Fixed
 

@@ -22,6 +22,12 @@ TraceBug is a Chrome and Firefox extension plus an npm SDK (`tracebug-sdk`). Tes
 - [Proof](https://tracebug.dev/proof): real bugs captured and fixed by an AI agent
 - [Claude Code bug reports](https://tracebug.dev/claude-code-bug-reports): hand a captured bug to Claude Code
 - [Cursor bug reports](https://tracebug.dev/cursor-bug-reports): hand a captured bug to Cursor
+- [Windsurf](https://tracebug.dev/windsurf-bug-reports), [VS Code](https://tracebug.dev/vscode-bug-reports), [Codex](https://tracebug.dev/codex-bug-reports): the same for those agents
+- [GitHub issues from the browser](https://tracebug.dev/github-issue-from-browser): file a captured bug as a GitHub issue
+- [Jira bug reports](https://tracebug.dev/jira-bug-report): Jira Cloud and Data Center, screenshots inline and the replay attached
+- [Linear bug reports](https://tracebug.dev/linear-bug-report): create a Linear issue from the capture
+- [Screen recording for bug reports](https://tracebug.dev/screen-recording-bug-report): video with the console and network logs beside it
+- [For QA testers](https://tracebug.dev/qa-bug-reporting-tool): a bug reporting tool for manual and exploratory testing
 - [Source code](https://github.com/prashantsinghmangat/tracebug-ai): MIT licence
 
 ## Optional

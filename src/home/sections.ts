@@ -493,15 +493,71 @@ export async function renderChecklist(demoUrl: string, tickets: number): Promise
       label,
       h("span", { class: "sr-only", text: s.done ? " (done)" : " (to do)" })));
   }
-  const hide = h("button", { type: "button", class: "link-btn", "data-action": "dismiss-checklist", "aria-label": "Hide the getting-started list", text: "Hide" });
+  const hide = h("button", { type: "button", class: "link-btn", "data-action": "dismiss-checklist", "aria-label": "Hide the getting-started list", text: "Hide checklist" });
   hide.addEventListener("click", async () => {
     await setChecklistFlag("dismissed");
     slot.hidden = true;
     announce("Getting started list hidden");
   });
-  slot.appendChild(h("div", { class: "check-head" },
-    h("h2", { id: "checklistTitle", text: "Getting started" }),
-    hide));
-  slot.appendChild(h("p", { class: "check-progress", text: `${done} of ${steps.length} done` }));
-  slot.appendChild(list);
+
+  // Collapsible like Jam's (owner, 2026-12-02): the header names the next step
+  // and the progress, with a ring; the chevron opens and closes the list. Open
+  // or closed is this browser's own choice, remembered; open the first time.
+  const next = steps.find((s) => !s.done);
+  const open = checklistOpen();
+  const body = h("div", { class: "check-body", id: "checklistBody", hidden: !open },
+    h("div", { class: "check-dismiss" }, hide), list);
+  const toggle = h("button", {
+    type: "button", class: "check-toggle", "data-action": "toggle-checklist",
+    "aria-expanded": String(open), "aria-controls": "checklistBody",
+  },
+    progressRing(done, steps.length),
+    h("span", { class: "check-titles" },
+      h("span", { class: "check-next", text: next ? next.label : "All set" }),
+      h("span", { class: "check-progress", text: `${done} of ${steps.length} done` })),
+    icon("chevron", 16)) as HTMLButtonElement;
+  toggle.addEventListener("click", () => {
+    const nowOpen = body.hidden;
+    body.hidden = !nowOpen;
+    toggle.setAttribute("aria-expanded", String(nowOpen));
+    setChecklistOpen(nowOpen);
+  });
+  slot.appendChild(h("h2", { id: "checklistTitle", class: "sr-only", text: "Getting started" }));
+  slot.appendChild(toggle);
+  slot.appendChild(body);
+}
+
+const CHECKLIST_OPEN_KEY = "tb_home_checklist_open";
+function checklistOpen(): boolean {
+  try { return localStorage.getItem(CHECKLIST_OPEN_KEY) !== "0"; } catch { return true; }
+}
+function setChecklistOpen(on: boolean): void {
+  try { localStorage.setItem(CHECKLIST_OPEN_KEY, on ? "1" : "0"); } catch { /* not remembered: fine */ }
+}
+
+/** A small ring filled by the share of steps done. Decorative: the text says it. */
+function progressRing(done: number, total: number): SVGSVGElement {
+  const NS = "http://www.w3.org/2000/svg";
+  const r = 9;
+  const c = 2 * Math.PI * r;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("class", "check-ring");
+  svg.setAttribute("width", "24");
+  svg.setAttribute("height", "24");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const circle = (cls: string, dash?: string) => {
+    const el = document.createElementNS(NS, "circle");
+    el.setAttribute("class", cls);
+    el.setAttribute("cx", "12");
+    el.setAttribute("cy", "12");
+    el.setAttribute("r", String(r));
+    el.setAttribute("fill", "none");
+    el.setAttribute("stroke-width", "3");
+    if (dash) { el.setAttribute("stroke-dasharray", dash); el.setAttribute("stroke-linecap", "round"); el.setAttribute("transform", "rotate(-90 12 12)"); }
+    return el;
+  };
+  const filled = total ? (Math.min(done, total) / total) * c : 0;
+  svg.append(circle("ring-track"), circle("ring-fill", `${filled.toFixed(2)} ${c.toFixed(2)}`));
+  return svg;
 }

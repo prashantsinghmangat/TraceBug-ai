@@ -1,6 +1,6 @@
 // Run: node e2e/real-sites.mjs [--only=<substring>] [--headful]
 //
-// Real-site reliability pass (docs/launch/PLAN-qa-workflow.md, P0). NOT a gate:
+// Real-site reliability pass (docs-internal/plans/PLAN-qa-workflow.md, P0). NOT a gate:
 // it needs the live internet and real sites change, so it runs by hand before
 // a release and its table is compared with the last one.
 //

@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 const extDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'tracebug-extension');
 const SOURCE = readFileSync(join(extDir, 'diagnostics.js'), 'utf8');
 // Diagnostics UI lives in options.js, not popup.js (moved 2026-10-27 — see
-// docs/launch/PROGRESS.md: it was taking up popup scroll space, and the
+// docs-internal/now/PROGRESS.md: it was taking up popup scroll space, and the
 // options page is a real tab that survives the microphone permission prompt
 // the same way the diagnostics flow never needed to worry about).
 const OPTIONS = readFileSync(join(extDir, 'options.js'), 'utf8');

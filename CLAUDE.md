@@ -13,15 +13,16 @@ Local-first bug-capture tool: MV3 browser extension + npm SDK + stdio MCP CLI. M
   The script-tag/page build (`window.TraceBug`) is also generated, written straight to
   `website/public/tracebug-sdk.js` - the only copy.
 - `tests/` - Vitest unit tests (e.g. `tests/storage.test.ts`). `e2e/` - Playwright specs + `.e2e.mjs` scripts; benchmark at `e2e/benchmark.mjs`.
-- `docs/` - user docs; `docs/adr/` - architecture decisions (read the relevant ADR before changing architecture).
-  Releasing (local only): `docs/RELEASING.md` (steps), `docs/RELEASE_CHECKLIST.md` (manual rows), `docs/STORE-LISTINGS.md` (all store text).
-- `assets/` (gitignored) - store screenshots, banners, icons, demo video and their generators; index in `assets/README.md`.
-  `docs-internal/` (gitignored) - marketing posts (`marketing/`) and private business notes.
-- **Local only (gitignored, the repo is public):** `docs/launch/*` except `CODEMAP.md`, `docs/audit/`,
-  `docs/audit-quality/`, `docs/release-sheets/`, the three release docs above, `marketing/`, `METRICS.md`,
-  `docs-internal/`, `assets/`. Plans, marketing,
-  stats, audits and business notes go there, never in a tracked file.
-- `docs/launch/` - current launch work: `STATE.md` (where things stand - **start here**), `PLAN.md` (what's left), `PROGRESS.md`. The `*-archive.md` files are closed history; don't read them unless you need why.
+- `docs/` - public user docs (index `docs/README.md`); `docs/adr/` - architecture decisions (read the relevant ADR
+  before changing architecture); `docs/dev/CODEMAP.md` - where the code is (tracked).
+- `assets/` (gitignored) - store screenshots, banners, icons and their generators; index in `assets/README.md`.
+  `marketing/demo-video/` (gitignored) - demo video sources and scripts.
+- **`docs-internal/` - the one private root (gitignored as a whole; the repo is public).** Index: `docs-internal/README.md`.
+  Plans, marketing, stats, audits, business notes and release sheets go there, never in a tracked file.
+  - `now/` - `STATE.md` (where things stand - **start here**), `PLANS.md` (the board: every plan and its status), `PROGRESS.md` (log).
+  - `plans/` (active), `plans/done/`; `release/` - `RELEASING.md` (steps), `RELEASE_CHECKLIST.md` (manual rows),
+    `STORE-LISTINGS.md` (all store text), `sheets/`; `research/`, `business/`, `marketing/`, `ops/`, `design/`.
+  - `archive/` is closed history; don't read it unless you need why.
 
 ## Commands
 - **Gates: `node scripts/check.mjs`** (typecheck, lint, test, build) plus only the gates the change touches, named on the same line (e.g. `node scripts/check.mjs typecheck lint test build build:ext e2e:jira`). **`--full` only before a release** or when the owner asks (owner, 2026-12-02: full runs are too slow for everyday work). `npm run ext:firefox` is by hand, not a gate. One line per gate, full output only on failure. See the `gates` skill; don't run the npm scripts one by one.
@@ -47,8 +48,8 @@ Local-first bug-capture tool: MV3 browser extension + npm SDK + stdio MCP CLI. M
 ## Working style (saves tokens)
 - Doing launch work? Use the **`phase`** skill. Verifying anything? Use **`gates`**. Ending a change
   (build, run everything, update docs, report)? Use **`finish`**.
-- Before exploring, read `docs/launch/STATE.md`, then `docs/launch/CODEMAP.md` to find the code; don't re-investigate what they already answer.
+- Before exploring, read `docs-internal/now/STATE.md`, then `docs/dev/CODEMAP.md` to find the code; don't re-investigate what they already answer.
 - Use `rg`/grep with paths; read specific line ranges, not whole large files (`docs/api-reference.md`, `ARCHITECTURE.md` and the built bundle are big).
 - Make small diffs. Run only the tests related to the change, then the full suite once at the end of a phase.
-- At the end of each phase, rewrite `docs/launch/STATE.md` and add a <=5 line entry to `docs/launch/PROGRESS.md` (what changed, files, how verified, open issues).
+- At the end of each phase, rewrite `docs-internal/now/STATE.md` and add a <=5 line entry to `docs-internal/now/PROGRESS.md` (what changed, files, how verified, open issues).
 - Token budget: STATE.md stays under ~80 lines (current facts only — rewrite, never append; it is read every session). PROGRESS.md is append-only and never read whole (`tail` or grep it). When a new area gets busy, add it to CODEMAP.md instead of re-exploring it next session.

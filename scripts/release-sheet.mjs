@@ -1,4 +1,4 @@
-// Run: node scripts/release-sheet.mjs        (writes docs/release-sheets/<version>.md)
+// Run: node scripts/release-sheet.mjs        (writes docs-internal/release/sheets/<version>.md)
 //
 // One page per release with every field of every surface, in upload order,
 // ready to copy and paste: Chrome Web Store, Firefox Add-ons, npm (SDK + CLI),
@@ -7,7 +7,7 @@
 // Nothing is written by hand here. The sheet is assembled from the files that
 // already own each fact, so it cannot drift from them:
 //   package.json / manifest.json / packages/tracebug/*   versions, name, summary, permissions
-//   docs/STORE-LISTINGS.md                               all store text (found by its bold labels)
+//   docs-internal/release/STORE-LISTINGS.md                               all store text (found by its bold labels)
 //   CHANGELOG.md                                         the release's section
 //   git                                                  the previous tag, for "what changed"
 // Per release you edit two blocks in STORE-LISTINGS.md (Chrome "New in", Firefox
@@ -56,10 +56,10 @@ const addedOptHosts = prevOptHosts ? optHosts.filter((h) => !prevOptHosts.includ
 const firefoxPerms = perms.filter((p) => p !== "offscreen" && p !== "tabCapture");
 
 // ── Text from STORE-LISTINGS.md, located by its bold labels ──────────────
-const listings = read("docs/STORE-LISTINGS.md");
+const listings = read("docs-internal/release/STORE-LISTINGS.md");
 function blockAfter(label, from = 0) {
   const at = listings.indexOf(label, from);
-  if (at < 0) fail(`label not found in docs/STORE-LISTINGS.md: ${label}`);
+  if (at < 0) fail(`label not found in docs-internal/release/STORE-LISTINGS.md: ${label}`);
   const open = listings.indexOf("```", at);
   const bodyStart = listings.indexOf("\n", open) + 1;
   const close = listings.indexOf("\n```", bodyStart);
@@ -69,7 +69,7 @@ function blockAfter(label, from = 0) {
 // A "- **Label:** …" bullet together with its wrapped continuation lines, as one line.
 function bullet(prefix) {
   const at = listings.indexOf(prefix);
-  if (at < 0) fail(`bullet not found in docs/STORE-LISTINGS.md: ${prefix}`);
+  if (at < 0) fail(`bullet not found in docs-internal/release/STORE-LISTINGS.md: ${prefix}`);
   const blank = listings.indexOf("\n\n", at);
   const nextBullet = listings.indexOf("\n- ", at + 2);
   const stop = Math.min(blank < 0 ? Infinity : blank, nextBullet < 0 ? Infinity : nextBullet);
@@ -89,9 +89,11 @@ const hostRows = [...listings.matchAll(/^\| (`https:\/\/[^|]+) \| (.+) \|$/gm)].
 // A release-specific Chrome reviewer note: "**Chrome reviewer note for x.y.z**" followed by a fenced block.
 const chromeReviewerNote = listings.includes(`**Chrome reviewer note for ${V}**`) ? blockAfter(`**Chrome reviewer note for ${V}**`) : "";
 const captions = [...listings.matchAll(/^\| `(\d-[a-z-]+\.jpg)` \| (.+) \|$/gm)].map((m) => ({ file: m[1], caption: m[2] }));
-const newIn = chromeDescription.split("\n")[0];
-if (!newIn.startsWith(`New in ${V}`)) {
-  console.warn(`release-sheet: WARNING — the Chrome description starts "${newIn.slice(0, 40)}…", not "New in ${V}". Update docs/STORE-LISTINGS.md §2.`);
+// The description opens with a keyword sentence (store search, SEO audit 2026-12-03), then the "New in"
+// paragraph: look for it among the first paragraphs, not only on line 1.
+const firstParas = chromeDescription.split(/\n\s*\n/).slice(0, 3);
+if (!firstParas.some((p) => p.startsWith(`New in ${V}`))) {
+  console.warn(`release-sheet: WARNING — no "New in ${V}" paragraph near the top of the Chrome description. Update docs-internal/release/STORE-LISTINGS.md §2.`);
 }
 // The popup's "New in x.y.z" card for people who update (WHATS_NEW in popup.js). Missed in 1.14.0.
 if (!readFileSync(join(ROOT, "tracebug-extension/popup.js"), "utf8").includes(`"${V}": {`)) {
@@ -116,7 +118,7 @@ const sourceZip = `releases/tracebug-source-v${V}.zip`;
 // so changing the set there updates the sheet (a hard-coded list went stale when 1.12.0 added the audit slide).
 const shotLine = listings.slice(listings.indexOf("**Screenshots**"), listings.indexOf("**Promo tiles:**"));
 const chromeNames = [...shotLine.matchAll(/`([0-9]+-[a-z-]+)`/g)].map((m) => m[1]);
-if (!chromeNames.length) fail("no Chrome screenshot names after **Screenshots** in docs/STORE-LISTINGS.md");
+if (!chromeNames.length) fail("no Chrome screenshot names after **Screenshots** in docs-internal/release/STORE-LISTINGS.md");
 const chromeShots = chromeNames.map((n) => `assets/chrome-store/${n}.jpg`);
 const tiles = ["assets/banners/promo-tiles/small-440x280.jpg", "assets/banners/promo-tiles/marquee-1400x560.jpg"];
 
@@ -164,7 +166,7 @@ p("## 0. Before you upload", "",
   fence("bash", "node scripts/check.mjs --full"),
   fence("bash", "npm run zip:ext"),
   fence("bash", `git archive --format=zip -o ${sourceZip} HEAD`),
-  "3. Load `tracebug-extension/dist/chrome` unpacked (chrome://extensions) and run `npm run ext:firefox`. Do a capture → export → open the `.html`, plus the `docs/RELEASE_CHECKLIST.md` rows this release touches.",
+  "3. Load `tracebug-extension/dist/chrome` unpacked (chrome://extensions) and run `npm run ext:firefox`. Do a capture → export → open the `.html`, plus the `docs-internal/release/RELEASE_CHECKLIST.md` rows this release touches.",
   "4. Files:", "",
   "| File | Status |", "|---|---|",
   `| \`${chromeZip}\` | ${have(chromeZip)} |`,
@@ -193,7 +195,7 @@ p("## 1. Chrome Web Store", "",
 for (const perm of [...perms, ...optPerms]) {
   const isNew = addedPerms.includes(perm) || addedOptPerms.includes(perm);
   p(`\`${perm}\`${optPerms.includes(perm) ? " (optional)" : ""}${isNew ? " — **NEW in this release**" : ""}`,
-    fence("text", justifications[perm] || `MISSING — add a row for ${perm} to docs/STORE-LISTINGS.md`));
+    fence("text", justifications[perm] || `MISSING — add a row for ${perm} to docs-internal/release/STORE-LISTINGS.md`));
 }
 if (optionalHosts) p("Host permissions (optional):", fence("text", optionalHosts));
 for (const r of hostRows) {
@@ -285,14 +287,14 @@ p("## 7. After release", "",
   `- [ ] tracebug.dev shows ${V} and the SDK hashes match`,
   "- [ ] First-run path works in an empty folder:",
   fence("bash", `npx -y tracebug@${V} mcp --help`),
-  `- [ ] \`docs/launch/STATE.md\` says "${V} is live everywhere"; ≤5-line entry in \`docs/launch/PROGRESS.md\``,
+  `- [ ] \`docs-internal/now/STATE.md\` says "${V} is live everywhere"; ≤5-line entry in \`docs-internal/now/PROGRESS.md\``,
   "- [ ] Remove the \"New in\" paragraph from the Chrome description a few weeks later", "");
 
-const dir = join(ROOT, "docs", "release-sheets");
+const dir = join(ROOT, "docs-internal", "release", "sheets");
 mkdirSync(dir, { recursive: true });
 const file = join(dir, `${V}.md`);
 writeFileSync(file, out.join("\n").replace(/\n{3,}/g, "\n\n") + "\n", "utf8");
-console.log(`wrote docs/release-sheets/${V}.md (${out.length} lines)`);
+console.log(`wrote docs-internal/release/sheets/${V}.md (${out.length} lines)`);
 
 // ── Keep the newest KEEP sheets; delete older ones ─────────────────────────
 // One sheet per release, at most KEEP of them (user decision 2026-11-12): when
@@ -309,5 +311,5 @@ const byVersion = (a, b) => {
 const sheets = readdirSync(dir).filter((n) => /^\d+\.\d+\.\d+\.md$/.test(n)).sort(byVersion);
 for (const old of sheets.slice(0, Math.max(0, sheets.length - KEEP))) {
   unlinkSync(join(dir, old));
-  console.log(`removed docs/release-sheets/${old} (keeping the newest ${KEEP})`);
+  console.log(`removed docs-internal/release/sheets/${old} (keeping the newest ${KEEP})`);
 }

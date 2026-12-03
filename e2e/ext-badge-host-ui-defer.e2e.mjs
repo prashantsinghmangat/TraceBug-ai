@@ -2,7 +2,7 @@
 //
 // A real bug found by hand-testing: start a capture on a plain site, then
 // navigate the SAME tab to a site that runs its own TraceBug. injectSDK()
-// correctly defers (one interface per page — docs/launch/sdk-isolation-1.11.2.md)
+// correctly defers (one interface per page — docs-internal/plans/done/sdk-isolation-1.11.2.md)
 // but nothing on a deferred page ever pings tb:capture:status, so the stale
 // capture — and the red REC badge it drives — used to stick around forever.
 // The only other way a capture ends is the NEW page proactively reporting its

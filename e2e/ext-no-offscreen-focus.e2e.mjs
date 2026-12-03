@@ -1,6 +1,6 @@
 // Run: node e2e/ext-no-offscreen-focus.e2e.mjs   (needs `npm run build:ext` first)
 //
-// T-11 (docs/audit/tracebug-control-inventory.md / tracebug-product-ux-final-review.md):
+// T-11 (docs-internal/research/tracebug-control-inventory.md / tracebug-product-ux-final-review.md):
 // dashboard.ts's mountDashboard() creates an empty, off-screen panel container
 // (#tracebug-dashboard-panel, right: -480px) on every page by default, as a
 // side effect of mounting the compact-toolbar (the real, used in-page UI,

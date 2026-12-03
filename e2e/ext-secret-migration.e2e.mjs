@@ -94,7 +94,7 @@ async function launch(extDir) {
  * Inject exactly the pipeline background.js uses (file list from background.js:118-131).
  *
  * `sdkFile` defaults to the current build's isolated bundle (tracebug-sdk-ext.js,
- * window.__TraceBugExtension — see docs/launch/sdk-isolation-1.11.2.md). The
+ * window.__TraceBugExtension — see docs-internal/plans/done/sdk-isolation-1.11.2.md). The
  * OLD 1.10.1 build this script also loads predates that split and genuinely
  * only has tracebug-sdk.js under window.TraceBug/TraceBugSDK, so its one call
  * site below passes that filename explicitly rather than this picking wrong.

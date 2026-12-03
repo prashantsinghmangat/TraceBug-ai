@@ -63,12 +63,12 @@ describe('summarizeEvidence', () => {
     expect(s.dropped.join(' ')).toContain('response body of 1 failed request');
   });
 
-  it('flags a video that hit the 2-minute cutoff and a replay covering only the last page', () => {
+  it('flags a video that hit the 10-minute cutoff and a replay covering only the last page', () => {
     const s = summarizeEvidence(report({
-      video: { sizeBytes: 10, durationMs: 120_000, rrwebEvents: [{}] },
+      video: { sizeBytes: 10, durationMs: 600_000, rrwebEvents: [{}] },
     } as unknown as Partial<BugReport>, { events: [ev('click', '/cart', 1), ev('route_change', '/checkout', 2)] }));
     const dropped = s.dropped.join(' ');
-    expect(dropped).toContain('2 minutes');
+    expect(dropped).toContain('10 minutes');
     expect(dropped).toContain('replay covers only /checkout');
     expect(s.captured).toContain('DOM replay of /checkout');
   });

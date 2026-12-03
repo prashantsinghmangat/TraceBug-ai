@@ -19,6 +19,7 @@ import { MCP_SETUP } from "../exporters/agent-setup";
 import { issueTitle, issueBody, jiraIssueWiki } from "../integrations/tracker-client";
 import { buildReplayBlob } from "../exporters/html-replay";
 import { parseFixes, latestPerTicket, withFixNote } from "../agent-fixes";
+import { endReasonText, isEndReason } from "../recording-end";
 import { copyText } from "../agent-handoff";
 import {
   DETAIL_TABS, isDetailTab, offset, consoleRows, filterConsole, networkRows, filterNetwork, actionRows,
@@ -143,6 +144,7 @@ async function exportTicket(id: string, btn: HTMLButtonElement, filename?: strin
           ...(report.video || {}),
           url, dataUrl: undefined, mimeType: v.mimeType, durationMs: v.durationMs, sizeBytes: v.sizeBytes || blob.size,
           comments: report.video?.comments || [], startedAt: report.video?.startedAt || got.ticket.createdAt,
+          ...(isEndReason(v.endReason) ? { endReason: v.endReason } : {}),
         };
         name = (await exportSessionAsHtml(got.ticket, report, { includeVideo: true, filename })).filename;
       } finally {
@@ -625,6 +627,31 @@ function renderTab(): void {
   renderAgent(panel, d);
 }
 
+/**
+ * A MediaRecorder WebM has no length in its header, so the browser reports
+ * Infinity (a live-style progress bar) until it has scanned the file. Seek
+ * past the end to make it scan, then back to 0:00 — the ticket's player
+ * (quick-bug.ts) and the export do the same.
+ */
+function fixVideoLength(video: HTMLVideoElement, expectedS: number): void {
+  const check = () => {
+    const d = video.duration;
+    if (isFinite(d) && d > 0 && !(expectedS > 1 && d < expectedS - 1.5)) return;
+    let done = false;
+    const back = () => {
+      if (done) return;
+      done = true;
+      video.removeEventListener("seeked", back);
+      try { video.currentTime = 0; } catch { /* not seekable yet */ }
+    };
+    video.addEventListener("seeked", back);
+    setTimeout(back, 2500);
+    try { video.currentTime = 1e7; } catch { back(); }
+  };
+  if (video.readyState >= 1) check();
+  else video.addEventListener("loadedmetadata", check, { once: true });
+}
+
 function renderInfo(panel: HTMLElement, d: Detail): void {
   const { meta, ticket, report } = d;
   if (meta.video) {
@@ -633,7 +660,8 @@ function renderInfo(panel: HTMLElement, d: Detail): void {
     const note = h("p", { class: "muted", "data-home": "video-note", text: "Loading the recording…" });
     const secs = Math.round((v.durationMs || 0) / 1000);
     const len = secs ? ` · ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : "";
-    panel.appendChild(section(`Recording (${formatSize(v.sizeBytes) || "video"}${len})`, player, note));
+    const ended = isEndReason(v.endReason) ? h("p", { class: "muted", "data-home": "video-ended", text: endReasonText(v.endReason) }) : null;
+    panel.appendChild(section(`Recording (${formatSize(v.sizeBytes) || "video"}${len})`, player, note, ended));
     void (async () => {
       const blob = _videoUrl && player.dataset.src === _videoUrl ? null : await loadTicketVideo(d.id, v);
       if (!player.isConnected) return;
@@ -643,6 +671,7 @@ function renderInfo(panel: HTMLElement, d: Detail): void {
       player.src = _videoUrl;
       player.dataset.src = _videoUrl;
       note.remove();
+      fixVideoLength(player as HTMLVideoElement, (v.durationMs || 0) / 1000);
     })();
   }
   const errorText = ticket.errorSummary || ticket.errorMessage || "";

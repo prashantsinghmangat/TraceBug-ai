@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "TraceBug: Bug Report Recorder & Replay",
+  "name": "TraceBug: Bug Reporting & Screen Recorder",
   "short_name": "TraceBug",
   "version": "2.0.0",
-  "description": "Record a browser bug: replay, console and network in one offline file your AI agent (Claude Code, Cursor) can fix. Free, no upload.",
+  "description": "Bug reports with screen recording, console and network logs. File GitHub, Jira or Linear issues, or let your AI agent fix it. Free.",
   "author": "Prashant Singh Mangat",
   "homepage_url": "https://tracebug.dev",
   "permissions": [

@@ -918,6 +918,24 @@ try {
   await sleep(400);
   const cl2 = await checklist(home);
   check("sharing ticks Share TraceBug", cl2.done.includes("share") && cl2.progress === "5 of 6 done", JSON.stringify(cl2));
+  // Collapsible like Jam's: the header names the next step and the progress; the chevron hides the list.
+  const head = () => home.evaluate(() => ({
+    expanded: document.querySelector('[data-action="toggle-checklist"]')?.getAttribute("aria-expanded"),
+    next: document.querySelector("#checklist .check-next")?.textContent || "",
+    bodyHidden: !!document.getElementById("checklistBody")?.hidden,
+  }));
+  const h1 = await head();
+  check("the checklist header names the next step, open by default", h1.expanded === "true" && h1.next === "Connect GitHub" && !h1.bodyHidden, JSON.stringify(h1));
+  await home.click('[data-action="toggle-checklist"]');
+  const h2 = await head();
+  check("…the chevron collapses it to the header (progress still shown)", h2.expanded === "false" && h2.bodyHidden &&
+    (await checklist(home)).progress === "5 of 6 done", JSON.stringify(h2));
+  await home.reload({ waitUntil: "load" });
+  await home.waitForSelector('[data-action="toggle-checklist"]', { timeout: 5000 }).catch(() => {});
+  await sleep(400);
+  check("…and stays collapsed after a reload", (await head()).expanded === "false");
+  await home.click('[data-action="toggle-checklist"]');
+  check("…and opens again", (await head()).expanded === "true");
   await home.click('[data-action="dismiss-checklist"]');
   await sleep(300);
   await home.reload({ waitUntil: "load" });
@@ -934,7 +952,7 @@ try {
     current: document.querySelector('.nav-item[aria-current="page"]')?.dataset.section,
   }));
   check("Settings shows Home's sections in its sidebar",
-    setNav.home.join() === "home.html,home.html#audits,home.html#connections,home.html#usage,home.html#account" && setNav.current === "integrations", JSON.stringify(setNav));
+    setNav.home.join() === "home.html,home.html#audits,home.html#connections,home.html#usage,home.html#account,home.html#share,home.html#help" && setNav.current === "integrations", JSON.stringify(setNav));
   check("Settings no longer has its own Account section", !setNav.account);
   await set.goto(`chrome-extension://${extId}/options.html#account`, { waitUntil: "load" });
   await set.waitForURL(/home\.html#account$/, { timeout: 5000 }).catch(() => {});

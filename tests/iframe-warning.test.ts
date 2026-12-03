@@ -1,6 +1,6 @@
 // An app whose real UI is in an iframe produces a near-empty ticket: the
 // collectors are injected into the top frame only, so clicks, typing, console
-// and network inside the frame are invisible (docs/audit/
+// and network inside the frame are invisible (docs-internal/research/
 // capture-architecture.md §2.2). That stays true in 1.11.x on purpose —
 // `allFrames: true` would put input capture inside Stripe and Auth0 frames and
 // record card numbers.

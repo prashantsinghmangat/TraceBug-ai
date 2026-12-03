@@ -8,7 +8,7 @@
 // for video, and 1.11.2 restores screen recording in the extension
 // (VIDEO_ENABLED_IN_EXTENSION in src/video-recorder.ts) — so unlike 1.11/1.11.1,
 // that stored true must now actually produce a recording, not be silently
-// ignored. See docs/launch/video-1.11.1.md ("Flipping the switch") and
+// ignored. See docs-internal/plans/done/video-1.11.1.md ("Flipping the switch") and
 // tests/video-enabled-1-11-2.test.ts for the unit-level pins.
 //
 // That is the guarantee unit tests cannot make. They assert source text and a
@@ -161,7 +161,7 @@ try {
   // The mic button renders for a video recording. It stays disabled here only
   // because withMic was false in this call — `hasMicrophoneTrack()` now
   // mirrors the offscreen document's real micIncluded state (1.11.3, Bug 4 in
-  // docs/launch/video-1.11.1.md), not a hardcoded page-side `_stream` check.
+  // docs-internal/plans/done/video-1.11.1.md), not a hardcoded page-side `_stream` check.
   check("a mic button renders in the HUD for a video recording", state.micBtn);
 
   const offscreenCount = await sw.evaluate(async () => {
@@ -225,7 +225,7 @@ try {
   check("the failed request is there",
     (report?.networkStatuses || []).includes(500), JSON.stringify(report?.networkStatuses));
   check("the click is there", (report?.actions || 0) > 0, String(report?.actions));
-  // This is the regression Bug 1 (docs/launch/video-1.11.1.md) describes: a
+  // This is the regression Bug 1 (docs-internal/plans/done/video-1.11.1.md) describes: a
   // ticket that opens with "Video started…stopped" in the timeline but no
   // actual video bytes. Re-verified in a real browser before this file was
   // rewritten — see e2e/ext-video-recording.e2e.mjs for the dedicated,

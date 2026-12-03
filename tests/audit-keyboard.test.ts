@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { detectKeyboardFindings } from '../src/audit/detectors/keyboard';
 import { AUDIT_SCANS, isAuditScan } from '../src/audit/types';
 
-// Accessibility Audit keyboard pass (docs/audit-quality/implementation-plan.md §4a).
+// Accessibility Audit keyboard pass (docs-internal/research/site-audit-quality-plan.md §4a).
 // jsdom has no layout, so element boxes are stubbed: 40×20 unless the element
 // carries data-zero.
 

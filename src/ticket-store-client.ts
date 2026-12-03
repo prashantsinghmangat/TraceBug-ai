@@ -37,7 +37,7 @@ export interface TicketMeta {
   issue?: { url: string; ref: string; at: number; tracker?: "jira" | "linear" };
   /** The screen recording saved with the ticket (owner, 2026-12-01). Set by the
    *  worker only once every piece is stored. */
-  video?: { mimeType: string; sizeBytes: number; durationMs: number; pieces: number; at: number };
+  video?: { mimeType: string; sizeBytes: number; durationMs: number; pieces: number; at: number; endReason?: string };
   /** Workflow status set from Home; absent = open. */
   status?: "open" | "in_progress" | "dev_done" | "qa_ready" | "uat_ready" | "closed";
   statusAt?: number;
@@ -118,7 +118,7 @@ export const VIDEO_PIECE_BYTES = 6 * 1024 * 1024;
 /** Above this, Save offers to trim first. Never a limit. */
 export const LARGE_VIDEO_BYTES = 50 * 1024 * 1024;
 
-export interface VideoSource { blob?: Blob; dataUrl?: string; mimeType: string; sizeBytes: number; durationMs: number }
+export interface VideoSource { blob?: Blob; dataUrl?: string; mimeType: string; sizeBytes: number; durationMs: number; endReason?: string }
 
 function blobPieceBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -161,6 +161,8 @@ export async function saveTicketVideo(
     last = await call<{ done?: boolean; meta?: TicketMeta }>("tb:tickets:video-put", {
       id, i, total: pieces.total, data, mimeType: src.mimeType || "video/webm",
       sizeBytes: src.sizeBytes, durationMs: src.durationMs,
+      // Why it stopped by itself (recording-end.ts), kept for Home's export.
+      ...(src.endReason ? { endReason: src.endReason } : {}),
     });
     if (!last.ok) return last;
     onProgress?.((i + 1) / pieces.total);

@@ -13,7 +13,7 @@ by the page.
 
 The thing being captured is a **tab**. A tab spans origins, navigations and
 frames. That mismatch is not a collection of bugs; it is one decision
-surfacing repeatedly, and `docs/audit/capture-architecture.md` measured each
+surfacing repeatedly, and `docs-internal/research/capture-architecture.md` measured each
 one in a real browser:
 
 - **Cross-origin navigation killed a capture in silence** (§2.1). The HUD

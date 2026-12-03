@@ -2,11 +2,11 @@
 
 <p align="center">
   <strong>Capture the bug. Let AI fix it.</strong><br>
-  Local-first, zero backend. One <code>.html</code> file — full replay, console
-  errors, network requests, repro timeline — that your AI coding agent reads over
-  MCP and fixes. Opens offline for humans too.<br>
-  <b>New in 1.14:</b> file it straight to GitHub as an issue, in two clicks
-  (<a href="https://youtu.be/B4Ib8q1H8m0">90-second demo</a>).
+  A free, open-source bug reporting tool for Chrome, Firefox and Edge. Screen recording, replay, console
+  errors, network requests and repro steps in one local <code>.html</code> file: file it as a GitHub, Jira
+  or Linear issue, or let your AI coding agent (Claude Code, Cursor, Windsurf, VS Code, Codex) read it over
+  MCP and fix it. Local-first, zero backend.<br>
+  GitHub issues in two clicks (<a href="https://youtu.be/B4Ib8q1H8m0">90-second demo</a>).
 </p>
 
 <p align="center">
