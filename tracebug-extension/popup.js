@@ -278,9 +278,11 @@ applyTheme(loadTheme());
 // ── Init ────────────────────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", async () => {
   // Theme button
+  // The header button left in the 2026-12-03 compact pass (Settings has the
+  // same choice); kept working if a layout brings it back.
   const themeBtn = document.getElementById("themeToggle");
-  themeBtn.innerHTML = themeIcon(loadTheme());
-  themeBtn.addEventListener("click", () => {
+  if (themeBtn) themeBtn.innerHTML = themeIcon(loadTheme());
+  themeBtn?.addEventListener("click", () => {
     const cur = loadTheme();
     const next = cur === "auto" ? "light" : cur === "light" ? "dark" : "auto";
     saveTheme(next);
@@ -750,11 +752,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     const optsBody = document.getElementById("recordOptsBody");
     if (optsBody) optsBody.style.display = on ? "" : "none";
     // Tab is never pre-disabled here — see the click handler below for why.
+    // A short tag on the button's row; the full sentence is its tooltip.
     const sub = document.getElementById("ctaSub");
     if (sub) {
-      sub.textContent = on
-        ? (surfaceMode === "tab" ? "Records this tab · stop when done" : "Records a window or screen · stop when done")
-        : "Console, network & replay · stop when done";
+      sub.textContent = on ? (surfaceMode === "tab" ? "Video · tab" : "Video · screen") : "Events";
+    }
+    const ctaBtn = document.getElementById("btnCaptureBug");
+    if (ctaBtn && !ctaBtn.disabled) {
+      ctaBtn.title = on
+        ? (surfaceMode === "tab" ? "Records this tab with video, console, network and actions. Stop when done." : "Records a window or screen with video, console, network and actions. Stop when done.")
+        : "Captures console, network, actions and a replay, with no video. Stop when done.";
     }
     // Both icons are in popup.html; show one. No innerHTML — see the comment
     // on the markup.
@@ -860,8 +867,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // no separate expand-to-see-settings step just to answer that question.
   function renderShotSummary() {
     const modeLabel = shotMode === "crop" ? "Crop" : "Visible";
-    const delayLabel = shotDelaySec > 0 ? `in ${shotDelaySec}s` : "Instantly";
-    if (shotCardSub) shotCardSub.textContent = `${modeLabel}, ${delayLabel}`;
+    if (shotCardSub) shotCardSub.textContent = shotDelaySec > 0 ? `${modeLabel} · ${shotDelaySec}s` : modeLabel;
   }
   function renderShotButtons() {
     shotModeBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === shotMode)));
@@ -1036,7 +1042,8 @@ function applyCapturingUI() {
   const stopBtn = document.getElementById("btnStopCapture");
   if (btn) btn.disabled = true;
   if (title) title.textContent = "Capturing…";
-  if (sub) sub.textContent = "Already running on this tab";
+  if (sub) sub.textContent = "Running";
+  if (btn) btn.title = "A capture is already running on this tab";
   if (stopBtn) stopBtn.style.display = "flex";
 }
 
@@ -1057,6 +1064,14 @@ function updateHint(isLoaded) {
     : `${base} No capture shortcut is set.`;
 
   dot.classList.toggle("active", !!isLoaded);
+
+  // Compact pass (2026-12-03): the box shows only when it says something the
+  // buttons don't — TraceBug is loaded here, or no shortcut is set. The
+  // shortcut tip otherwise rides on the Screenshot button's tooltip.
+  const box = document.getElementById("hint");
+  if (box) box.style.display = isLoaded || !boundShortcut ? "" : "none";
+  const shotBtn = document.getElementById("btnScreenshot");
+  if (shotBtn && boundShortcut) shotBtn.title = `Screenshot this tab. Shortcut: ${boundShortcut} (screenshots this tab and opens a bug ticket)`;
 
   const link = document.getElementById("hintShortcut");
   if (!link) return;

@@ -35,7 +35,7 @@ button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 /* ── Header ─────────────────────────────────────────── */
 .hd {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 16px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border);
 }
 .hd-logo { display: flex; align-items: center; gap: 8px; text-decoration: none; color: inherit; cursor: pointer; border-radius: var(--radius); }
@@ -43,7 +43,7 @@ button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .hd-logo:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .hd-name { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
 .hd-theme {
-  width: 30px; height: 30px;
+  width: 28px; height: 28px;
   background: transparent;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -85,7 +85,7 @@ button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .acct-note { margin: 4px 0 0; padding: 8px 10px 4px; border-top: 1px solid var(--border); font-size: 10.5px; line-height: 1.45; color: var(--text-3); }
 
 /* ── Main ───────────────────────────────────────────── */
-.main { padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 12px; }
+.main { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 
 /* .site-label/.site-host/.site-path removed (2026-10-27) along with the
    markup that used them — see popup.html/popup.js for why. */
@@ -103,25 +103,26 @@ button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   background: var(--bg-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  margin-bottom: 8px;
   box-shadow: var(--shadow-sm);
 }
 .action-card-main {
-  flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0;
-  padding: 12px 14px;
+  flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0;
+  padding: 9px 12px;
   background: none; border: none; color: var(--text); text-align: left;
   transition: background 0.15s;
 }
 .action-card-main:hover { background: var(--bg-3); }
 .action-card-main:disabled { opacity: 0.5; cursor: not-allowed; }
 .action-card-icon { display: inline-flex; flex-shrink: 0; color: var(--muted); }
-.action-card-icon svg { width: 20px; height: 20px; }
-.action-card-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.action-card-icon svg { width: 18px; height: 18px; }
+/* Compact pass (2026-12-03): title and a short tag on one row; the full
+   description is the button's tooltip. */
+.action-card-text { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; }
 .action-card-title { font-size: 13px; font-weight: 700; letter-spacing: -0.01em; }
-.action-card-sub { font-size: 11px; color: var(--text-3); font-weight: 500; }
+.action-card-sub { margin-left: auto; font-size: 11px; color: var(--text-3); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .action-card-chev {
   display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-  width: 38px;
+  width: 32px;
   background: none; border: none; border-left: 1px solid var(--border);
   color: var(--text-2); cursor: pointer;
 }
@@ -135,9 +136,9 @@ button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .action-card-chev[aria-expanded="true"] svg { transform: rotate(180deg); }
 .action-card-body {
   display: flex; flex-direction: column; gap: 10px;
-  /* -20px = .main's 12px flex gap + the card's 8px bottom margin, so the
-     panel sits flush under its card (with -8px it floated 12px below). */
-  padding: 12px 14px; margin: -20px 0 8px;
+  /* -7px = .main's 6px flex gap + the card's 1px border, so the panel sits
+     flush under its card. */
+  padding: 10px 12px; margin: -7px 0 0;
   background: var(--bg-2);
   border: 1px solid var(--border); border-top: 1px dashed var(--border-hover);
   border-radius: 0 0 var(--radius-md) var(--radius-md);
@@ -254,13 +255,13 @@ button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
    now holds only Tickets + Inspect. */
 .dock.dock-2 { grid-template-columns: repeat(2, 1fr); }
 .dock-btn {
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
-  padding: 10px 6px 9px;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 8px 6px;
   background: var(--bg-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--text);
-  font-size: 11px; font-weight: 600;
+  font-size: 12px; font-weight: 600;
   transition: all 0.15s;
 }
 .dock-btn:hover { background: var(--bg-3); border-color: var(--border-hover); }
@@ -269,15 +270,15 @@ button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .dock-label { letter-spacing: -0.005em; }
 /* Site Audit — the headline card (first, larger, accent-tinted). */
 .action-card-hero { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, var(--bg-2)); }
-.action-card-hero .action-card-main { padding: 16px 14px; gap: 14px; }
-.action-card-hero .action-card-icon { color: var(--accent); width: 38px; height: 38px; align-items: center; justify-content: center; border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
-.action-card-hero .action-card-icon svg { width: 22px; height: 22px; }
-.action-card-hero .action-card-title { font-size: 15px; }
+.action-card-hero .action-card-main { padding: 9px 12px; gap: 10px; }
+.action-card-hero .action-card-icon { color: var(--accent); width: 26px; height: 26px; align-items: center; justify-content: center; border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.action-card-hero .action-card-icon svg { width: 16px; height: 16px; }
+.action-card-hero .action-card-title { font-size: 14px; }
 .action-card-hero .action-card-sub { font-size: 11.5px; color: var(--text-2); }
 /* Hover and open states stay in the card's accent tint (a neutral grey block
    looked like a separate, disabled control on the pink card). */
 .action-card-hero .action-card-main:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.action-card-hero .action-card-chev { width: 44px; color: var(--accent); border-left-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
+.action-card-hero .action-card-chev { width: 36px; color: var(--accent); border-left-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
 .action-card-hero .action-card-chev:hover,
 .action-card-hero .action-card-chev[aria-expanded="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .action-card-hero .action-card-chev svg { width: 16px; height: 16px; }
@@ -447,14 +448,16 @@ button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 /* ── Footer ─────────────────────────────────────────── */
 .ft {
-  display: flex; align-items: center; justify-content: center; gap: 10px;
-  padding: 10px 16px;
+  display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap;
+  padding: 6px 12px;
   border-top: 1px solid var(--border);
   background: var(--bg-2);
   font-size: 11px;
 }
-.ft a { color: var(--text-2); text-decoration: none; font-weight: 500; transition: color 0.15s; }
-.ft a:hover { color: var(--accent); }
+.ft a { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--radius); color: var(--text-3); text-decoration: none; transition: color 0.15s, background 0.15s; }
+.ft a:hover { color: var(--accent); background: var(--bg-3); }
+.ft a:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ft a svg { width: 15px; height: 15px; }
 .ft-sep { color: var(--text-3); }
 
 /* ── "What's new" card (Phase 4 Step D) ──────────────

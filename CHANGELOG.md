@@ -109,6 +109,14 @@ All notable changes to TraceBug are documented here.
   boxes (`left: 40px = 16px padding (.profile) + 24px padding (.card)`) and an element cut off by an
   `overflow: hidden` ancestor. They travel with the element into the ticket, the issue, the export and MCP.
 
+### Changed (popup)
+
+- **A smaller popup.** Each action is one slim row with a short tag (Capture bug · Events or Video · tab,
+  Screenshot · Visible or Crop · 3s); the longer description is the button's tooltip. Tickets and Inspect sit side
+  by side. The footer is a row of icons, which also fixes the popup's right edge being cut off (seven text links
+  were wider than the popup). The theme button moved to Settings, and the tip box shows only when TraceBug is
+  loaded on the tab or no shortcut is set; the shortcut tip is now on the Screenshot button's tooltip.
+
 ### Changed (Site Audit and AI agents)
 
 - **Open the AI agent's app.** Open in Claude (Site Audit), the ticket's AI prompt and Home's new **Send to agent**
