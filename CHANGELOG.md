@@ -10,6 +10,23 @@ All notable changes to TraceBug are documented here.
 
 ### Added
 
+- **Screenshots are tied to the step they show.** A screenshot from the recording bar (or the toolbar while
+  tracking) is named after your last action, such as `02_click_Pay.png`, and the repro steps in the ticket, the
+  export, GitHub and Jira issues and the AI prompt end that step with "→ screenshot 02_click_Pay.png". An
+  **Events only** capture with screenshots now gives an agent each step and the picture of what it led to. MCP
+  `get_bug_report` lists each screenshot's file and its `get_screenshot` index.
+- **Record & Replay: checks that say what the page should show.** While you capture, press **Check** on the
+  recording bar, click an element, and pick what it should do: its text contains or is exactly a value, a field's
+  value is a value, or it is visible. The Playwright test made from the ticket (**More ▾ → Download failing test**,
+  the export, and `get_playwright_test`) now asserts each check at the moment you made it, so it also fails on a
+  silent bug such as a wrong total, not only when an error is thrown. The ticket's Actions tab lists your checks,
+  lets you remove one, and has **+ Add a check** for after the capture has stopped. The test labels its two parts,
+  "Original bug is gone" and "Expected behaviour", and its header says how many checks it has (with none, it says
+  green only proves the error is gone). It warns when the replayed flow pays, deletes or sends, and flags CSS-only
+  locators. Password and secret fields only allow "is visible": their value is never copied into a test.
+  SDK: `TraceBug.addCheck(target, kind, expected?)`. MCP: `get_playwright_test` returns `expectedChecks`,
+  `whatGreenProves` and rules for the agent (never weaken an assertion to get green, never invent an expected
+  value), and the new **`verify_with_test`** prompt runs the loop: save the test, run it red, fix, run it green.
 - **Send to Jira** (extension; Jira Cloud and Data Center). Connect Jira in Settings → Integrations with your site,
   your Atlassian account email and an API token (Data Center: your site and a personal access token). TraceBug checks
   the token against your site before saving it, and your browser asks once to let TraceBug reach that one site; no

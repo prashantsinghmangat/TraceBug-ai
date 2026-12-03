@@ -3,6 +3,7 @@
 // Analyzes the event timeline and produces human-readable steps.
 
 import { TraceBugEvent } from "./types";
+import { describeCheck } from "./checks";
 import { isNoiseRequest } from "./url-hygiene";
 import { isFailedRequest } from "./request-status";
 
@@ -13,7 +14,7 @@ export interface ReproResult {
 
 const TYPING_BOUNDARY = new Set([
   "click", "input", "select_change", "form_submit", "route_change",
-  "error", "unhandled_rejection", "console_error",
+  "error", "unhandled_rejection", "console_error", "assertion",
 ]);
 
 /**
@@ -51,9 +52,15 @@ export function generateReproSteps(
   errorStack?: string,
   // false when errorMessage is only a stand-in ("Issue reported by tester").
   hadError = !!errorMessage,
+  options: { screenshots?: ReadonlyArray<{ timestamp: number; filename: string }> } = {},
 ): ReproResult {
   const steps: string[] = [];
   let stepNum = 1;
+  // When each step happened (the event that wrote it), so a screenshot can be
+  // listed under the step it followed. Filled lazily at the top of the next
+  // iteration, which also covers a `continue` inside the switch.
+  const stepTs: number[] = [];
+  let prevTs = 0;
 
   // Track state for smarter descriptions
   // Track last step text to avoid duplicates
@@ -62,6 +69,8 @@ export function generateReproSteps(
   const typed = new Map<string, string>();
 
   for (const event of collapseTyping(events)) {
+    while (stepTs.length < steps.length) stepTs.push(prevTs);
+    prevTs = event.timestamp;
     switch (event.type) {
       case "route_change": {
         const to = event.data.to || event.page;
@@ -151,6 +160,13 @@ export function generateReproSteps(
         break;
       }
 
+      case "assertion": {
+        // The tester's expected result at this point: what "fixed" looks like.
+        steps.push(`${stepNum++}. Expected: ${describeCheck(event.data)}`);
+        lastStepText = "";
+        break;
+      }
+
       case "console_error": {
         const msg = event.data.error?.message || "";
         // Only include if it looks like a real error, skip React dev warnings etc.
@@ -165,6 +181,9 @@ export function generateReproSteps(
       }
     }
   }
+
+  while (stepTs.length < steps.length) stepTs.push(prevTs);
+  linkScreenshots(steps, stepTs, options.screenshots);
 
   // If no steps were generated, add a generic one — "before the error" only
   // when there was one (U6).
@@ -182,6 +201,30 @@ export function generateReproSteps(
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+
+/** Name each screenshot on the step it followed: the last step at or before
+ *  the moment it was taken ("4. Click Pay → screenshot 02_click_Pay.png").
+ *  A shot taken before the first step goes on step 1 as "before". An agent
+ *  reading the steps then knows which image shows which moment. */
+function linkScreenshots(
+  steps: string[],
+  stepTs: number[],
+  shots: ReadonlyArray<{ timestamp: number; filename: string }> | undefined,
+): void {
+  if (!shots?.length || !steps.length) return;
+  const after = new Map<number, string[]>();
+  const before: string[] = [];
+  for (const s of [...shots].sort((a, b) => a.timestamp - b.timestamp)) {
+    if (!s.filename) continue;
+    let idx = -1;
+    for (let i = 0; i < stepTs.length; i++) if (stepTs[i] <= s.timestamp) idx = i;
+    if (idx < 0) before.push(s.filename);
+    else after.set(idx, [...(after.get(idx) || []), s.filename]);
+  }
+  const label = (names: string[]) => `screenshot${names.length > 1 ? "s" : ""} ${names.join(", ")}`;
+  if (before.length) steps[0] += ` (${label(before)} taken before this step)`;
+  for (const [i, names] of after) steps[i] += ` → ${label(names)}`;
+}
 
 /** The element-summary fields captured by the click collector that this
  *  helper reads. Payloads come off `event.data`, so everything is optional. */

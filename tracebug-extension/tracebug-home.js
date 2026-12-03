@@ -906,6 +906,29 @@ var TraceBugHome = (() => {
     return parts.join(" \u2014 ");
   }
 
+  // src/checks.ts
+  function oneLine(s, max) {
+    return (s || "").replace(/\s+/g, " ").trim().slice(0, max);
+  }
+  function describeCheck(data) {
+    const check = (data == null ? void 0 : data.check) || {};
+    const el = (data == null ? void 0 : data.element) || {};
+    const target = `"${oneLine(String(el.label || el.text || el.tag || "element"), 50)}"`;
+    const v = check.expected ? ` "${oneLine(check.expected, 60)}"` : "";
+    switch (check.kind) {
+      case "contains":
+        return `${target} text contains${v}`;
+      case "text":
+        return `${target} text is${v}`;
+      case "value":
+        return `${target} value is${v}`;
+      case "visible":
+        return `${target} is visible`;
+      default:
+        return `${target} checked`;
+    }
+  }
+
   // src/request-status.ts
   function statusOf(r) {
     return typeof r.status === "number" ? r.status : typeof r.statusCode === "number" ? r.statusCode : 0;
@@ -935,7 +958,8 @@ var TraceBugHome = (() => {
     "route_change",
     "error",
     "unhandled_rejection",
-    "console_error"
+    "console_error",
+    "assertion"
   ]);
   function collapseTyping(events) {
     const fieldOf = (e) => {
@@ -954,13 +978,17 @@ var TraceBugHome = (() => {
       return true;
     });
   }
-  function generateReproSteps(events, errorMessage, errorStack, hadError = !!errorMessage) {
+  function generateReproSteps(events, errorMessage, errorStack, hadError = !!errorMessage, options = {}) {
     var _a, _b;
     const steps = [];
     let stepNum = 1;
+    const stepTs = [];
+    let prevTs = 0;
     let lastStepText = "";
     const typed = /* @__PURE__ */ new Map();
     for (const event of collapseTyping(events)) {
+      while (stepTs.length < steps.length) stepTs.push(prevTs);
+      prevTs = event.timestamp;
       switch (event.type) {
         case "route_change": {
           const to = event.data.to || event.page;
@@ -1031,6 +1059,11 @@ var TraceBugHome = (() => {
           }
           break;
         }
+        case "assertion": {
+          steps.push(`${stepNum++}. Expected: ${describeCheck(event.data)}`);
+          lastStepText = "";
+          break;
+        }
         case "console_error": {
           const msg = ((_b = event.data.error) == null ? void 0 : _b.message) || "";
           if (msg.length > 0 && !msg.includes("Warning:") && !msg.includes("DevTools")) {
@@ -1044,6 +1077,8 @@ var TraceBugHome = (() => {
         }
       }
     }
+    while (stepTs.length < steps.length) stepTs.push(prevTs);
+    linkScreenshots(steps, stepTs, options.screenshots);
     if (steps.length === 0) {
       steps.push(hadError ? "1. (No user interactions recorded before the error)" : "1. (No user interactions recorded)");
     }
@@ -1052,6 +1087,21 @@ var TraceBugHome = (() => {
       reproSteps: steps.join("\n"),
       errorSummary: summary
     };
+  }
+  function linkScreenshots(steps, stepTs, shots) {
+    if (!(shots == null ? void 0 : shots.length) || !steps.length) return;
+    const after = /* @__PURE__ */ new Map();
+    const before = [];
+    for (const s of [...shots].sort((a, b) => a.timestamp - b.timestamp)) {
+      if (!s.filename) continue;
+      let idx = -1;
+      for (let i = 0; i < stepTs.length; i++) if (stepTs[i] <= s.timestamp) idx = i;
+      if (idx < 0) before.push(s.filename);
+      else after.set(idx, [...after.get(idx) || [], s.filename]);
+    }
+    const label = (names) => `screenshot${names.length > 1 ? "s" : ""} ${names.join(", ")}`;
+    if (before.length) steps[0] += ` (${label(before)} taken before this step)`;
+    for (const [i, names] of after) steps[i] += ` \u2192 ${label(names)}`;
   }
   function describeElement(el) {
     if (!el) return "an element";
@@ -1453,6 +1503,8 @@ var TraceBugHome = (() => {
         return `\u2139 ${(((_l = ev.data.error) == null ? void 0 : _l.message) || "").slice(0, 80)}`;
       case "console_log":
         return (((_m = ev.data.error) == null ? void 0 : _m.message) || "").slice(0, 80);
+      case "assertion":
+        return `\u2713 Check: ${describeCheck(ev.data)}`;
       case "mark": {
         const label = ((_n = ev.data) == null ? void 0 : _n.label) || "mark";
         const payload = (_o = ev.data) == null ? void 0 : _o.payload;
@@ -1807,7 +1859,7 @@ var TraceBugHome = (() => {
     return map;
   }
   function buildActionChips(events) {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     if (!events || events.length === 0) return [];
     const frustration = detectFrustration(events);
     const offset2 = events.length > MAX_CHIPS ? events.length - MAX_CHIPS : 0;
@@ -1913,8 +1965,23 @@ var TraceBugHome = (() => {
         // to have. The Actions tab is now ONLY the user's step-by-step story:
         // what they clicked, typed, selected, submitted, and where they
         // navigated. Errors live in Console; requests live in Network.
+        case "assertion": {
+          const el = ((_g = e.data) == null ? void 0 : _g.element) || {};
+          const check = ((_h = e.data) == null ? void 0 : _h.check) || {};
+          const kindLabel = { contains: "text contains", text: "text is", value: "value is", visible: "is visible" };
+          const what = kindLabel[String(check.kind)] || "checked";
+          chips.push({
+            verb: "Check",
+            kind: "check",
+            target: truncate2(String(el.label || el.text || el.tag || "element"), 50),
+            detail: check.expected ? `${what} "${truncate2(String(check.expected), MAX_DETAIL_LEN - what.length - 3)}"` : what,
+            eventId: e.id,
+            timestamp: e.timestamp
+          });
+          break;
+        }
         case "mark": {
-          const label = String(((_g = e.data) == null ? void 0 : _g.label) || "Mark");
+          const label = String(((_i = e.data) == null ? void 0 : _i.label) || "Mark");
           chips.push({
             verb: "Mark",
             kind: "mark",
@@ -2038,7 +2105,13 @@ var TraceBugHome = (() => {
     let steps = "";
     if (events.length > 0) {
       const errorMsg = session.errorMessage || "Issue reported by tester";
-      const result = generateReproSteps(events, errorMsg, session.errorStack || void 0, !!session.errorMessage);
+      const result = generateReproSteps(
+        events,
+        errorMsg,
+        session.errorStack || void 0,
+        !!session.errorMessage,
+        { screenshots: _ssForAnchor }
+      );
       steps = result.reproSteps;
     }
     if (!steps) steps = session.reproSteps || "";
@@ -4937,6 +5010,56 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     if (text) return `page.getByText(${q(text)}, { exact: false }).first()`;
     return null;
   }
+  function checkLocatorFor(el) {
+    if (el.testId) return { loc: `page.getByTestId(${q(el.testId)})`, cssOnly: false };
+    if (el.id) return { loc: `page.locator(${q("#" + el.id)})`, cssOnly: false };
+    if (el.ariaLabel) return { loc: `page.getByLabel(${q(clean(el.ariaLabel))})`, cssOnly: false };
+    if (el.name && /^(input|textarea|select)$/.test(el.tag || "")) {
+      return { loc: `page.locator(${q(`[name="${el.name}"]`)}).first()`, cssOnly: false };
+    }
+    if (el.selector) return { loc: `page.locator(${q(el.selector)}).first()`, cssOnly: true };
+    const loc = locatorFor(el);
+    return loc ? { loc, cssOnly: false } : null;
+  }
+  var DESTRUCTIVE_RE = /\b(pay|purchase|buy|place order|checkout|delete|remove|send|transfer|submit order|unsubscribe|cancel subscription)\b/i;
+  function checkLines(data) {
+    var _a;
+    const check = (data == null ? void 0 : data.check) || {};
+    const el = (data == null ? void 0 : data.element) || {};
+    const found = checkLocatorFor(el);
+    if (!found) return null;
+    const label = clean(el.label || el.text || el.tag || "element").slice(0, 50);
+    const v = (_a = check.expected) != null ? _a : "";
+    let assertion;
+    let should;
+    switch (check.kind) {
+      case "contains":
+        if (!v) return null;
+        assertion = `toContainText(${q(v)})`;
+        should = `text should contain "${v}"`;
+        break;
+      case "text":
+        if (!v) return null;
+        assertion = `toHaveText(${q(v)})`;
+        should = `text should be "${v}"`;
+        break;
+      case "value":
+        if (!v) return null;
+        assertion = `toHaveValue(${q(v)})`;
+        should = `value should be "${v}"`;
+        break;
+      case "visible":
+        assertion = "toBeVisible()";
+        should = "should be visible";
+        break;
+      default:
+        return null;
+    }
+    const out = [`  // Expected behaviour (checked by the tester): "${label}" ${should}`];
+    if (found.cssOnly) out.push(`  // CSS selector: may break if the page structure changes; prefer a data-testid on this element.`);
+    out.push(`  await expect(${found.loc}, ${q(`Check on "${label}": ${should}`)}).${assertion};`);
+    return out;
+  }
   function fieldLocatorFor(el) {
     if (el.selector) return `page.locator(${q(el.selector)})`;
     if (el.name) return `page.locator(${q(`[name="${el.name}"], #${el.name}`)}).first()`;
@@ -4970,6 +5093,8 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     const steps = [];
     let lastStep = "";
     const filled = /* @__PURE__ */ new Map();
+    let checks = 0;
+    let destructive = "";
     const push = (line) => {
       if (line === lastStep) return;
       steps.push(line);
@@ -4988,6 +5113,8 @@ ${(req.response || "").replace(/```/g, "` ` `")}
             filled.set(f.name, f.value);
           }
           push(`  await ${loc}.click();`);
+          const clicked = clean(el.text || el.ariaLabel).slice(0, 40);
+          if (!destructive && clicked && DESTRUCTIVE_RE.test(clicked)) destructive = clicked;
           break;
         }
         case "input": {
@@ -5014,6 +5141,14 @@ ${(req.response || "").replace(/```/g, "` ` `")}
           if ((_d = ev.data) == null ? void 0 : _d.to) push(`  // \u2192 navigated to ${ev.data.to}`);
           break;
         }
+        case "assertion": {
+          const lines2 = checkLines(ev.data);
+          if (!lines2) break;
+          checks++;
+          for (const l of lines2) steps.push(l);
+          lastStep = "";
+          break;
+        }
       }
     }
     const hasActions = steps.some((s) => s.trimStart().startsWith("await"));
@@ -5037,6 +5172,18 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     lines.push(`//`);
     lines.push(`// This test REPRODUCES the captured bug \u2014 expect it to FAIL until the bug`);
     lines.push(`// is fixed, then pass. Point BASE_URL at your running dev server.`);
+    lines.push(`//`);
+    if (checks > 0) {
+      lines.push(`// Expected-result checks: ${checks}. Green means the original bug is gone AND the page shows`);
+      lines.push(`// what the tester expected.`);
+    } else {
+      lines.push(`// Expected-result checks: 0. Green only proves the original bug is gone, not that the page`);
+      lines.push(`// now does the right thing. Add checks with "Check" on the recording bar next time.`);
+    }
+    if (destructive) {
+      lines.push(`//`);
+      lines.push(`// WARNING: this flow clicks ${q(destructive)}. Run it against a test or staging environment, never production.`);
+    }
     lines.push(`const BASE_URL = process.env.BASE_URL || ${q(origin)};`);
     lines.push(``);
     lines.push(`test(${q(title)}, async ({ page }) => {`);
@@ -5062,6 +5209,7 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     lines.push(`  // Give in-flight requests/errors a moment to land before asserting.`);
     lines.push(`  await page.waitForLoadState('networkidle').catch(() => {});`);
     lines.push(``);
+    lines.push(`  // Original bug is gone`);
     if (failure.kind === "network") {
       lines.push(`  const stillFailing = failedRequests.filter((f) => f.includes(${q(failure.needle)}));`);
       lines.push(`  expect(stillFailing, 'Bug reproduced \u2014 this request failed during capture and is still failing').toEqual([]);`);

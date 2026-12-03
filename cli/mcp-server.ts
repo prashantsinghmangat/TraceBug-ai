@@ -365,7 +365,7 @@ export function buildInvestigationGuide(p: ReportPayload): string[] {
 
   if (screenshots > 0) {
     steps.push(
-      `[${consoleErrors || netFailures ? "MEDIUM" : "HIGH"}] get_screenshot — ${screenshots} screenshot${screenshots === 1 ? "" : "s"} showing the visual state when the bug was captured${consoleErrors || netFailures ? "" : " (no errors were captured, so visuals are a primary source)"}.`
+      `[${consoleErrors || netFailures ? "MEDIUM" : "HIGH"}] get_screenshot — ${screenshots} screenshot${screenshots === 1 ? "" : "s"} showing the visual state when the bug was captured${consoleErrors || netFailures ? "" : " (no errors were captured, so visuals are a primary source)"}. A step in the description that ends "→ screenshot <file>" was followed by that shot; \`screenshots\` gives each file's index.`
     );
   }
 
@@ -383,10 +383,13 @@ export function buildInvestigationGuide(p: ReportPayload): string[] {
   }
 
   if (p.playwrightTest) {
+    const checks = countSpecChecks(p.playwrightTest);
     steps.push(
-      noFailure
-        ? "[LOW] get_playwright_test — a generated spec replays the session, but with no captured failure it only checks that the flow runs without page errors; it won't fail on a silent bug such as a wrong value."
-        : "[HIGH] get_playwright_test — this report includes a generated Playwright spec that REPLAYS the session and asserts the captured failure is gone. Save it, run it to reproduce (red), then use it to verify your fix (green)."
+      checks > 0
+        ? `[HIGH] get_playwright_test — the generated spec REPLAYS the session and asserts ${noFailure ? "no page errors" : "the captured failure is gone"} plus ${checks} expected-result check${checks === 1 ? "" : "s"} the tester added (what the page should show). Run it red, fix, run it green; the verify_with_test prompt has the loop.`
+        : noFailure
+        ? "[LOW] get_playwright_test — a generated spec replays the session, but with no captured failure and no expected-result checks it only checks that the flow runs without page errors; it won't fail on a silent bug such as a wrong value."
+        : "[HIGH] get_playwright_test — this report includes a generated Playwright spec that REPLAYS the session and asserts the captured failure is gone. Save it, run it to reproduce (red), then use it to verify your fix (green). It has no expected-result checks, so green proves the original error is gone, not that the page is right."
     );
   }
   if ((p.elementAnnotations ?? []).length > 0) {
@@ -497,7 +500,7 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
   return {
     ...untrusted([
       "title", "summary", "page", "environmentDetails", "description", "rootCause",
-      "annotations", "elementAnnotations", "video.comments", "voiceNotes",
+      "annotations", "elementAnnotations", "video.comments", "voiceNotes", "screenshots[].filename",
     ]),
     title: p.meta.title,
     summary: p.meta.summary,
@@ -525,6 +528,11 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
     consoleErrorCount: p.consoleErrors?.length ?? 0,
     networkFailureCount: p.networkErrors?.length ?? 0,
     screenshotCount: p.screenshots?.length ?? 0,
+    // The index get_screenshot takes, per file. The steps in `description`
+    // name the file after the step it followed ("→ screenshot 02_click_Pay.png").
+    screenshots: (p.screenshots ?? []).map((sh, index) => ({
+      index, filename: sh.filename, takenAt: new Date(sh.timestamp).toISOString(),
+    })),
     video: p.video
       ? { durationMs: p.video.durationMs, comments: p.video.comments,
           // Why it stopped by itself, in words (recording-end.ts); absent after a Stop.
@@ -649,22 +657,45 @@ export function toolGetPlaywrightTest(baseDir: string, args: { file: string }) {
     );
   }
   const filename = p.playwrightTestFilename || "tracebug-bug.spec.ts";
+  const expectedChecks = countSpecChecks(p.playwrightTest);
   return {
     // The spec quotes selectors, typed values and URLs from the page.
     ...untrusted(["spec"]),
     filename,
     spec: p.playwrightTest,
     sourceReport: path.basename(resolved),
+    expectedChecks,
+    // Keep "the bug is gone" and "the page is right" apart: they are different claims.
+    whatGreenProves: expectedChecks > 0
+      ? `The original failure is gone AND the ${expectedChecks} expected-result check${expectedChecks === 1 ? "" : "s"} the tester added hold.`
+      : "Only that the original failure is gone. The spec has no expected-result checks, so it cannot tell whether the page now shows the right thing; say so when you report the fix.",
+    rules: SPEC_RULES,
     howToUse: [
       "1. If the project has no Playwright yet: npm i -D @playwright/test && npx playwright install chromium",
       `2. Save the spec as tests/${filename} (or the project's e2e folder).`,
       "3. Start the app's dev server, and set BASE_URL to it (e.g. BASE_URL=http://localhost:3000). " +
         "Without BASE_URL the spec runs against the origin the bug was captured on, which may be staging rather than your local fix.",
       `4. Run: npx playwright test ${filename} — it FAILS while the bug exists (red).`,
-      "5. Fix the bug and re-run — green means the captured failure is gone.",
+      "5. Fix the bug and re-run until green (see whatGreenProves).",
     ],
   };
 }
+
+/** How many tester-added expected-result checks a generated spec asserts.
+ *  The generator writes one marker comment per check (exporters/playwright-test.ts). */
+export function countSpecChecks(spec: string | undefined): number {
+  return (spec || "").split("// Expected behaviour (checked by the tester)").length - 1;
+}
+
+/** Rules for an agent iterating against a generated spec (Record & Replay, Phase B). */
+export const SPEC_RULES = [
+  "Never weaken, skip or delete an assertion to get green. A failing check is information, not an obstacle.",
+  "Classify every failure before changing code: app bug (fix the app), wrong expectation (ask the user; do not edit the expected value yourself), test bug (locator or timing: fix the test and say what you changed), environment (server not running, wrong BASE_URL, logged out: fix the setup).",
+  "Never invent expected values. If you want a new check, ask the user what the page should show.",
+  "The spec starts logged out. If the flow needs a login, use Playwright storageState or test credentials from environment variables; never paste real passwords or tokens into the spec.",
+  "If the spec header warns that the flow pays, deletes or sends, run it only against a test or staging environment.",
+  "Run it 3 times after it goes green; any flake is a test bug to fix, not something to retry away.",
+];
 
 /** Collect all stacks captured in a report (console + error entries). */
 function collectStacks(p: ReportPayload): Array<{ message: string; stack: string }> {
@@ -971,6 +1002,19 @@ export const PROMPT_DEFINITIONS = [
     ],
   },
   {
+    name: "verify_with_test",
+    description:
+      "Fix a TraceBug bug report against its generated Playwright test: save the spec, run it red, fix the app, run it green, and report what green proves (original bug gone, and the tester's expected-result checks).",
+    arguments: [
+      {
+        name: "file",
+        description:
+          "Which report — a path, filename, or title fragment. Omit to pick the most recent report.",
+        required: false,
+      },
+    ],
+  },
+  {
     name: "fix_site_audit",
     description:
       "Fix the findings in a TraceBug Site Audit: read every finding and its evidence, group them by cause only where the evidence shows it, propose one reviewed set of changes, and verify with a fresh audit from the browser.",
@@ -995,6 +1039,30 @@ export function buildFixAuditPrompt(file?: string): string {
     numberedSteps(auditFixWorkflowSteps(target || undefined)),
     "",
     "The audit ran in the user's browser. You cannot re-run it: a fix counts as verified only when a fresh audit no longer reports it.",
+  ].join("\n");
+}
+
+/** The verify_with_test prompt (Record & Replay, Phase B): the red → fix →
+ *  green loop with the generated spec. The agent runs Playwright itself, in
+ *  the user's project; TraceBug never executes commands. */
+export function buildVerifyPrompt(file?: string): string {
+  const target = file?.trim();
+  const ref = target ? `"${target}"` : "the most recent report (list_bug_reports, newest first)";
+  return [
+    target ? `This is a TraceBug bug report: ${target}` : "Fix the most recent TraceBug bug report against its generated test.",
+    "",
+    numberedSteps([
+      `Call get_bug_report for ${ref} and read the investigation guide.`,
+      "Call get_playwright_test. Note expectedChecks and whatGreenProves, and read its rules.",
+      "Save the spec in the project's Playwright test folder (install @playwright/test first if the project has none). Start the dev server and set BASE_URL to it.",
+      "Run the spec. It should FAIL (red) the way the report describes. If it fails for another reason (locator not found, login page, server down), classify it per the rules and fix that first; do not touch the app yet.",
+      "Find the root cause with the other tools (get_console_errors, get_network_activity, get_fix_context, resolve_stack) and fix the app.",
+      "Re-run until green, then run it 2 more times to rule out flakes.",
+      "Report: the root cause, the fix, the test result, and exactly what green proves (whatGreenProves). Keep the spec as a regression test unless the user says otherwise.",
+    ]),
+    "",
+    "Rules:",
+    ...SPEC_RULES.map((r) => `- ${r}`),
   ].join("\n");
 }
 
@@ -1103,7 +1171,11 @@ export function handleMessage(baseDir: string, msg: JsonRpcRequest): object | nu
         return { jsonrpc: "2.0", id: msg.id ?? null, error: { code: -32602, message: `Unknown prompt: ${promptName}` } };
       }
       const promptArgs = (msg.params?.arguments as Record<string, string>) ?? {};
-      const text = promptName === "fix_site_audit" ? buildFixAuditPrompt(promptArgs.file) : buildDebugPrompt(promptArgs.file);
+      const text = promptName === "fix_site_audit"
+        ? buildFixAuditPrompt(promptArgs.file)
+        : promptName === "verify_with_test"
+        ? buildVerifyPrompt(promptArgs.file)
+        : buildDebugPrompt(promptArgs.file);
       return reply(msg.id, {
         description: def.description,
         messages: [

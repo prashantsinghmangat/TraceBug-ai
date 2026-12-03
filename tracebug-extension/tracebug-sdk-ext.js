@@ -378,6 +378,35 @@ var TraceBugExtensionModule = (() => {
     session.updatedAt = Date.now();
     scheduleFlush();
   }
+  function addSessionCheck(sessionId, data) {
+    var _a2;
+    const session = getCachedSessions().find((s2) => s2.sessionId === sessionId);
+    if (!session) return null;
+    const last = session.events.reduce((m, e2) => Math.max(m, e2.timestamp), 0);
+    const ev = {
+      id: "chk_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      sessionId,
+      projectId: session.projectId,
+      type: "assertion",
+      page: ((_a2 = session.events[session.events.length - 1]) == null ? void 0 : _a2.page) || (typeof location !== "undefined" ? location.pathname : "/"),
+      timestamp: Math.max(Date.now(), last + 1),
+      data
+    };
+    session.events.push(ev);
+    session.updatedAt = Date.now();
+    scheduleFlush();
+    return ev;
+  }
+  function removeSessionCheck(sessionId, eventId) {
+    const session = getCachedSessions().find((s2) => s2.sessionId === sessionId);
+    if (!session) return false;
+    const before = session.events.length;
+    session.events = session.events.filter((e2) => !(e2.id === eventId && e2.type === "assertion"));
+    if (session.events.length === before) return false;
+    session.updatedAt = Date.now();
+    scheduleFlush();
+    return true;
+  }
   function setSessionAttachedVideo(sessionId, startedAt) {
     const sessions = getCachedSessions();
     const session = sessions.find((s2) => s2.sessionId === sessionId);
@@ -976,1783 +1005,6 @@ var TraceBugExtensionModule = (() => {
       _cookieValues = false;
       isSecretName = (k) => SENSITIVE_KEY.test(k) || isCustomSensitiveKey(k);
       cap = (v2) => v2.length > MAX_VALUE_LEN ? v2.slice(0, MAX_VALUE_LEN) + "\u2026" : v2;
-    }
-  });
-
-  // src/request-status.ts
-  function statusOf(r2) {
-    return typeof r2.status === "number" ? r2.status : typeof r2.statusCode === "number" ? r2.statusCode : 0;
-  }
-  function isFailedRequest(r2) {
-    if (!r2) return false;
-    const status = statusOf(r2);
-    if (status >= 400) return true;
-    if (status !== 0) return false;
-    return !(r2.source === "resource-timing" || r2.statusUnknown || r2.aborted || r2.opaque);
-  }
-  function requestStatusLabel(r2) {
-    const status = statusOf(r2);
-    if (status !== 0) return String(status);
-    if (r2.aborted) return "aborted";
-    if (r2.opaque) return "opaque";
-    if (r2.source === "resource-timing" || r2.statusUnknown) return "status unknown";
-    return "Network Error";
-  }
-  var init_request_status = __esm({
-    "src/request-status.ts"() {
-      "use strict";
-    }
-  });
-
-  // src/repro-generator.ts
-  function collapseTyping(events) {
-    const fieldOf = (e2) => {
-      var _a2;
-      const el = (_a2 = e2.data) == null ? void 0 : _a2.element;
-      if (e2.type !== "input" || !el || el.type === "checkbox" || el.type === "radio") return null;
-      return el.selector || el.name || el.id || null;
-    };
-    return events.filter((e2, i2) => {
-      const field = fieldOf(e2);
-      if (!field) return true;
-      for (let j = i2 + 1; j < events.length; j++) {
-        if (!TYPING_BOUNDARY.has(events[j].type)) continue;
-        return fieldOf(events[j]) !== field;
-      }
-      return true;
-    });
-  }
-  function generateReproSteps(events, errorMessage, errorStack, hadError = !!errorMessage) {
-    var _a2, _b;
-    const steps = [];
-    let stepNum = 1;
-    let lastStepText = "";
-    const typed = /* @__PURE__ */ new Map();
-    for (const event of collapseTyping(events)) {
-      switch (event.type) {
-        case "route_change": {
-          const to = event.data.to || event.page;
-          const pageName = friendlyPageName(to);
-          steps.push(`${stepNum++}. Navigate to ${pageName} (${to})`);
-          break;
-        }
-        case "click": {
-          const el = event.data.element;
-          const label = describeElement(el);
-          const context2 = (event.data.fields || []).filter((f2) => typed.get(f2.name) !== f2.value).slice(0, 3).map((f2) => `${f2.name} = "${f2.value.length > 40 ? f2.value.slice(0, 40) + "\u2026" : f2.value}"`);
-          const stepText = `Click ${label}${context2.length ? ` (${context2.join(", ")})` : ""}`;
-          if (stepText !== lastStepText) {
-            steps.push(`${stepNum++}. ${stepText}`);
-            lastStepText = stepText;
-          }
-          break;
-        }
-        case "input": {
-          const inp = event.data.element;
-          const fieldName = (inp == null ? void 0 : inp.name) || (inp == null ? void 0 : inp.id) || "field";
-          const inputType = (inp == null ? void 0 : inp.type) || "text";
-          if (inputType === "checkbox" || inputType === "radio") {
-            steps.push(`${stepNum++}. ${(inp == null ? void 0 : inp.checked) ? "Check" : "Uncheck"} "${fieldName}"`);
-          } else {
-            const val = inp == null ? void 0 : inp.value;
-            if (val) typed.set(fieldName, val);
-            if (val && val !== "[REDACTED]" && val.length <= 60) {
-              steps.push(`${stepNum++}. Type "${val}" in "${fieldName}" field`);
-            } else {
-              steps.push(
-                `${stepNum++}. Type in "${fieldName}" field (${(inp == null ? void 0 : inp.valueLength) || 0} characters)`
-              );
-            }
-          }
-          break;
-        }
-        case "select_change": {
-          const sel = event.data.element;
-          const fieldName = (sel == null ? void 0 : sel.name) || (sel == null ? void 0 : sel.id) || "dropdown";
-          const selectedText = (sel == null ? void 0 : sel.selectedText) || (sel == null ? void 0 : sel.value) || "unknown";
-          steps.push(`${stepNum++}. Select "${selectedText}" from "${fieldName}" dropdown`);
-          break;
-        }
-        case "form_submit": {
-          const f2 = event.data.form;
-          const formName = (f2 == null ? void 0 : f2.id) || (f2 == null ? void 0 : f2.action) || "form";
-          const fieldCount = (f2 == null ? void 0 : f2.fieldCount) || 0;
-          steps.push(`${stepNum++}. Submit ${formName} form (${fieldCount} fields)`);
-          break;
-        }
-        case "api_request": {
-          const req = event.data.request;
-          if (isFailedRequest(req) && !isNoiseRequest(req == null ? void 0 : req.url)) {
-            steps.push(
-              `${stepNum++}. API call fails: ${req.method} ${shortenUrl(req.url)} \u2192 ${req.statusCode === 0 ? "Network Error" : `HTTP ${req.statusCode}`}`
-            );
-          }
-          break;
-        }
-        case "error":
-        case "unhandled_rejection": {
-          const errMsg = ((_a2 = event.data.error) == null ? void 0 : _a2.message) || errorMessage;
-          const stepText = `\u274C Error: "${errMsg}"`;
-          if (stepText !== lastStepText) {
-            steps.push(`${stepNum++}. ${stepText}`);
-            lastStepText = stepText;
-          }
-          break;
-        }
-        case "console_error": {
-          const msg = ((_b = event.data.error) == null ? void 0 : _b.message) || "";
-          if (msg.length > 0 && !msg.includes("Warning:") && !msg.includes("DevTools")) {
-            const stepText = `Console error: "${msg.slice(0, 120)}"`;
-            if (stepText !== lastStepText) {
-              steps.push(`${stepNum++}. ${stepText}`);
-              lastStepText = stepText;
-            }
-          }
-          break;
-        }
-      }
-    }
-    if (steps.length === 0) {
-      steps.push(hadError ? "1. (No user interactions recorded before the error)" : "1. (No user interactions recorded)");
-    }
-    const summary = buildErrorSummary(errorMessage, errorStack, events);
-    return {
-      reproSteps: steps.join("\n"),
-      errorSummary: summary
-    };
-  }
-  function describeElement(el) {
-    if (!el) return "an element";
-    const tag = (el.tag || "").toLowerCase();
-    const rawText = (el.text || "").trim();
-    const text = rawText.includes("\n") ? rawText.split("\n")[0].trim() : rawText;
-    const id = el.id || "";
-    const ariaLabel = el.ariaLabel || "";
-    const kind = tag === "button" || el.buttonType ? "button" : tag === "a" ? "link" : tag === "input" ? "input" : tag === "select" ? "dropdown" : tag === "textarea" ? "text area" : tag === "img" || tag === "svg" || tag === "picture" ? "image" : tag === "li" ? "list item" : tag === "nav" ? "navigation" : "element";
-    const label = ariaLabel || text || (id ? `#${id}` : "");
-    if (label) {
-      const trimmed = label.length > 60 ? label.slice(0, 60).trimEnd() + "\u2026" : label;
-      return `the "${trimmed}" ${kind}`;
-    }
-    const article = /^[aeiou]/i.test(kind) ? "an" : "a";
-    return `${article} ${kind}`;
-  }
-  function friendlyPageName(path) {
-    if (path === "/") return "Home page";
-    const parts = path.split("/").filter(Boolean).map((p) => p.charAt(0).toUpperCase() + p.slice(1));
-    return parts.join(" ") + " page";
-  }
-  function shortenUrl(url) {
-    try {
-      const u2 = new URL(url, window.location.origin);
-      return u2.pathname + (u2.search ? "..." : "");
-    } catch (e2) {
-      return url.slice(0, 60);
-    }
-  }
-  function buildErrorSummary(errorMessage, errorStack, events) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h;
-    const parts = [];
-    parts.push(`Error: ${errorMessage}`);
-    if (errorStack) {
-      const match = errorStack.match(/at\s+(\S+)\s+\(([^)]+)\)/);
-      if (match) {
-        parts.push(`Thrown in: ${match[1]} at ${match[2]}`);
-      }
-    }
-    const errorEvents = events.filter(
-      (e2) => e2.type === "error" || e2.type === "unhandled_rejection"
-    );
-    if (errorEvents.length > 0) {
-      parts.push(`Page: ${errorEvents[0].page}`);
-    }
-    const userActions = events.filter(
-      (e2) => ["click", "input", "select_change", "form_submit", "route_change"].includes(e2.type)
-    );
-    if (userActions.length > 0) {
-      const last = userActions[userActions.length - 1];
-      if (last.type === "click") {
-        parts.push(
-          `Last action: clicked "${((_a2 = last.data.element) == null ? void 0 : _a2.text) || ((_b = last.data.element) == null ? void 0 : _b.id) || "element"}"`
-        );
-      } else if (last.type === "input") {
-        const val = (_c = last.data.element) == null ? void 0 : _c.value;
-        if (val && val !== "[REDACTED]") {
-          parts.push(`Last action: typed "${val}" in "${((_d = last.data.element) == null ? void 0 : _d.name) || "field"}"`);
-        } else {
-          parts.push(`Last action: typed in "${((_e = last.data.element) == null ? void 0 : _e.name) || "field"}"`);
-        }
-      } else if (last.type === "select_change") {
-        parts.push(`Last action: selected "${(_f = last.data.element) == null ? void 0 : _f.selectedText}" from "${((_g = last.data.element) == null ? void 0 : _g.name) || "dropdown"}"`);
-      } else if (last.type === "form_submit") {
-        parts.push(`Last action: submitted form "${((_h = last.data.form) == null ? void 0 : _h.id) || ""}"`);
-      }
-    }
-    return parts.join("\n");
-  }
-  var TYPING_BOUNDARY;
-  var init_repro_generator = __esm({
-    "src/repro-generator.ts"() {
-      "use strict";
-      init_url_hygiene();
-      init_request_status();
-      TYPING_BOUNDARY = /* @__PURE__ */ new Set([
-        "click",
-        "input",
-        "select_change",
-        "form_submit",
-        "route_change",
-        "error",
-        "unhandled_rejection",
-        "console_error"
-      ]);
-    }
-  });
-
-  // src/annotate-geometry.ts
-  function appendPoint(points, p, minDist = 1.5) {
-    const last = points[points.length - 1];
-    if (last && Math.hypot(p.x - last.x, p.y - last.y) < minDist) return false;
-    points.push(p);
-    return true;
-  }
-  function smoothPathData(points) {
-    if (points.length === 0) return "";
-    if (points.length === 1) return `M ${r1(points[0].x)} ${r1(points[0].y)} l 0.01 0`;
-    let d = `M ${r1(points[0].x)} ${r1(points[0].y)}`;
-    for (let i2 = 1; i2 < points.length - 1; i2++) {
-      const mx = (points[i2].x + points[i2 + 1].x) / 2;
-      const my = (points[i2].y + points[i2 + 1].y) / 2;
-      d += ` Q ${r1(points[i2].x)} ${r1(points[i2].y)} ${r1(mx)} ${r1(my)}`;
-    }
-    const last = points[points.length - 1];
-    return d + ` L ${r1(last.x)} ${r1(last.y)}`;
-  }
-  function boxFrom(a2, b) {
-    return { x: Math.min(a2.x, b.x), y: Math.min(a2.y, b.y), w: Math.abs(b.x - a2.x), h: Math.abs(b.y - a2.y) };
-  }
-  function constrainEnd(tool, a2, b) {
-    const dx = b.x - a2.x, dy = b.y - a2.y;
-    if (tool === "line" || tool === "arrow") {
-      const len = Math.hypot(dx, dy);
-      const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
-      return { x: a2.x + Math.cos(ang) * len, y: a2.y + Math.sin(ang) * len };
-    }
-    if (tool === "rect" || tool === "ellipse") {
-      const s2 = Math.max(Math.abs(dx), Math.abs(dy));
-      return { x: a2.x + Math.sign(dx || 1) * s2, y: a2.y + Math.sign(dy || 1) * s2 };
-    }
-    return b;
-  }
-  function arrowGeometry(a2, b, strokeWidth) {
-    const len = Math.hypot(b.x - a2.x, b.y - a2.y);
-    const ux = len ? (b.x - a2.x) / len : 1, uy = len ? (b.y - a2.y) / len : 0;
-    const headLen = Math.min(Math.max(12, strokeWidth * 4.5), len * 0.6);
-    const halfW = headLen * 0.55;
-    const bx = b.x - ux * headLen, by = b.y - uy * headLen;
-    const sx = b.x - ux * headLen * 0.6, sy = b.y - uy * headLen * 0.6;
-    const shaft = `M ${r1(a2.x)} ${r1(a2.y)} L ${r1(sx)} ${r1(sy)}`;
-    const head = `M ${r1(b.x)} ${r1(b.y)} L ${r1(bx - uy * halfW)} ${r1(by + ux * halfW)} L ${r1(bx + uy * halfW)} ${r1(by - ux * halfW)} Z`;
-    return { shaft, head };
-  }
-  function isTinyDrag(tool, a2, b, points) {
-    if (tool === "pen" || tool === "highlight") {
-      const pts = points || [];
-      if (pts.length < 2) return true;
-      let span = 0;
-      for (const p of pts) span = Math.max(span, Math.hypot(p.x - pts[0].x, p.y - pts[0].y));
-      return span < 3;
-    }
-    return Math.hypot(b.x - a2.x, b.y - a2.y) < 4;
-  }
-  function isEditableNode(n2) {
-    var _a2;
-    const el = n2;
-    if (!el || typeof el.tagName !== "string") return false;
-    const tag = el.tagName.toUpperCase();
-    if (tag === "TEXTAREA" || tag === "SELECT") return true;
-    if (tag === "INPUT") return !NON_TEXT_INPUTS.has(String(el.type || "text").toLowerCase());
-    if (el.isContentEditable) return true;
-    const role = (_a2 = el.getAttribute) == null ? void 0 : _a2.call(el, "role");
-    return role === "textbox" || role === "combobox" || role === "searchbox";
-  }
-  function shortcutFor(e2, path) {
-    if (e2.isComposing) return null;
-    if (path.some(isEditableNode)) return null;
-    const mod = e2.ctrlKey || e2.metaKey;
-    if (mod && !e2.altKey) {
-      const k = e2.key.toLowerCase();
-      if (k === "z") return e2.shiftKey ? { kind: "redo" } : { kind: "undo" };
-      if (k === "y" && !e2.shiftKey) return { kind: "redo" };
-      return null;
-    }
-    if (e2.key === "Escape") return { kind: "escape" };
-    if (mod || e2.altKey || e2.repeat) return null;
-    const m = /^(?:Digit|Numpad)([1-8])$/.exec(e2.code || "") || (!e2.shiftKey ? /^([1-8])$/.exec(e2.key) : null);
-    if (!m) return null;
-    return { kind: "tool", tool: TOOL_ORDER[Number(m[1]) - 1] };
-  }
-  var TOOL_ORDER, r1, NON_TEXT_INPUTS;
-  var init_annotate_geometry = __esm({
-    "src/annotate-geometry.ts"() {
-      "use strict";
-      TOOL_ORDER = ["pen", "rect", "ellipse", "arrow", "line", "text", "highlight", "erase"];
-      r1 = (n2) => Math.round(n2 * 10) / 10;
-      NON_TEXT_INPUTS = /* @__PURE__ */ new Set(["button", "submit", "reset", "checkbox", "radio", "range", "color", "file", "image"]);
-    }
-  });
-
-  // src/success-signal.ts
-  function signalSuccess(kind) {
-    try {
-      window.dispatchEvent(new CustomEvent("tracebug-success", { detail: { kind } }));
-    } catch (e2) {
-    }
-  }
-  var init_success_signal = __esm({
-    "src/success-signal.ts"() {
-      "use strict";
-    }
-  });
-
-  // src/ui/helpers.ts
-  function tbIsolationCss(root2) {
-    return `
-    ${root2} {
-      box-sizing: border-box;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      font-size: 14px; font-weight: 400; line-height: 1.5; font-style: normal;
-      letter-spacing: normal; text-transform: none; text-align: left;
-      text-indent: 0; white-space: normal; word-spacing: normal; text-shadow: none;
-      -webkit-font-smoothing: antialiased;
-    }
-    ${root2} *, ${root2} *::before, ${root2} *::after { box-sizing: border-box; }
-    ${root2} button, ${root2} input, ${root2} select, ${root2} textarea {
-      font-family: inherit; font-size: inherit; letter-spacing: normal;
-      text-transform: none; margin: 0;
-    }
-    ${root2} svg { max-width: none; max-height: none; vertical-align: middle; }
-    ${root2} img { max-width: none; }
-    ${root2} a { text-decoration: none; }
-  `;
-  }
-  function parseShortcut(shortcut) {
-    const parts = (shortcut || "").toLowerCase().split("+").map((s2) => s2.trim());
-    return {
-      mod: parts.includes("ctrl") || parts.includes("control") || parts.includes("cmd") || parts.includes("meta"),
-      shift: parts.includes("shift"),
-      alt: parts.includes("alt") || parts.includes("option"),
-      key: parts[parts.length - 1] || ""
-    };
-  }
-  function matchesShortcut(e2, shortcut) {
-    if (!shortcut) return false;
-    const s2 = parseShortcut(shortcut);
-    const mod = e2.ctrlKey || e2.metaKey;
-    const key = (e2.key || "").toLowerCase();
-    return mod === s2.mod && e2.shiftKey === s2.shift && e2.altKey === s2.alt && key === s2.key;
-  }
-  function escapeHtml(str) {
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  }
-  function getTrustedTypesPolicy() {
-    if (_ttPolicy !== void 0) return _ttPolicy;
-    try {
-      const tt = window.trustedTypes;
-      _ttPolicy = tt ? tt.createPolicy("tracebug-html", { createHTML: (s2) => s2 }) : null;
-    } catch (e2) {
-      _ttPolicy = null;
-    }
-    return _ttPolicy;
-  }
-  function setInnerHTML(el, html) {
-    const policy = getTrustedTypesPolicy();
-    if (policy) {
-      try {
-        el.innerHTML = policy.createHTML(html);
-        reviveInlineStylesForCsp(el);
-        return;
-      } catch (e2) {
-      }
-    }
-    try {
-      el.innerHTML = html;
-      reviveInlineStylesForCsp(el);
-      return;
-    } catch (e2) {
-    }
-    try {
-      el.replaceChildren();
-    } catch (e2) {
-    }
-  }
-  function splitStyleDeclarations(cssText) {
-    let depth = 0;
-    let current = "";
-    const decls = [];
-    for (const ch of cssText) {
-      if (ch === "(") depth++;
-      else if (ch === ")") depth = Math.max(0, depth - 1);
-      if (ch === ";" && depth === 0) {
-        decls.push(current);
-        current = "";
-      } else {
-        current += ch;
-      }
-    }
-    if (current.trim()) decls.push(current);
-    return decls;
-  }
-  function setInlineStyle(el, cssText) {
-    for (const decl of splitStyleDeclarations(cssText)) {
-      const idx = decl.indexOf(":");
-      if (idx < 0) continue;
-      const prop2 = decl.slice(0, idx).trim();
-      let value = decl.slice(idx + 1).trim();
-      if (!prop2 || !value) continue;
-      let priority = "";
-      if (/!\s*important\s*$/i.test(value)) {
-        priority = "important";
-        value = value.replace(/!\s*important\s*$/i, "").trim();
-      }
-      try {
-        el.style.setProperty(prop2, value, priority);
-      } catch (e2) {
-      }
-    }
-  }
-  function reviveInlineStylesForCsp(root2) {
-    try {
-      if (root2 instanceof HTMLElement) {
-        const own = root2.getAttribute("style");
-        if (own) setInlineStyle(root2, own);
-      }
-      const styled = root2.querySelectorAll("[style]");
-      for (let i2 = 0; i2 < styled.length; i2++) {
-        const attr = styled[i2].getAttribute("style");
-        if (attr) setInlineStyle(styled[i2], attr);
-      }
-    } catch (e2) {
-    }
-  }
-  function pageStyleNonce() {
-    if (_cspNonce !== void 0) return _cspNonce;
-    try {
-      const carrier = document.querySelector("script[nonce], style[nonce], link[nonce]");
-      _cspNonce = carrier && carrier.nonce || null;
-    } catch (e2) {
-      _cspNonce = null;
-    }
-    return _cspNonce;
-  }
-  function createStyleTag(id) {
-    const style = document.createElement("style");
-    if (id) style.id = id;
-    const nonce = pageStyleNonce();
-    if (nonce) style.nonce = nonce;
-    return style;
-  }
-  var _ttPolicy, _cspNonce;
-  var init_helpers = __esm({
-    "src/ui/helpers.ts"() {
-      "use strict";
-      init_success_signal();
-    }
-  });
-
-  // src/ui/screenshot-editor.ts
-  function openScreenshotEditor(opts) {
-    var _a2;
-    _open == null ? void 0 : _open();
-    _injectStyles();
-    const overlay = document.createElement("div");
-    overlay.id = OVERLAY_ID;
-    overlay.dataset.tracebug = "shot-editor";
-    overlay.setAttribute("role", "dialog");
-    overlay.setAttribute("aria-modal", "true");
-    overlay.setAttribute("aria-label", "Annotate screenshot");
-    const toolBtns = EDITOR_TOOLS.map((t2) => `<button type="button" class="tb-se-btn" data-se-tool="${t2.tool}" aria-pressed="false" data-tip="${t2.label} \xB7 ${t2.key}" aria-label="${t2.label} (${t2.key})">${t2.icon}</button>` + (t2.tool === "select" || t2.tool === "highlight" ? `<span class="tb-se-sep"></span>` : "")).join("");
-    const colorBtns = EDITOR_COLORS.map((c2) => `<button type="button" class="tb-se-swatch" data-se-color="${c2}" style="background:${c2}" aria-pressed="false" aria-label="Colour ${c2}" data-tip="Colour"></button>`).join("");
-    const sizeBtns = Object.keys(SIZES).map((k2) => `<button type="button" class="tb-se-size" data-se-size="${k2}" aria-pressed="false" data-tip="Line ${k2 === "S" ? "thin" : k2 === "M" ? "medium" : "thick"}" aria-label="Size ${k2}"><span style="height:${SIZES[k2]}px"></span></button>`).join("");
-    setInnerHTML(overlay, `
-    <div class="tb-se-head">
-      <div class="tb-se-title">Annotate screenshot <span class="tb-se-file" title="${_esc(opts.filename)}">${_esc(opts.filename)}</span></div>
-      <button type="button" class="tb-se-btn" data-se="close" data-tip="Close \xB7 Esc" aria-label="Close">${ico(`<path d="M6 6l12 12M18 6 6 18"/>`)}</button>
-    </div>
-    <div class="tb-se-bar" role="toolbar" aria-label="Annotation tools">
-      ${toolBtns}
-      <span class="tb-se-sep"></span>
-      <div class="tb-se-group" role="group" aria-label="Colour">${colorBtns}</div>
-      <span class="tb-se-sep"></span>
-      <div class="tb-se-group" role="group" aria-label="Size">${sizeBtns}</div>
-      <span class="tb-se-sep"></span>
-      <button type="button" class="tb-se-btn" data-se="undo" data-tip="Undo \xB7 Ctrl+Z" aria-label="Undo">${ico(`<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>`)}</button>
-      <button type="button" class="tb-se-btn" data-se="redo" data-tip="Redo \xB7 Ctrl+Shift+Z" aria-label="Redo">${ico(`<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>`)}</button>
-      <button type="button" class="tb-se-btn" data-se="clear" data-tip="Remove all marks" aria-label="Remove all marks">${ico(`<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>`)}</button>
-    </div>
-    <div class="tb-se-stage-wrap"><div class="tb-se-stage" data-se="stage"></div></div>
-    <div class="tb-se-hint" data-se="hint"></div>
-    <div class="tb-se-foot">
-      <button type="button" class="tb-se-act" data-se="cancel">Cancel</button>
-      <span class="tb-se-status" data-se="status" aria-live="polite"></span>
-      <button type="button" class="tb-se-act" data-se="copy" data-tip="Copy the image to the clipboard">Copy</button>
-      <button type="button" class="tb-se-act" data-se="download">Download</button>
-      <button type="button" class="tb-se-act tb-se-primary" data-se="save" data-tip="Save to the ticket \xB7 Ctrl+Enter">Save</button>
-    </div>
-  `);
-    opts.root.appendChild(overlay);
-    const q2 = (sel) => overlay.querySelector(sel);
-    const stage = q2("[data-se='stage']");
-    const hintEl = q2("[data-se='hint']");
-    const statusEl = q2("[data-se='status']");
-    const img = new Image();
-    img.className = "tb-se-img";
-    img.alt = "";
-    img.draggable = false;
-    const svg2 = document.createElementNS(SVG_NS, "svg");
-    svg2.classList.add("tb-se-svg");
-    const blurLayer = document.createElement("div");
-    blurLayer.className = "tb-se-blurs";
-    let W = 1, H = 1;
-    let shapes = [];
-    const undo = [];
-    const redo = [];
-    let tool = "pen";
-    let color = EDITOR_COLORS[0];
-    let sizeKey = "M";
-    let selected = null;
-    let dirty = false;
-    let pixelSrc = null;
-    let seq = 0;
-    let textEdit = null;
-    let confirmingClose = false;
-    const k = () => W / Math.max(1, stage.getBoundingClientRect().width || W);
-    const snapshot2 = () => {
-      undo.push(shapes.map((s2) => {
-        var _a3;
-        return { ...s2, points: (_a3 = s2.points) == null ? void 0 : _a3.slice() };
-      }));
-      if (undo.length > 100) undo.shift();
-      redo.length = 0;
-    };
-    const sizeFor = (kind) => {
-      const base = SIZES[sizeKey];
-      const kk = k();
-      if (kind === "text") return Math.round((12 + base * 2.5) * kk);
-      if (kind === "step") return Math.round((9 + base * 1.6) * kk);
-      if (kind === "highlight") return Math.round((10 + base * 3) * kk);
-      return Math.max(1, base * kk);
-    };
-    const render2 = () => {
-      setInnerHTML(svg2, "");
-      for (const c2 of Array.from(blurLayer.children)) c2.remove();
-      for (const sh of shapes) {
-        if (sh.kind === "blur") blurLayer.appendChild(_blurCanvas(sh, pixelSrc, W, H));
-        svg2.appendChild(_shapeSvg(sh, sh.id === selected, k()));
-      }
-      _sync();
-    };
-    const _sync = () => {
-      overlay.querySelectorAll("[data-se-tool]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.seTool === tool ? "true" : "false"));
-      overlay.querySelectorAll("[data-se-color]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.seColor === color ? "true" : "false"));
-      overlay.querySelectorAll("[data-se-size]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.seSize === sizeKey ? "true" : "false"));
-      q2("[data-se='undo']").disabled = undo.length === 0;
-      q2("[data-se='redo']").disabled = redo.length === 0;
-      q2("[data-se='clear']").disabled = shapes.length === 0;
-      stage.dataset.tool = tool;
-      svg2.classList.toggle("tb-se-hitmode", tool === "select" || tool === "erase");
-      hintEl.textContent = _hint(tool, selected !== null);
-      statusEl.textContent = shapes.length ? `${shapes.length} mark${shapes.length === 1 ? "" : "s"}${dirty ? " \xB7 not saved" : ""}` : "";
-    };
-    const setTool = (t2) => {
-      commitText();
-      tool = t2;
-      if (t2 !== "select") selected = null;
-      render2();
-    };
-    const setColor = (c2) => {
-      color = c2;
-      const sel = shapes.find((s2) => s2.id === selected);
-      if (sel && sel.kind !== "blur") {
-        snapshot2();
-        sel.color = c2;
-        dirty = true;
-      }
-      render2();
-    };
-    let stageRect = null;
-    const toImg = (cx, cy) => {
-      const r2 = stageRect || stage.getBoundingClientRect();
-      return { x: Math.max(0, Math.min(W, (cx - r2.left) / r2.width * W)), y: Math.max(0, Math.min(H, (cy - r2.top) / r2.height * H)) };
-    };
-    const nextStep = () => shapes.filter((s2) => s2.kind === "step").reduce((m, s2) => Math.max(m, s2.n || 0), 0) + 1;
-    let drag = null;
-    let raf = 0;
-    const schedule = () => {
-      if (!raf) raf = requestAnimationFrame(() => {
-        raf = 0;
-        render2();
-      });
-    };
-    const shapeAt = (e2) => {
-      var _a3, _b, _c;
-      const el = (_b = (_a3 = e2.target) == null ? void 0 : _a3.closest) == null ? void 0 : _b.call(_a3, "[data-se-id]");
-      if (el) return el.getAttribute("data-se-id");
-      for (const c2 of document.elementsFromPoint(e2.clientX, e2.clientY)) {
-        const id = (_c = c2.dataset) == null ? void 0 : _c.seId;
-        if (id && stage.contains(c2)) return id;
-      }
-      return null;
-    };
-    stage.addEventListener("pointerdown", (e2) => {
-      var _a3;
-      if (e2.button !== 0 || !W) return;
-      if (e2.target.closest(".tb-se-text")) return;
-      e2.preventDefault();
-      if (textEdit) {
-        commitText();
-        return;
-      }
-      stageRect = stage.getBoundingClientRect();
-      const p = toImg(e2.clientX, e2.clientY);
-      try {
-        stage.setPointerCapture(e2.pointerId);
-      } catch (e3) {
-      }
-      if (tool === "erase") {
-        snapshot2();
-        drag = { kind: "erase", pointerId: e2.pointerId, count: 0 };
-        eraseUnder(e2);
-        return;
-      }
-      if (tool === "select") {
-        const id = shapeAt(e2);
-        selected = id;
-        if (id) {
-          const orig = shapes.find((s2) => s2.id === id);
-          drag = { kind: "move", id, from: p, orig: { ...orig, points: (_a3 = orig.points) == null ? void 0 : _a3.slice() }, pointerId: e2.pointerId, moved: false };
-        }
-        render2();
-        return;
-      }
-      if (tool === "text") {
-        openText(e2.clientX, e2.clientY, p);
-        return;
-      }
-      if (tool === "step") {
-        snapshot2();
-        shapes.push({ id: `s${++seq}`, kind: "step", color, size: sizeFor("step"), a: p, b: p, n: nextStep() });
-        dirty = true;
-        render2();
-        return;
-      }
-      const sh = { id: `s${++seq}`, kind: tool, color, size: sizeFor(tool), a: p, b: p, points: tool === "pen" || tool === "highlight" ? [p] : void 0 };
-      drag = { kind: "draw", shape: sh, pointerId: e2.pointerId };
-      shapes.push(sh);
-      schedule();
-    });
-    const eraseUnder = (e2) => {
-      const id = shapeAt(e2);
-      if (!id || (drag == null ? void 0 : drag.kind) !== "erase") return;
-      shapes = shapes.filter((s2) => s2.id !== id);
-      drag.count++;
-      dirty = true;
-      render2();
-    };
-    stage.addEventListener("pointermove", (e2) => {
-      if (!drag || e2.pointerId !== drag.pointerId) {
-        if (tool === "erase" || tool === "select") stage.dataset.hover = shapeAt(e2) ? "1" : "";
-        return;
-      }
-      if (drag.kind === "erase") {
-        eraseUnder(e2);
-        return;
-      }
-      const batch = typeof e2.getCoalescedEvents === "function" ? e2.getCoalescedEvents() : [];
-      const last = batch.length ? batch[batch.length - 1] : e2;
-      if (drag.kind === "move") {
-        const p = toImg(last.clientX, last.clientY);
-        const dx = p.x - drag.from.x, dy = p.y - drag.from.y;
-        if (!drag.moved && Math.hypot(dx, dy) < 2 * k()) return;
-        if (!drag.moved) {
-          snapshot2();
-          drag.moved = true;
-        }
-        const o2 = drag.orig;
-        const id = drag.id;
-        const sh2 = shapes.find((s2) => s2.id === id);
-        if (sh2) {
-          sh2.a = { x: o2.a.x + dx, y: o2.a.y + dy };
-          sh2.b = { x: o2.b.x + dx, y: o2.b.y + dy };
-          if (o2.points) sh2.points = o2.points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy }));
-          dirty = true;
-        }
-        schedule();
-        return;
-      }
-      const sh = drag.shape;
-      for (const pe of batch.length ? batch : [e2]) {
-        const p = toImg(pe.clientX, pe.clientY);
-        if (sh.points) appendPoint(sh.points, p, 1.5 * k());
-        else sh.b = p;
-      }
-      if (!sh.points && e2.shiftKey) sh.b = constrainEnd(sh.kind === "blur" ? "rect" : sh.kind, sh.a, sh.b);
-      schedule();
-    });
-    const endPointer = (e2) => {
-      if (!drag || e2.pointerId !== drag.pointerId) return;
-      try {
-        stage.releasePointerCapture(e2.pointerId);
-      } catch (e3) {
-      }
-      const d = drag;
-      drag = null;
-      stageRect = null;
-      if (d.kind === "draw") {
-        const sh = d.shape;
-        const tiny = sh.points ? sh.points.length < 2 || Math.hypot(sh.points[sh.points.length - 1].x - sh.points[0].x, sh.points[sh.points.length - 1].y - sh.points[0].y) < 3 * k() && sh.points.length < 4 : Math.hypot(sh.b.x - sh.a.x, sh.b.y - sh.a.y) < 4 * k();
-        shapes = shapes.filter((s2) => s2 !== sh);
-        if (!tiny && e2.type === "pointerup") {
-          snapshot2();
-          shapes.push(sh);
-          dirty = true;
-        }
-      } else if (d.kind === "erase" && d.count === 0) {
-        undo.pop();
-      }
-      render2();
-    };
-    stage.addEventListener("pointerup", endPointer);
-    stage.addEventListener("pointercancel", endPointer);
-    stage.addEventListener("dblclick", (e2) => {
-      const id = shapeAt(e2);
-      const sh = shapes.find((s2) => s2.id === id);
-      if ((sh == null ? void 0 : sh.kind) === "text") {
-        const r2 = stage.getBoundingClientRect();
-        const cx = r2.left + sh.a.x / W * r2.width, cy = r2.top + sh.a.y / H * r2.height;
-        openText(cx, cy, sh.a, sh);
-      }
-    });
-    function openText(cx, cy, at, editing) {
-      var _a3;
-      commitText();
-      const r2 = stage.getBoundingClientRect();
-      const fs = ((_a3 = editing == null ? void 0 : editing.size) != null ? _a3 : sizeFor("text")) / k();
-      const input2 = document.createElement("input");
-      input2.type = "text";
-      input2.className = "tb-se-text";
-      input2.placeholder = "Type, then Enter";
-      input2.setAttribute("aria-label", "Text label");
-      input2.maxLength = 300;
-      input2.value = (editing == null ? void 0 : editing.text) || "";
-      input2.style.left = `${cx - r2.left}px`;
-      input2.style.top = `${cy - r2.top - fs * 0.85}px`;
-      input2.style.fontSize = `${fs}px`;
-      input2.style.color = (editing == null ? void 0 : editing.color) || color;
-      stage.appendChild(input2);
-      textEdit = { input: input2, at, editing };
-      input2.addEventListener("keydown", (ev) => {
-        ev.stopPropagation();
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          commitText();
-        } else if (ev.key === "Escape") {
-          ev.preventDefault();
-          commitText(true);
-        }
-      });
-      input2.addEventListener("blur", () => commitText());
-      input2.focus({ preventScroll: true });
-      if (editing) input2.select();
-    }
-    function commitText(cancel = false) {
-      const t2 = textEdit;
-      if (!t2) return;
-      textEdit = null;
-      const value = t2.input.value.trim();
-      t2.input.remove();
-      if (cancel) return;
-      if (t2.editing) {
-        if (value === t2.editing.text) return;
-        snapshot2();
-        if (value) t2.editing.text = value;
-        else shapes = shapes.filter((s2) => s2 !== t2.editing);
-      } else {
-        if (!value) return;
-        snapshot2();
-        shapes.push({ id: `s${++seq}`, kind: "text", color, size: sizeFor("text"), a: t2.at, b: t2.at, text: value });
-      }
-      dirty = true;
-      render2();
-    }
-    overlay.addEventListener("click", (e2) => {
-      const b = e2.target.closest("button");
-      if (!b || !overlay.contains(b)) return;
-      if (b.dataset.seTool) {
-        setTool(b.dataset.seTool);
-        return;
-      }
-      if (b.dataset.seColor) {
-        setColor(b.dataset.seColor);
-        return;
-      }
-      if (b.dataset.seSize) {
-        sizeKey = b.dataset.seSize;
-        render2();
-        return;
-      }
-      switch (b.dataset.se) {
-        case "undo":
-          doUndo();
-          break;
-        case "redo":
-          doRedo();
-          break;
-        case "clear":
-          if (shapes.length) {
-            snapshot2();
-            shapes = [];
-            selected = null;
-            dirty = true;
-            render2();
-          }
-          break;
-        case "close":
-        case "cancel":
-          requestClose();
-          break;
-        case "save":
-          void save();
-          break;
-        case "download":
-          void download();
-          break;
-        case "copy":
-          void copy();
-          break;
-        case "discard":
-          close();
-          break;
-        case "keep":
-          confirmingClose = false;
-          showFoot();
-          break;
-      }
-    });
-    const doUndo = () => {
-      commitText();
-      const prev = undo.pop();
-      if (!prev) return;
-      redo.push(shapes);
-      shapes = prev;
-      selected = null;
-      dirty = true;
-      render2();
-    };
-    const doRedo = () => {
-      const next = redo.pop();
-      if (!next) return;
-      undo.push(shapes);
-      shapes = next;
-      dirty = true;
-      render2();
-    };
-    const onKey3 = (e2) => {
-      const path = typeof e2.composedPath === "function" ? e2.composedPath() : [e2.target];
-      if (path.some(isEditableNode)) return;
-      const mod = e2.ctrlKey || e2.metaKey;
-      const key = e2.key.toLowerCase();
-      let handled = true;
-      if (mod && key === "z") {
-        if (e2.shiftKey) doRedo();
-        else doUndo();
-      } else if (mod && key === "y") doRedo();
-      else if (mod && key === "enter") void save();
-      else if (e2.key === "Escape") {
-        if (confirmingClose) {
-          confirmingClose = false;
-          showFoot();
-        } else if (selected) {
-          selected = null;
-          render2();
-        } else requestClose();
-      } else if ((e2.key === "Delete" || e2.key === "Backspace") && selected) {
-        snapshot2();
-        shapes = shapes.filter((s2) => s2.id !== selected);
-        selected = null;
-        dirty = true;
-        render2();
-      } else if (!mod && !e2.altKey && !e2.repeat) {
-        const t2 = EDITOR_TOOLS.find((x) => x.key.toLowerCase() === key);
-        if (t2) setTool(t2.tool);
-        else if (key === "[" || key === "]") {
-          const order = ["S", "M", "L"];
-          const i2 = Math.max(0, Math.min(2, order.indexOf(sizeKey) + (key === "]" ? 1 : -1)));
-          sizeKey = order[i2];
-          render2();
-        } else handled = false;
-      } else handled = false;
-      if (handled) {
-        e2.preventDefault();
-        e2.stopPropagation();
-      }
-    };
-    document.addEventListener("keydown", onKey3, true);
-    const flatten = async () => {
-      commitText();
-      if (!img.complete) await img.decode().catch(() => {
-      });
-      const c2 = document.createElement("canvas");
-      c2.width = W;
-      c2.height = H;
-      const ctx = c2.getContext("2d");
-      ctx.drawImage(img, 0, 0, W, H);
-      for (const sh of shapes) _paint(ctx, sh, pixelSrc);
-      return c2;
-    };
-    const save = async () => {
-      var _a3;
-      const c2 = await flatten();
-      const dataUrl = c2.toDataURL("image/png");
-      try {
-        opts.onSave({ dataUrl, width: W, height: H });
-      } catch (e2) {
-      }
-      dirty = false;
-      (_a3 = opts.toast) == null ? void 0 : _a3.call(opts, shapes.length ? `\u2713 Saved ${shapes.length} mark${shapes.length === 1 ? "" : "s"} to ${opts.filename}` : `\u2713 Saved ${opts.filename}`);
-      close();
-    };
-    const download = async () => {
-      var _a3;
-      const c2 = await flatten();
-      const a2 = document.createElement("a");
-      a2.href = c2.toDataURL("image/png");
-      a2.download = opts.filename.replace(/\.(png|jpe?g|webp)$/i, "") + ".png";
-      document.body.appendChild(a2);
-      a2.click();
-      a2.remove();
-      (_a3 = opts.toast) == null ? void 0 : _a3.call(opts, `\u2713 Downloaded ${a2.download}`);
-    };
-    const canCopy = typeof ClipboardItem !== "undefined" && !!((_a2 = navigator.clipboard) == null ? void 0 : _a2.write);
-    const copyBtn = q2("[data-se='copy']");
-    if (!canCopy) copyBtn.remove();
-    const copy = async () => {
-      var _a3, _b;
-      try {
-        const c2 = await flatten();
-        const blob2 = await new Promise((res, rej) => c2.toBlob((b) => b ? res(b) : rej(new Error("encode failed")), "image/png"));
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob2 })]);
-        (_a3 = opts.toast) == null ? void 0 : _a3.call(opts, "\u2713 Image copied \u2014 paste it into Slack, Jira or GitHub");
-      } catch (e2) {
-        (_b = opts.toast) == null ? void 0 : _b.call(opts, "Couldn't copy here \u2014 use Download instead");
-      }
-    };
-    const foot = q2(".tb-se-foot");
-    const footHtml = foot.innerHTML;
-    const showFoot = () => {
-      var _a3;
-      setInnerHTML(foot, footHtml);
-      if (!canCopy) (_a3 = foot.querySelector("[data-se='copy']")) == null ? void 0 : _a3.remove();
-      _sync();
-    };
-    const requestClose = () => {
-      var _a3;
-      commitText();
-      if (!dirty || shapes.length === 0) {
-        close();
-        return;
-      }
-      confirmingClose = true;
-      setInnerHTML(foot, `
-      <span class="tb-se-status tb-se-warn">Discard ${shapes.length} unsaved mark${shapes.length === 1 ? "" : "s"}?</span>
-      <button type="button" class="tb-se-act" data-se="keep">Keep editing</button>
-      <button type="button" class="tb-se-act tb-se-danger" data-se="discard">Discard</button>
-      <button type="button" class="tb-se-act tb-se-primary" data-se="save">Save</button>`);
-      (_a3 = foot.querySelector("[data-se='keep']")) == null ? void 0 : _a3.focus();
-    };
-    const wrap = q2(".tb-se-stage-wrap");
-    const layout = () => {
-      if (W <= 1) return;
-      const r2 = wrap.getBoundingClientRect();
-      const scale = Math.min(r2.width / W, r2.height / H, 1);
-      stage.style.width = `${Math.max(1, Math.floor(W * scale))}px`;
-      stage.style.height = `${Math.max(1, Math.floor(H * scale))}px`;
-    };
-    const onResize = () => {
-      layout();
-      render2();
-    };
-    window.addEventListener("resize", onResize);
-    function close() {
-      if (raf) cancelAnimationFrame(raf);
-      document.removeEventListener("keydown", onKey3, true);
-      window.removeEventListener("resize", onResize);
-      overlay.remove();
-      if (_open === close) _open = null;
-    }
-    _open = close;
-    img.onload = () => {
-      W = img.naturalWidth || 1;
-      H = img.naturalHeight || 1;
-      svg2.setAttribute("viewBox", `0 0 ${W} ${H}`);
-      svg2.setAttribute("preserveAspectRatio", "none");
-      stage.append(img, blurLayer, svg2);
-      pixelSrc = _pixelate(img, W, H);
-      layout();
-      render2();
-    };
-    img.onerror = () => {
-      hintEl.textContent = "Couldn't load this screenshot.";
-    };
-    img.src = opts.dataUrl;
-    _sync();
-    return close;
-  }
-  function _shapeSvg(sh, selected, k) {
-    const g = document.createElementNS(SVG_NS, "g");
-    g.setAttribute("data-se-id", sh.id);
-    g.setAttribute("data-se-kind", sh.kind);
-    const el = (tag, attrs) => {
-      const n2 = document.createElementNS(SVG_NS, tag);
-      for (const [a2, v2] of Object.entries(attrs)) n2.setAttribute(a2, String(v2));
-      g.appendChild(n2);
-      return n2;
-    };
-    const strokeAttrs = { fill: "none", stroke: sh.color, "stroke-width": sh.size, "stroke-linecap": "round", "stroke-linejoin": "round" };
-    const hitW = Math.max(sh.size, 14 * k);
-    const hit = (tag, attrs) => {
-      const n2 = el(tag, { ...attrs, class: "tb-se-hit", stroke: "transparent", "stroke-width": hitW, fill: "none" });
-      return n2;
-    };
-    const d = _shapePath(sh);
-    switch (sh.kind) {
-      case "pen":
-      case "line":
-        el("path", { d, ...strokeAttrs });
-        hit("path", { d });
-        break;
-      case "highlight":
-        el("path", { d, ...strokeAttrs, "stroke-opacity": 0.4 });
-        hit("path", { d });
-        break;
-      case "rect": {
-        const b = boxFrom(sh.a, sh.b);
-        el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, rx: sh.size, ...strokeAttrs });
-        hit("rect", { x: b.x, y: b.y, width: b.w, height: b.h });
-        break;
-      }
-      case "ellipse": {
-        const b = boxFrom(sh.a, sh.b);
-        const attrs = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2 };
-        el("ellipse", { ...attrs, ...strokeAttrs });
-        hit("ellipse", attrs);
-        break;
-      }
-      case "arrow": {
-        const ag = arrowGeometry(sh.a, sh.b, sh.size);
-        el("path", { d: ag.shaft, ...strokeAttrs });
-        el("path", { d: ag.head, fill: sh.color, stroke: sh.color, "stroke-width": Math.max(1, sh.size / 2), "stroke-linejoin": "round" });
-        hit("path", { d: `M ${sh.a.x} ${sh.a.y} L ${sh.b.x} ${sh.b.y}` });
-        break;
-      }
-      case "text": {
-        const t2 = el("text", {
-          x: sh.a.x,
-          y: sh.a.y,
-          fill: sh.color,
-          "font-size": sh.size,
-          "font-weight": 600,
-          "font-family": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
-          stroke: _halo(sh.color),
-          "stroke-width": Math.max(2, sh.size / 6),
-          "stroke-linejoin": "round",
-          "paint-order": "stroke"
-        });
-        t2.textContent = sh.text || "";
-        const w = (sh.text || "").length * sh.size * 0.58;
-        el("rect", { x: sh.a.x - 4 * k, y: sh.a.y - sh.size, width: w + 8 * k, height: sh.size * 1.3, class: "tb-se-hit tb-se-hit-fill", fill: "transparent" });
-        break;
-      }
-      case "step": {
-        el("circle", { cx: sh.a.x, cy: sh.a.y, r: sh.size, fill: sh.color, stroke: "#ffffff", "stroke-width": Math.max(1.5, sh.size / 7) });
-        const t2 = el("text", {
-          x: sh.a.x,
-          y: sh.a.y,
-          fill: _onColor(sh.color),
-          "font-size": sh.size * 1.15,
-          "font-weight": 700,
-          "text-anchor": "middle",
-          "dominant-baseline": "central",
-          "font-family": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
-        });
-        t2.textContent = String(sh.n || 1);
-        el("circle", { cx: sh.a.x, cy: sh.a.y, r: sh.size, class: "tb-se-hit tb-se-hit-fill", fill: "transparent" });
-        break;
-      }
-      case "blur": {
-        const b = boxFrom(sh.a, sh.b);
-        el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, fill: "none", stroke: "rgba(255,255,255,0.7)", "stroke-width": 1.5 * k, "stroke-dasharray": `${5 * k} ${4 * k}`, class: "tb-se-edge" });
-        el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: "tb-se-hit tb-se-hit-fill", fill: "transparent" });
-        break;
-      }
-    }
-    if (selected) {
-      const box2 = _bounds(sh);
-      const pad = 6 * k;
-      el("rect", { x: box2.x - pad, y: box2.y - pad, width: box2.w + pad * 2, height: box2.h + pad * 2, fill: "none", stroke: "#3b82f6", "stroke-width": 1.5 * k, "stroke-dasharray": `${4 * k} ${3 * k}`, class: "tb-se-sel" });
-    }
-    return g;
-  }
-  function _shapePath(sh) {
-    if (sh.points) return smoothPathData(sh.points);
-    return `M ${sh.a.x} ${sh.a.y} L ${sh.b.x} ${sh.b.y}`;
-  }
-  function _bounds(sh) {
-    if (sh.kind === "step") return { x: sh.a.x - sh.size, y: sh.a.y - sh.size, w: sh.size * 2, h: sh.size * 2 };
-    if (sh.kind === "text") return { x: sh.a.x, y: sh.a.y - sh.size, w: (sh.text || "").length * sh.size * 0.58, h: sh.size * 1.3 };
-    if (sh.points && sh.points.length) {
-      const xs = sh.points.map((p) => p.x), ys = sh.points.map((p) => p.y);
-      const x = Math.min(...xs), y = Math.min(...ys);
-      return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-    }
-    return boxFrom(sh.a, sh.b);
-  }
-  function _isLight(hex2) {
-    const m = /^#?([0-9a-f]{6})$/i.exec(hex2);
-    if (!m) return false;
-    const n2 = parseInt(m[1], 16);
-    const r2 = n2 >> 16 & 255, g = n2 >> 8 & 255, b = n2 & 255;
-    return 0.299 * r2 + 0.587 * g + 0.114 * b > 170;
-  }
-  function _pixelate(img, W, H) {
-    const cell = Math.max(8, Math.round(Math.min(W, H) / 60));
-    const small = document.createElement("canvas");
-    small.width = Math.max(1, Math.ceil(W / cell));
-    small.height = Math.max(1, Math.ceil(H / cell));
-    small.getContext("2d").drawImage(img, 0, 0, small.width, small.height);
-    const big = document.createElement("canvas");
-    big.width = W;
-    big.height = H;
-    const bctx = big.getContext("2d");
-    bctx.imageSmoothingEnabled = false;
-    bctx.drawImage(small, 0, 0, W, H);
-    return big;
-  }
-  function _blurCanvas(sh, src, W, H) {
-    const b = boxFrom(sh.a, sh.b);
-    const c2 = document.createElement("canvas");
-    c2.dataset.seId = sh.id;
-    c2.className = "tb-se-blur";
-    c2.width = Math.max(1, Math.round(b.w));
-    c2.height = Math.max(1, Math.round(b.h));
-    c2.style.left = `${b.x / W * 100}%`;
-    c2.style.top = `${b.y / H * 100}%`;
-    c2.style.width = `${b.w / W * 100}%`;
-    c2.style.height = `${b.h / H * 100}%`;
-    if (src && b.w >= 1 && b.h >= 1) c2.getContext("2d").drawImage(src, b.x, b.y, b.w, b.h, 0, 0, c2.width, c2.height);
-    return c2;
-  }
-  function _paint(ctx, sh, pixelSrc) {
-    ctx.save();
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = sh.color;
-    ctx.fillStyle = sh.color;
-    ctx.lineWidth = sh.size;
-    switch (sh.kind) {
-      case "blur": {
-        const b = boxFrom(sh.a, sh.b);
-        if (pixelSrc && b.w >= 1 && b.h >= 1) ctx.drawImage(pixelSrc, b.x, b.y, b.w, b.h, b.x, b.y, b.w, b.h);
-        break;
-      }
-      case "pen":
-      case "line":
-        ctx.stroke(new Path2D(_shapePath(sh)));
-        break;
-      case "highlight":
-        ctx.globalAlpha = 0.4;
-        ctx.stroke(new Path2D(_shapePath(sh)));
-        break;
-      case "rect": {
-        const b = boxFrom(sh.a, sh.b);
-        const r2 = Math.min(sh.size, b.w / 2, b.h / 2);
-        const p = new Path2D();
-        p.moveTo(b.x + r2, b.y);
-        p.arcTo(b.x + b.w, b.y, b.x + b.w, b.y + b.h, r2);
-        p.arcTo(b.x + b.w, b.y + b.h, b.x, b.y + b.h, r2);
-        p.arcTo(b.x, b.y + b.h, b.x, b.y, r2);
-        p.arcTo(b.x, b.y, b.x + b.w, b.y, r2);
-        p.closePath();
-        ctx.stroke(p);
-        break;
-      }
-      case "ellipse": {
-        const b = boxFrom(sh.a, sh.b);
-        ctx.beginPath();
-        ctx.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, b.h / 2, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        break;
-      }
-      case "arrow": {
-        const ag = arrowGeometry(sh.a, sh.b, sh.size);
-        ctx.stroke(new Path2D(ag.shaft));
-        const head = new Path2D(ag.head);
-        ctx.lineWidth = Math.max(1, sh.size / 2);
-        ctx.fill(head);
-        ctx.stroke(head);
-        break;
-      }
-      case "text": {
-        ctx.font = `600 ${sh.size}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
-        ctx.textBaseline = "alphabetic";
-        ctx.lineWidth = Math.max(2, sh.size / 6);
-        ctx.strokeStyle = _halo(sh.color);
-        ctx.strokeText(sh.text || "", sh.a.x, sh.a.y);
-        ctx.fillText(sh.text || "", sh.a.x, sh.a.y);
-        break;
-      }
-      case "step": {
-        ctx.beginPath();
-        ctx.arc(sh.a.x, sh.a.y, sh.size, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.lineWidth = Math.max(1.5, sh.size / 7);
-        ctx.strokeStyle = "#ffffff";
-        ctx.stroke();
-        ctx.fillStyle = _onColor(sh.color);
-        ctx.font = `700 ${sh.size * 1.15}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(String(sh.n || 1), sh.a.x, sh.a.y + sh.size * 0.05);
-        break;
-      }
-    }
-    ctx.restore();
-  }
-  function _hint(tool, hasSel) {
-    switch (tool) {
-      case "select":
-        return hasSel ? "Drag to move \xB7 Delete removes it \xB7 double-click text to edit" : "Click a mark to select it, then drag to move";
-      case "text":
-        return "Click where the label goes, type, press Enter";
-      case "step":
-        return "Click to drop numbered steps \u2014 1, 2, 3 \u2014 in the order things happen";
-      case "blur":
-        return "Drag over emails, names or tokens to pixelate them in the saved image";
-      case "erase":
-        return "Click or drag across marks to remove them";
-      default:
-        return "Drag to draw \xB7 Shift keeps lines straight and boxes square \xB7 [ ] change size";
-    }
-  }
-  function _esc(s2) {
-    return s2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  }
-  function _injectStyles() {
-    if (document.getElementById(STYLE_ID)) return;
-    const O = `#${OVERLAY_ID}`;
-    const st = createStyleTag(STYLE_ID);
-    st.textContent = `
-    ${O} { position:fixed; inset:0; z-index:2147483647; display:flex; flex-direction:column; align-items:center; gap:10px; padding:14px 16px 16px; box-sizing:border-box;
-      background:rgba(9,10,15,0.94); font-family:var(--tb-font-family, system-ui, -apple-system, 'Segoe UI', sans-serif); color:#e9eaee; pointer-events:auto; }
-    ${O} *, ${O} *::before, ${O} *::after { box-sizing:border-box; }
-    ${O} button { font-family:inherit; }
-    ${O} .tb-se-head { width:100%; max-width:1200px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
-    ${O} .tb-se-title { font-size:14px; font-weight:600; display:flex; align-items:baseline; gap:10px; min-width:0; }
-    ${O} .tb-se-file { font:400 11px var(--tb-font-mono, ui-monospace, monospace); color:rgba(255,255,255,0.45); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    ${O} .tb-se-bar { display:flex; align-items:center; flex-wrap:wrap; justify-content:center; gap:2px; padding:5px 8px; max-width:100%;
-      background:#1b1d24; border:1px solid rgba(255,255,255,0.07); border-radius:999px; box-shadow:0 12px 40px rgba(0,0,0,0.45); }
-    ${O} .tb-se-group { display:inline-flex; align-items:center; gap:5px; padding:0 3px; }
-    ${O} .tb-se-sep { width:1px; height:18px; background:rgba(255,255,255,0.1); margin:0 5px; }
-    ${O} .tb-se-btn { position:relative; width:32px; height:32px; border-radius:999px; border:none; padding:0; display:inline-flex; align-items:center; justify-content:center;
-      background:transparent; color:rgba(255,255,255,0.78); cursor:pointer; transition:background .12s, color .12s; }
-    ${O} .tb-se-btn:hover:not(:disabled) { background:rgba(255,255,255,0.08); color:#fff; }
-    ${O} .tb-se-btn[aria-pressed="true"] { background:#FF5C6C; color:#14161c; }
-    ${O} .tb-se-btn:disabled { opacity:.3; cursor:default; }
-    ${O} .tb-se-swatch { width:16px; height:16px; border-radius:50%; border:none; padding:0; cursor:pointer; box-shadow:inset 0 0 0 1px rgba(255,255,255,0.2); transition:transform .1s; }
-    ${O} .tb-se-swatch:hover { transform:scale(1.15); }
-    ${O} .tb-se-swatch[aria-pressed="true"] { transform:scale(1.1); box-shadow:0 0 0 2px #1b1d24, 0 0 0 3.5px #fff; }
-    ${O} .tb-se-size { width:26px; height:26px; border:none; border-radius:8px; background:transparent; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0 5px; }
-    ${O} .tb-se-size span { display:block; width:100%; border-radius:4px; background:rgba(255,255,255,0.7); }
-    ${O} .tb-se-size:hover { background:rgba(255,255,255,0.08); }
-    ${O} .tb-se-size[aria-pressed="true"] { background:rgba(255,92,108,0.2); }
-    ${O} .tb-se-size[aria-pressed="true"] span { background:#FF8590; }
-    ${O} [data-tip]:hover::after { content:attr(data-tip); position:absolute; top:calc(100% + 8px); left:50%; transform:translateX(-50%); white-space:nowrap;
-      padding:5px 8px; border-radius:6px; background:#fff; color:#14161c; font-size:11px; font-weight:500; pointer-events:none; z-index:3; box-shadow:0 4px 14px rgba(0,0,0,0.3); }
-    ${O} .tb-se-swatch[data-tip]:hover::after { content:none; }
-    ${O} .tb-se-stage-wrap { flex:1; min-height:0; width:100%; display:flex; align-items:center; justify-content:center; }
-    ${O} .tb-se-stage { position:relative; flex-shrink:0; border-radius:8px; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,0.6);
-      touch-action:none; user-select:none; cursor:crosshair; background:#fff; }
-    ${O} .tb-se-stage[data-tool="text"] { cursor:text; }
-    ${O} .tb-se-stage[data-tool="step"] { cursor:copy; }
-    ${O} .tb-se-stage[data-tool="select"] { cursor:default; }
-    ${O} .tb-se-stage[data-tool="select"][data-hover="1"] { cursor:move; }
-    ${O} .tb-se-stage[data-tool="erase"] { cursor:cell; }
-    ${O} .tb-se-img { display:block; width:100%; height:100%; pointer-events:none; }
-    ${O} .tb-se-blurs, ${O} .tb-se-svg { position:absolute; inset:0; width:100%; height:100%; }
-    ${O} .tb-se-blurs { pointer-events:none; }
-    ${O} .tb-se-blur { position:absolute; display:block; image-rendering:pixelated; }
-    ${O} .tb-se-svg { overflow:visible; pointer-events:none; }
-    ${O} .tb-se-hit { pointer-events:none; }
-    ${O} .tb-se-svg.tb-se-hitmode .tb-se-hit { pointer-events:stroke; }
-    ${O} .tb-se-svg.tb-se-hitmode .tb-se-hit-fill { pointer-events:all; }
-    ${O} .tb-se-text { position:absolute; z-index:4; min-width:160px; margin:0; padding:1px 4px; border:1.5px dashed currentColor; border-radius:4px; outline:none;
-      background:rgba(255,255,255,0.85); font-weight:600; font-family:system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; line-height:1.2; }
-    ${O} .tb-se-hint { min-height:16px; font-size:12px; color:rgba(255,255,255,0.6); text-align:center; }
-    ${O} .tb-se-foot { width:100%; max-width:1200px; display:flex; align-items:center; gap:8px; }
-    ${O} .tb-se-status { flex:1; font-size:12px; color:rgba(255,255,255,0.55); }
-    ${O} .tb-se-warn { color:#fbbf24; font-weight:500; }
-    ${O} .tb-se-act { position:relative; padding:8px 16px; border-radius:8px; border:1px solid rgba(255,255,255,0.14); background:rgba(255,255,255,0.04); color:#e9eaee;
-      font-size:13px; font-weight:500; cursor:pointer; }
-    ${O} .tb-se-act:hover { background:rgba(255,255,255,0.1); }
-    ${O} .tb-se-primary { background:#FF5C6C; border-color:#FF5C6C; color:#14161c; font-weight:600; }
-    ${O} .tb-se-primary:hover { background:#ff7480; }
-    ${O} .tb-se-danger { color:#fca5a5; border-color:rgba(248,113,113,0.4); }
-    ${O} .tb-se-foot [data-tip]:hover::after { top:auto; bottom:calc(100% + 8px); }
-  `;
-    document.head.appendChild(st);
-  }
-  var OVERLAY_ID, STYLE_ID, SVG_NS, EDITOR_COLORS, SIZES, ico, EDITOR_TOOLS, _open, _halo, _onColor;
-  var init_screenshot_editor = __esm({
-    "src/ui/screenshot-editor.ts"() {
-      "use strict";
-      init_annotate_geometry();
-      init_helpers();
-      OVERLAY_ID = "tracebug-shot-editor";
-      STYLE_ID = "tracebug-shot-editor-styles";
-      SVG_NS = "http://www.w3.org/2000/svg";
-      EDITOR_COLORS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7", "#111827", "#ffffff"];
-      SIZES = { S: 2, M: 4, L: 7 };
-      ico = (b) => `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${b}</svg>`;
-      EDITOR_TOOLS = [
-        { tool: "select", label: "Select & move", key: "V", icon: ico(`<path d="M4 3l7 17 2.5-7.5L21 10z"/>`) },
-        { tool: "pen", label: "Pen", key: "P", icon: ico(`<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>`) },
-        { tool: "rect", label: "Box", key: "R", icon: ico(`<rect x="4" y="5" width="16" height="14" rx="1.5"/>`) },
-        { tool: "ellipse", label: "Ellipse", key: "O", icon: ico(`<ellipse cx="12" cy="12" rx="9" ry="7"/>`) },
-        { tool: "arrow", label: "Arrow", key: "A", icon: ico(`<path d="M5 19 19 5"/><path d="M9 5h10v10"/>`) },
-        { tool: "line", label: "Line", key: "L", icon: ico(`<path d="M5 19 19 5"/>`) },
-        { tool: "text", label: "Text", key: "T", icon: ico(`<path d="M5 7V5h14v2"/><path d="M12 5v14"/><path d="M9 19h6"/>`) },
-        { tool: "highlight", label: "Highlighter", key: "H", icon: ico(`<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>`) },
-        { tool: "step", label: "Numbered step", key: "N", icon: ico(`<circle cx="12" cy="12" r="9"/><path d="M10.5 9.5 12 8v8"/>`) },
-        { tool: "blur", label: "Pixelate \u2014 hide private info", key: "B", icon: ico(`<rect x="3" y="3" width="6" height="6"/><rect x="9" y="9" width="6" height="6"/><rect x="15" y="3" width="6" height="6"/><rect x="3" y="15" width="6" height="6"/><rect x="15" y="15" width="6" height="6"/>`) },
-        { tool: "erase", label: "Eraser \u2014 click a mark to remove it", key: "E", icon: ico(`<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>`) }
-      ];
-      _open = null;
-      _halo = (c2) => _isLight(c2) ? "#111827" : "#ffffff";
-      _onColor = (c2) => _isLight(c2) ? "#111827" : "#ffffff";
-    }
-  });
-
-  // tb-stub:html2canvas
-  var html2canvas_exports = {};
-  __export(html2canvas_exports, {
-    default: () => html2canvas_default
-  });
-  var html2canvas_default;
-  var init_html2canvas = __esm({
-    "tb-stub:html2canvas"() {
-      "use strict";
-      html2canvas_default = null;
-    }
-  });
-
-  // src/screenshot.ts
-  function loadHtml2CanvasShared() {
-    return loadHtml2Canvas();
-  }
-  function html2canvasFromWindow() {
-    const fn = window.html2canvas;
-    return typeof fn === "function" ? fn : null;
-  }
-  function loadHtml2Canvas() {
-    if (_html2canvasPromise) return _html2canvasPromise;
-    _html2canvasPromise = Promise.resolve().then(() => (init_html2canvas(), html2canvas_exports)).then((mod) => {
-      const fn = mod.default || mod;
-      return typeof fn === "function" ? fn : html2canvasFromWindow();
-    }).catch(() => html2canvasFromWindow());
-    return _html2canvasPromise;
-  }
-  function isNonRenderingLink(el) {
-    if (el.tagName !== "LINK") return false;
-    const rel = (el.getAttribute("rel") || "").toLowerCase();
-    return /(^|\s)(preload|prefetch|modulepreload|preconnect|dns-prefetch)(\s|$)/.test(rel);
-  }
-  function isExtensionContext() {
-    return !!window.__TRACEBUG_INITIALIZED__;
-  }
-  function captureViaExtension() {
-    return new Promise((resolve) => {
-      const handler = (e2) => {
-        var _a2;
-        window.removeEventListener("tracebug-ext-screenshot-result", handler);
-        const dataUrl = (_a2 = e2.detail) == null ? void 0 : _a2.dataUrl;
-        resolve(dataUrl || null);
-      };
-      window.addEventListener("tracebug-ext-screenshot-result", handler);
-      window.dispatchEvent(new CustomEvent("tracebug-request-screenshot"));
-      setTimeout(() => {
-        window.removeEventListener("tracebug-ext-screenshot-result", handler);
-        resolve(null);
-      }, 3e3);
-    });
-  }
-  function getScreenshots() {
-    return [...screenshots];
-  }
-  function clearScreenshots() {
-    screenshots.length = 0;
-    screenshotCounter = 0;
-  }
-  function removeScreenshot(id) {
-    const idx = screenshots.findIndex((s2) => s2.id === id);
-    if (idx < 0) return false;
-    screenshots.splice(idx, 1);
-    return true;
-  }
-  function pushScreenshot(ss) {
-    screenshots.push(ss);
-    if (screenshots.length > MAX_SCREENSHOTS) {
-      screenshots.splice(0, screenshots.length - MAX_SCREENSHOTS);
-    }
-  }
-  function updateScreenshot(id, patch2) {
-    const ss = screenshots.find((s2) => s2.id === id);
-    if (!ss) return false;
-    if (patch2.dataUrl !== void 0) ss.dataUrl = patch2.dataUrl;
-    if (patch2.filename !== void 0) ss.filename = patch2.filename;
-    if (patch2.width !== void 0) ss.width = patch2.width;
-    if (patch2.height !== void 0) ss.height = patch2.height;
-    return true;
-  }
-  function captureScreenshot(lastEvent, options) {
-    const run2 = _captureLock.then(() => _captureScreenshotImpl(lastEvent, options));
-    _captureLock = run2.catch(() => {
-    });
-    return run2;
-  }
-  async function _captureScreenshotImpl(lastEvent, options) {
-    var _a2, _b, _c, _d, _e;
-    screenshotCounter++;
-    const includeAnnotations = (_a2 = options == null ? void 0 : options.includeAnnotations) != null ? _a2 : false;
-    const highlightClicked = (_b = options == null ? void 0 : options.highlightClicked) != null ? _b : false;
-    const eventContext = lastEvent ? buildEventLabel(lastEvent) : includeAnnotations ? "annotated_capture" : "manual_capture";
-    const filename = `${String(screenshotCounter).padStart(2, "0")}_${sanitizeFilename(eventContext)}.png`;
-    const root2 = document.getElementById("tracebug-root");
-    const hiddenEls = [];
-    if (root2) {
-      if (includeAnnotations) {
-        for (const child of Array.from(root2.children)) {
-          const tag = ((_c = child.dataset) == null ? void 0 : _c.tracebug) || child.id || "";
-          const isAnnotation = tag === "annotation-badge" || tag === "annotation-outline";
-          if (!isAnnotation) {
-            child.style.display = "none";
-            hiddenEls.push(child);
-          }
-        }
-      } else {
-        root2.style.display = "none";
-      }
-    }
-    let dataUrl;
-    let width = window.innerWidth;
-    let height = window.innerHeight;
-    try {
-      if (isExtensionContext()) {
-        const extDataUrl = await captureViaExtension();
-        if (extDataUrl) {
-          dataUrl = extDataUrl;
-        } else {
-          dataUrl = await captureViaCanvas();
-        }
-      } else {
-        const renderer = await loadHtml2Canvas();
-        if (renderer) {
-          const canvas = await renderer(document.body, {
-            useCORS: true,
-            allowTaint: true,
-            scale: 1,
-            logging: false,
-            width: window.innerWidth,
-            height: window.innerHeight,
-            windowWidth: window.innerWidth,
-            windowHeight: window.innerHeight,
-            ignoreElements: (el) => {
-              var _a3, _b2;
-              if (isNonRenderingLink(el)) return true;
-              if (includeAnnotations) {
-                const tbAttr = ((_a3 = el.dataset) == null ? void 0 : _a3.tracebug) || "";
-                if (tbAttr === "annotation-badge" || tbAttr === "annotation-outline") return false;
-                if (hiddenEls.includes(el)) return true;
-                if (el.id === "tracebug-root") return false;
-                if (tbAttr) return true;
-              } else {
-                if (el.id === "tracebug-root") return true;
-                if ((_b2 = el.dataset) == null ? void 0 : _b2.tracebug) return true;
-              }
-              return false;
-            }
-          });
-          dataUrl = canvas.toDataURL("image/png", 0.8);
-          width = canvas.width;
-          height = canvas.height;
-        } else {
-          dataUrl = await captureViaCanvas();
-        }
-      }
-    } catch (err) {
-      console.warn("[TraceBug] Screenshot capture error:", err);
-      dataUrl = await captureViaCanvas();
-    } finally {
-      if (includeAnnotations) {
-        hiddenEls.forEach((el) => el.style.display = "");
-      } else {
-        if (root2) root2.style.display = "";
-      }
-    }
-    let originalDataUrl;
-    if (highlightClicked && (lastEvent == null ? void 0 : lastEvent.type) === "click") {
-      const bbox = (_e = (_d = lastEvent == null ? void 0 : lastEvent.data) == null ? void 0 : _d.element) == null ? void 0 : _e.boundingBox;
-      if (bbox && isBoundingBoxInViewport(bbox)) {
-        try {
-          const highlighted = await drawClickHighlight(dataUrl, bbox);
-          if (highlighted) {
-            originalDataUrl = dataUrl;
-            dataUrl = highlighted;
-          }
-        } catch (err) {
-          if (typeof console !== "undefined") console.warn("[TraceBug] Click highlight failed:", err);
-        }
-      }
-    }
-    const screenshot = {
-      id: `ss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      timestamp: Date.now(),
-      dataUrl,
-      originalDataUrl,
-      filename,
-      eventContext,
-      page: window.location.pathname,
-      width,
-      height
-    };
-    screenshots.push(screenshot);
-    if (screenshots.length > MAX_SCREENSHOTS) {
-      screenshots.splice(0, screenshots.length - MAX_SCREENSHOTS);
-    }
-    return screenshot;
-  }
-  async function captureViaCanvas() {
-    const canvas = document.createElement("canvas");
-    canvas.width = 400;
-    canvas.height = 200;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      try {
-        return canvas.toDataURL("image/png");
-      } catch (e2) {
-        return "";
-      }
-    }
-    ctx.fillStyle = "#1a1a2e";
-    ctx.fillRect(0, 0, 400, 200);
-    ctx.fillStyle = "#e0e0e0";
-    ctx.font = "14px monospace";
-    ctx.fillText("Screenshot (html2canvas unavailable)", 20, 40);
-    ctx.fillStyle = "#888";
-    ctx.font = "12px monospace";
-    ctx.fillText(`Page: ${window.location.pathname}`, 20, 70);
-    ctx.fillText(`Time: ${(/* @__PURE__ */ new Date()).toLocaleTimeString()}`, 20, 90);
-    ctx.fillText(`Viewport: ${window.innerWidth}x${window.innerHeight}`, 20, 110);
-    return canvas.toDataURL("image/png");
-  }
-  function buildEventLabel(event) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h;
-    switch (event.type) {
-      case "click": {
-        const el = event.data.element;
-        const target = ((_a2 = el == null ? void 0 : el.text) == null ? void 0 : _a2.trim()) || (el == null ? void 0 : el.id) || (el == null ? void 0 : el.ariaLabel) || (el == null ? void 0 : el.tag) || "element";
-        return `click_${target}`;
-      }
-      case "input": {
-        const name = ((_b = event.data.element) == null ? void 0 : _b.name) || ((_c = event.data.element) == null ? void 0 : _c.id) || "field";
-        return `enter_${name}`;
-      }
-      case "select_change": {
-        const name = ((_d = event.data.element) == null ? void 0 : _d.name) || "dropdown";
-        const val = ((_e = event.data.element) == null ? void 0 : _e.selectedText) || "";
-        return `select_${name}_${val}`;
-      }
-      case "form_submit":
-        return `submit_${((_f = event.data.form) == null ? void 0 : _f.id) || "form"}`;
-      case "route_change":
-        return `navigate_${event.data.to || "page"}`;
-      case "api_request":
-        return `api_${(_g = event.data.request) == null ? void 0 : _g.method}_${(_h = event.data.request) == null ? void 0 : _h.statusCode}`;
-      case "error":
-      case "unhandled_rejection":
-        return "error_occurred";
-      default:
-        return event.type;
-    }
-  }
-  function downloadAllScreenshots() {
-    for (const ss of screenshots) {
-      downloadDataUrl(ss.dataUrl, ss.filename);
-    }
-  }
-  function downloadScreenshot(dataUrl, filename) {
-    downloadDataUrl(dataUrl, filename);
-  }
-  function downloadDataUrl(dataUrl, filename) {
-    const a2 = document.createElement("a");
-    a2.href = dataUrl;
-    a2.download = filename;
-    document.body.appendChild(a2);
-    a2.click();
-    document.body.removeChild(a2);
-  }
-  function sanitizeFilename(str) {
-    return str.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "").slice(0, 50);
-  }
-  function isBoundingBoxInViewport(bbox) {
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    if (bbox.width <= 0 || bbox.height <= 0) return false;
-    if (bbox.x + bbox.width < 0 || bbox.y + bbox.height < 0) return false;
-    if (bbox.x > vw || bbox.y > vh) return false;
-    return true;
-  }
-  async function drawClickHighlight(dataUrl, bbox) {
-    const img = await loadImage(dataUrl);
-    if (!img) return null;
-    const canvas = document.createElement("canvas");
-    canvas.width = img.naturalWidth;
-    canvas.height = img.naturalHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    if (typeof ctx.roundRect !== "function") {
-      ctx.roundRect = function(x2, y2, w2, h2, radii) {
-        const r2 = typeof radii === "number" ? radii : 0;
-        const rad = Math.min(r2, w2 / 2, h2 / 2);
-        this.moveTo(x2 + rad, y2);
-        this.lineTo(x2 + w2 - rad, y2);
-        this.quadraticCurveTo(x2 + w2, y2, x2 + w2, y2 + rad);
-        this.lineTo(x2 + w2, y2 + h2 - rad);
-        this.quadraticCurveTo(x2 + w2, y2 + h2, x2 + w2 - rad, y2 + h2);
-        this.lineTo(x2 + rad, y2 + h2);
-        this.quadraticCurveTo(x2, y2 + h2, x2, y2 + h2 - rad);
-        this.lineTo(x2, y2 + rad);
-        this.quadraticCurveTo(x2, y2, x2 + rad, y2);
-        this.closePath();
-      };
-    }
-    ctx.drawImage(img, 0, 0);
-    const scaleX = canvas.width / window.innerWidth;
-    const scaleY = canvas.height / window.innerHeight;
-    const x = bbox.x * scaleX;
-    const y = bbox.y * scaleY;
-    const w = bbox.width * scaleX;
-    const h = bbox.height * scaleY;
-    const padding = 8 * Math.max(scaleX, 1);
-    const maxW = canvas.width * 0.8;
-    const maxH = canvas.height * 0.8;
-    const ringW = Math.min(w + padding * 2, maxW);
-    const ringH = Math.min(h + padding * 2, maxH);
-    const ringX = x - padding;
-    const ringY = y - padding;
-    const ringR = Math.min(ringW, ringH) / 2 + 4;
-    ctx.fillStyle = "rgba(0, 0, 0, 0.18)";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.save();
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.beginPath();
-    ctx.roundRect(ringX, ringY, ringW, ringH, Math.min(12 * scaleX, ringR));
-    ctx.fill();
-    ctx.restore();
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(ringX, ringY, ringW, ringH, Math.min(12 * scaleX, ringR));
-    ctx.clip();
-    ctx.drawImage(img, 0, 0);
-    ctx.restore();
-    ctx.strokeStyle = "rgba(255,92,108, 0.85)";
-    ctx.lineWidth = Math.max(4 * scaleX, 3);
-    ctx.beginPath();
-    ctx.roundRect(ringX, ringY, ringW, ringH, Math.min(12 * scaleX, ringR));
-    ctx.stroke();
-    drawArrowToBox(ctx, canvas.width, canvas.height, ringX, ringY, ringW, ringH, scaleX);
-    try {
-      return canvas.toDataURL("image/png", 0.85);
-    } catch (e2) {
-      return null;
-    }
-  }
-  function drawArrowToBox(ctx, cw, ch, rx, ry, rw, rh, scale) {
-    const cx = rx + rw / 2;
-    const cy = ry + rh / 2;
-    const distLeft = rx;
-    const distRight = cw - (rx + rw);
-    const distTop = ry;
-    const distBottom = ch - (ry + rh);
-    const minDist = Math.min(distLeft, distRight, distTop, distBottom);
-    let startX, startY, endX, endY;
-    const margin = 24 * scale;
-    if (minDist === distLeft) {
-      startX = Math.max(8 * scale, rx - margin - 60 * scale);
-      startY = cy;
-      endX = rx - 6 * scale;
-      endY = cy;
-    } else if (minDist === distRight) {
-      startX = Math.min(cw - 8 * scale, rx + rw + margin + 60 * scale);
-      startY = cy;
-      endX = rx + rw + 6 * scale;
-      endY = cy;
-    } else if (minDist === distTop) {
-      startX = cx;
-      startY = Math.max(8 * scale, ry - margin - 60 * scale);
-      endX = cx;
-      endY = ry - 6 * scale;
-    } else {
-      startX = cx;
-      startY = Math.min(ch - 8 * scale, ry + rh + margin + 60 * scale);
-      endX = cx;
-      endY = ry + rh + 6 * scale;
-    }
-    ctx.save();
-    ctx.strokeStyle = "rgba(255,92,108, 0.95)";
-    ctx.fillStyle = "rgba(255,92,108, 0.95)";
-    ctx.lineWidth = Math.max(3 * scale, 2);
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(startX, startY);
-    ctx.lineTo(endX, endY);
-    ctx.stroke();
-    const angle = Math.atan2(endY - startY, endX - startX);
-    const head = 14 * scale;
-    ctx.beginPath();
-    ctx.moveTo(endX, endY);
-    ctx.lineTo(endX - head * Math.cos(angle - Math.PI / 6), endY - head * Math.sin(angle - Math.PI / 6));
-    ctx.lineTo(endX - head * Math.cos(angle + Math.PI / 6), endY - head * Math.sin(angle + Math.PI / 6));
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-  function loadImage(src) {
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
-      img.src = src;
-    });
-  }
-  var _html2canvasPromise, MAX_SCREENSHOTS, screenshotCounter, screenshots, _captureLock;
-  var init_screenshot = __esm({
-    "src/screenshot.ts"() {
-      "use strict";
-      _html2canvasPromise = null;
-      MAX_SCREENSHOTS = 50;
-      screenshotCounter = 0;
-      screenshots = [];
-      _captureLock = Promise.resolve();
     }
   });
 
@@ -3640,6 +1892,1938 @@ var TraceBugExtensionModule = (() => {
       CONSOLE_MSG_MAX = 1e4;
       CONSOLE_LEVEL_CAP = 50;
       _consoleCapped = /* @__PURE__ */ new Set();
+    }
+  });
+
+  // src/checks.ts
+  function setCheckEmitter(fn) {
+    _emit = fn;
+  }
+  function canAddChecks() {
+    return !!_emit;
+  }
+  function oneLine(s2, max) {
+    return (s2 || "").replace(/\s+/g, " ").trim().slice(0, max);
+  }
+  function isFieldElement(el) {
+    const tag = el.tagName.toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select";
+  }
+  function isSensitiveCheckTarget(el) {
+    if (!isFieldElement(el)) return false;
+    const name = el.getAttribute("name") || el.id || el.getAttribute("aria-label") || el.getAttribute("autocomplete") || "";
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    return isSensitiveField(name, type) || /cc-|password|one-time-code/i.test(el.getAttribute("autocomplete") || "");
+  }
+  function describeCheckTarget(el) {
+    var _a2;
+    const tag = el.tagName.toLowerCase();
+    const text = isFieldElement(el) ? "" : oneLine(el.innerText || el.textContent || "", 120);
+    const out = { tag, label: "" };
+    if (text) out.text = text;
+    if (el.id) out.id = el.id;
+    const testId = el.getAttribute("data-testid");
+    if (testId) out.testId = testId;
+    const aria = el.getAttribute("aria-label");
+    if (aria) out.ariaLabel = aria;
+    const role = el.getAttribute("role");
+    if (role) out.role = role;
+    const name = el.getAttribute("name");
+    if (name) out.name = name;
+    const type = el.getAttribute("type");
+    if (type) out.type = type;
+    try {
+      out.selector = buildSelector(el);
+    } catch (e2) {
+    }
+    const labelText = isFieldElement(el) && el.id ? oneLine(((_a2 = Array.from(document.getElementsByTagName("label")).find((l2) => l2.htmlFor === el.id)) == null ? void 0 : _a2.textContent) || "", 60) : "";
+    out.label = labelText || aria || oneLine(text, 60) || name || el.id || tag;
+    return out;
+  }
+  function suggestedExpected(el, kind) {
+    if (kind === "visible") return "";
+    if (kind === "value") return isFieldElement(el) && !isSensitiveCheckTarget(el) ? oneLine(el.value || "", CHECK_VALUE_MAX) : "";
+    return oneLine(el.innerText || el.textContent || "", kind === "contains" ? 80 : CHECK_VALUE_MAX);
+  }
+  function kindsFor(el) {
+    if (isFieldElement(el)) return isSensitiveCheckTarget(el) ? ["visible"] : ["value", "visible"];
+    return ["contains", "text", "visible"];
+  }
+  function buildCheckEvent(element, kind, expected, sensitive = false) {
+    if (!CHECK_KINDS[kind]) return null;
+    if (kind === "value" && sensitive) return null;
+    const check = { kind };
+    if (CHECK_KINDS[kind].needsValue) {
+      const v2 = oneLine(sanitizeTokenShapes(String(expected || "")), CHECK_VALUE_MAX);
+      if (!v2) return null;
+      check.expected = v2;
+    }
+    const el = { ...element };
+    if (el.text) el.text = sanitizeTokenShapes(el.text);
+    el.label = sanitizeTokenShapes(el.label || el.tag);
+    return { element: el, check };
+  }
+  function addCheck(element, kind, expected, sensitive = false) {
+    if (!_emit) return false;
+    const data = buildCheckEvent(element, kind, expected, sensitive);
+    if (!data) return false;
+    try {
+      _emit("assertion", data);
+      return true;
+    } catch (e2) {
+      return false;
+    }
+  }
+  function addCheckForElement(el, kind, expected) {
+    const sensitive = isSensitiveCheckTarget(el);
+    const value = expected != null ? expected : suggestedExpected(el, kind);
+    return addCheck(describeCheckTarget(el), kind, value, sensitive);
+  }
+  function describeCheck(data) {
+    const check = (data == null ? void 0 : data.check) || {};
+    const el = (data == null ? void 0 : data.element) || {};
+    const target = `"${oneLine(String(el.label || el.text || el.tag || "element"), 50)}"`;
+    const v2 = check.expected ? ` "${oneLine(check.expected, 60)}"` : "";
+    switch (check.kind) {
+      case "contains":
+        return `${target} text contains${v2}`;
+      case "text":
+        return `${target} text is${v2}`;
+      case "value":
+        return `${target} value is${v2}`;
+      case "visible":
+        return `${target} is visible`;
+      default:
+        return `${target} checked`;
+    }
+  }
+  var CHECK_KINDS, CHECK_VALUE_MAX, _emit;
+  var init_checks = __esm({
+    "src/checks.ts"() {
+      "use strict";
+      init_collectors();
+      init_cloud_upload();
+      CHECK_KINDS = {
+        contains: { label: "Text contains", needsValue: true },
+        text: { label: "Text is exactly", needsValue: true },
+        value: { label: "Field value is", needsValue: true },
+        visible: { label: "Is visible", needsValue: false }
+      };
+      CHECK_VALUE_MAX = 200;
+      _emit = null;
+    }
+  });
+
+  // src/request-status.ts
+  function statusOf(r2) {
+    return typeof r2.status === "number" ? r2.status : typeof r2.statusCode === "number" ? r2.statusCode : 0;
+  }
+  function isFailedRequest(r2) {
+    if (!r2) return false;
+    const status = statusOf(r2);
+    if (status >= 400) return true;
+    if (status !== 0) return false;
+    return !(r2.source === "resource-timing" || r2.statusUnknown || r2.aborted || r2.opaque);
+  }
+  function requestStatusLabel(r2) {
+    const status = statusOf(r2);
+    if (status !== 0) return String(status);
+    if (r2.aborted) return "aborted";
+    if (r2.opaque) return "opaque";
+    if (r2.source === "resource-timing" || r2.statusUnknown) return "status unknown";
+    return "Network Error";
+  }
+  var init_request_status = __esm({
+    "src/request-status.ts"() {
+      "use strict";
+    }
+  });
+
+  // src/repro-generator.ts
+  function collapseTyping(events) {
+    const fieldOf = (e2) => {
+      var _a2;
+      const el = (_a2 = e2.data) == null ? void 0 : _a2.element;
+      if (e2.type !== "input" || !el || el.type === "checkbox" || el.type === "radio") return null;
+      return el.selector || el.name || el.id || null;
+    };
+    return events.filter((e2, i2) => {
+      const field = fieldOf(e2);
+      if (!field) return true;
+      for (let j = i2 + 1; j < events.length; j++) {
+        if (!TYPING_BOUNDARY.has(events[j].type)) continue;
+        return fieldOf(events[j]) !== field;
+      }
+      return true;
+    });
+  }
+  function generateReproSteps(events, errorMessage, errorStack, hadError = !!errorMessage, options = {}) {
+    var _a2, _b;
+    const steps = [];
+    let stepNum = 1;
+    const stepTs = [];
+    let prevTs = 0;
+    let lastStepText = "";
+    const typed = /* @__PURE__ */ new Map();
+    for (const event of collapseTyping(events)) {
+      while (stepTs.length < steps.length) stepTs.push(prevTs);
+      prevTs = event.timestamp;
+      switch (event.type) {
+        case "route_change": {
+          const to = event.data.to || event.page;
+          const pageName = friendlyPageName(to);
+          steps.push(`${stepNum++}. Navigate to ${pageName} (${to})`);
+          break;
+        }
+        case "click": {
+          const el = event.data.element;
+          const label = describeElement(el);
+          const context2 = (event.data.fields || []).filter((f2) => typed.get(f2.name) !== f2.value).slice(0, 3).map((f2) => `${f2.name} = "${f2.value.length > 40 ? f2.value.slice(0, 40) + "\u2026" : f2.value}"`);
+          const stepText = `Click ${label}${context2.length ? ` (${context2.join(", ")})` : ""}`;
+          if (stepText !== lastStepText) {
+            steps.push(`${stepNum++}. ${stepText}`);
+            lastStepText = stepText;
+          }
+          break;
+        }
+        case "input": {
+          const inp = event.data.element;
+          const fieldName = (inp == null ? void 0 : inp.name) || (inp == null ? void 0 : inp.id) || "field";
+          const inputType = (inp == null ? void 0 : inp.type) || "text";
+          if (inputType === "checkbox" || inputType === "radio") {
+            steps.push(`${stepNum++}. ${(inp == null ? void 0 : inp.checked) ? "Check" : "Uncheck"} "${fieldName}"`);
+          } else {
+            const val = inp == null ? void 0 : inp.value;
+            if (val) typed.set(fieldName, val);
+            if (val && val !== "[REDACTED]" && val.length <= 60) {
+              steps.push(`${stepNum++}. Type "${val}" in "${fieldName}" field`);
+            } else {
+              steps.push(
+                `${stepNum++}. Type in "${fieldName}" field (${(inp == null ? void 0 : inp.valueLength) || 0} characters)`
+              );
+            }
+          }
+          break;
+        }
+        case "select_change": {
+          const sel = event.data.element;
+          const fieldName = (sel == null ? void 0 : sel.name) || (sel == null ? void 0 : sel.id) || "dropdown";
+          const selectedText = (sel == null ? void 0 : sel.selectedText) || (sel == null ? void 0 : sel.value) || "unknown";
+          steps.push(`${stepNum++}. Select "${selectedText}" from "${fieldName}" dropdown`);
+          break;
+        }
+        case "form_submit": {
+          const f2 = event.data.form;
+          const formName = (f2 == null ? void 0 : f2.id) || (f2 == null ? void 0 : f2.action) || "form";
+          const fieldCount = (f2 == null ? void 0 : f2.fieldCount) || 0;
+          steps.push(`${stepNum++}. Submit ${formName} form (${fieldCount} fields)`);
+          break;
+        }
+        case "api_request": {
+          const req = event.data.request;
+          if (isFailedRequest(req) && !isNoiseRequest(req == null ? void 0 : req.url)) {
+            steps.push(
+              `${stepNum++}. API call fails: ${req.method} ${shortenUrl(req.url)} \u2192 ${req.statusCode === 0 ? "Network Error" : `HTTP ${req.statusCode}`}`
+            );
+          }
+          break;
+        }
+        case "error":
+        case "unhandled_rejection": {
+          const errMsg = ((_a2 = event.data.error) == null ? void 0 : _a2.message) || errorMessage;
+          const stepText = `\u274C Error: "${errMsg}"`;
+          if (stepText !== lastStepText) {
+            steps.push(`${stepNum++}. ${stepText}`);
+            lastStepText = stepText;
+          }
+          break;
+        }
+        case "assertion": {
+          steps.push(`${stepNum++}. Expected: ${describeCheck(event.data)}`);
+          lastStepText = "";
+          break;
+        }
+        case "console_error": {
+          const msg = ((_b = event.data.error) == null ? void 0 : _b.message) || "";
+          if (msg.length > 0 && !msg.includes("Warning:") && !msg.includes("DevTools")) {
+            const stepText = `Console error: "${msg.slice(0, 120)}"`;
+            if (stepText !== lastStepText) {
+              steps.push(`${stepNum++}. ${stepText}`);
+              lastStepText = stepText;
+            }
+          }
+          break;
+        }
+      }
+    }
+    while (stepTs.length < steps.length) stepTs.push(prevTs);
+    linkScreenshots(steps, stepTs, options.screenshots);
+    if (steps.length === 0) {
+      steps.push(hadError ? "1. (No user interactions recorded before the error)" : "1. (No user interactions recorded)");
+    }
+    const summary = buildErrorSummary(errorMessage, errorStack, events);
+    return {
+      reproSteps: steps.join("\n"),
+      errorSummary: summary
+    };
+  }
+  function linkScreenshots(steps, stepTs, shots) {
+    if (!(shots == null ? void 0 : shots.length) || !steps.length) return;
+    const after = /* @__PURE__ */ new Map();
+    const before = [];
+    for (const s2 of [...shots].sort((a2, b) => a2.timestamp - b.timestamp)) {
+      if (!s2.filename) continue;
+      let idx = -1;
+      for (let i2 = 0; i2 < stepTs.length; i2++) if (stepTs[i2] <= s2.timestamp) idx = i2;
+      if (idx < 0) before.push(s2.filename);
+      else after.set(idx, [...after.get(idx) || [], s2.filename]);
+    }
+    const label = (names) => `screenshot${names.length > 1 ? "s" : ""} ${names.join(", ")}`;
+    if (before.length) steps[0] += ` (${label(before)} taken before this step)`;
+    for (const [i2, names] of after) steps[i2] += ` \u2192 ${label(names)}`;
+  }
+  function describeElement(el) {
+    if (!el) return "an element";
+    const tag = (el.tag || "").toLowerCase();
+    const rawText = (el.text || "").trim();
+    const text = rawText.includes("\n") ? rawText.split("\n")[0].trim() : rawText;
+    const id = el.id || "";
+    const ariaLabel = el.ariaLabel || "";
+    const kind = tag === "button" || el.buttonType ? "button" : tag === "a" ? "link" : tag === "input" ? "input" : tag === "select" ? "dropdown" : tag === "textarea" ? "text area" : tag === "img" || tag === "svg" || tag === "picture" ? "image" : tag === "li" ? "list item" : tag === "nav" ? "navigation" : "element";
+    const label = ariaLabel || text || (id ? `#${id}` : "");
+    if (label) {
+      const trimmed = label.length > 60 ? label.slice(0, 60).trimEnd() + "\u2026" : label;
+      return `the "${trimmed}" ${kind}`;
+    }
+    const article = /^[aeiou]/i.test(kind) ? "an" : "a";
+    return `${article} ${kind}`;
+  }
+  function friendlyPageName(path) {
+    if (path === "/") return "Home page";
+    const parts = path.split("/").filter(Boolean).map((p) => p.charAt(0).toUpperCase() + p.slice(1));
+    return parts.join(" ") + " page";
+  }
+  function shortenUrl(url) {
+    try {
+      const u2 = new URL(url, window.location.origin);
+      return u2.pathname + (u2.search ? "..." : "");
+    } catch (e2) {
+      return url.slice(0, 60);
+    }
+  }
+  function buildErrorSummary(errorMessage, errorStack, events) {
+    var _a2, _b, _c, _d, _e, _f, _g, _h;
+    const parts = [];
+    parts.push(`Error: ${errorMessage}`);
+    if (errorStack) {
+      const match = errorStack.match(/at\s+(\S+)\s+\(([^)]+)\)/);
+      if (match) {
+        parts.push(`Thrown in: ${match[1]} at ${match[2]}`);
+      }
+    }
+    const errorEvents = events.filter(
+      (e2) => e2.type === "error" || e2.type === "unhandled_rejection"
+    );
+    if (errorEvents.length > 0) {
+      parts.push(`Page: ${errorEvents[0].page}`);
+    }
+    const userActions = events.filter(
+      (e2) => ["click", "input", "select_change", "form_submit", "route_change"].includes(e2.type)
+    );
+    if (userActions.length > 0) {
+      const last = userActions[userActions.length - 1];
+      if (last.type === "click") {
+        parts.push(
+          `Last action: clicked "${((_a2 = last.data.element) == null ? void 0 : _a2.text) || ((_b = last.data.element) == null ? void 0 : _b.id) || "element"}"`
+        );
+      } else if (last.type === "input") {
+        const val = (_c = last.data.element) == null ? void 0 : _c.value;
+        if (val && val !== "[REDACTED]") {
+          parts.push(`Last action: typed "${val}" in "${((_d = last.data.element) == null ? void 0 : _d.name) || "field"}"`);
+        } else {
+          parts.push(`Last action: typed in "${((_e = last.data.element) == null ? void 0 : _e.name) || "field"}"`);
+        }
+      } else if (last.type === "select_change") {
+        parts.push(`Last action: selected "${(_f = last.data.element) == null ? void 0 : _f.selectedText}" from "${((_g = last.data.element) == null ? void 0 : _g.name) || "dropdown"}"`);
+      } else if (last.type === "form_submit") {
+        parts.push(`Last action: submitted form "${((_h = last.data.form) == null ? void 0 : _h.id) || ""}"`);
+      }
+    }
+    return parts.join("\n");
+  }
+  var TYPING_BOUNDARY;
+  var init_repro_generator = __esm({
+    "src/repro-generator.ts"() {
+      "use strict";
+      init_checks();
+      init_url_hygiene();
+      init_request_status();
+      TYPING_BOUNDARY = /* @__PURE__ */ new Set([
+        "click",
+        "input",
+        "select_change",
+        "form_submit",
+        "route_change",
+        "error",
+        "unhandled_rejection",
+        "console_error",
+        "assertion"
+      ]);
+    }
+  });
+
+  // src/annotate-geometry.ts
+  function appendPoint(points, p, minDist = 1.5) {
+    const last = points[points.length - 1];
+    if (last && Math.hypot(p.x - last.x, p.y - last.y) < minDist) return false;
+    points.push(p);
+    return true;
+  }
+  function smoothPathData(points) {
+    if (points.length === 0) return "";
+    if (points.length === 1) return `M ${r1(points[0].x)} ${r1(points[0].y)} l 0.01 0`;
+    let d = `M ${r1(points[0].x)} ${r1(points[0].y)}`;
+    for (let i2 = 1; i2 < points.length - 1; i2++) {
+      const mx = (points[i2].x + points[i2 + 1].x) / 2;
+      const my = (points[i2].y + points[i2 + 1].y) / 2;
+      d += ` Q ${r1(points[i2].x)} ${r1(points[i2].y)} ${r1(mx)} ${r1(my)}`;
+    }
+    const last = points[points.length - 1];
+    return d + ` L ${r1(last.x)} ${r1(last.y)}`;
+  }
+  function boxFrom(a2, b) {
+    return { x: Math.min(a2.x, b.x), y: Math.min(a2.y, b.y), w: Math.abs(b.x - a2.x), h: Math.abs(b.y - a2.y) };
+  }
+  function constrainEnd(tool, a2, b) {
+    const dx = b.x - a2.x, dy = b.y - a2.y;
+    if (tool === "line" || tool === "arrow") {
+      const len = Math.hypot(dx, dy);
+      const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+      return { x: a2.x + Math.cos(ang) * len, y: a2.y + Math.sin(ang) * len };
+    }
+    if (tool === "rect" || tool === "ellipse") {
+      const s2 = Math.max(Math.abs(dx), Math.abs(dy));
+      return { x: a2.x + Math.sign(dx || 1) * s2, y: a2.y + Math.sign(dy || 1) * s2 };
+    }
+    return b;
+  }
+  function arrowGeometry(a2, b, strokeWidth) {
+    const len = Math.hypot(b.x - a2.x, b.y - a2.y);
+    const ux = len ? (b.x - a2.x) / len : 1, uy = len ? (b.y - a2.y) / len : 0;
+    const headLen = Math.min(Math.max(12, strokeWidth * 4.5), len * 0.6);
+    const halfW = headLen * 0.55;
+    const bx = b.x - ux * headLen, by = b.y - uy * headLen;
+    const sx = b.x - ux * headLen * 0.6, sy = b.y - uy * headLen * 0.6;
+    const shaft = `M ${r1(a2.x)} ${r1(a2.y)} L ${r1(sx)} ${r1(sy)}`;
+    const head = `M ${r1(b.x)} ${r1(b.y)} L ${r1(bx - uy * halfW)} ${r1(by + ux * halfW)} L ${r1(bx + uy * halfW)} ${r1(by - ux * halfW)} Z`;
+    return { shaft, head };
+  }
+  function isTinyDrag(tool, a2, b, points) {
+    if (tool === "pen" || tool === "highlight") {
+      const pts = points || [];
+      if (pts.length < 2) return true;
+      let span = 0;
+      for (const p of pts) span = Math.max(span, Math.hypot(p.x - pts[0].x, p.y - pts[0].y));
+      return span < 3;
+    }
+    return Math.hypot(b.x - a2.x, b.y - a2.y) < 4;
+  }
+  function isEditableNode(n2) {
+    var _a2;
+    const el = n2;
+    if (!el || typeof el.tagName !== "string") return false;
+    const tag = el.tagName.toUpperCase();
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "INPUT") return !NON_TEXT_INPUTS.has(String(el.type || "text").toLowerCase());
+    if (el.isContentEditable) return true;
+    const role = (_a2 = el.getAttribute) == null ? void 0 : _a2.call(el, "role");
+    return role === "textbox" || role === "combobox" || role === "searchbox";
+  }
+  function shortcutFor(e2, path) {
+    if (e2.isComposing) return null;
+    if (path.some(isEditableNode)) return null;
+    const mod = e2.ctrlKey || e2.metaKey;
+    if (mod && !e2.altKey) {
+      const k = e2.key.toLowerCase();
+      if (k === "z") return e2.shiftKey ? { kind: "redo" } : { kind: "undo" };
+      if (k === "y" && !e2.shiftKey) return { kind: "redo" };
+      return null;
+    }
+    if (e2.key === "Escape") return { kind: "escape" };
+    if (mod || e2.altKey || e2.repeat) return null;
+    const m = /^(?:Digit|Numpad)([1-8])$/.exec(e2.code || "") || (!e2.shiftKey ? /^([1-8])$/.exec(e2.key) : null);
+    if (!m) return null;
+    return { kind: "tool", tool: TOOL_ORDER[Number(m[1]) - 1] };
+  }
+  var TOOL_ORDER, r1, NON_TEXT_INPUTS;
+  var init_annotate_geometry = __esm({
+    "src/annotate-geometry.ts"() {
+      "use strict";
+      TOOL_ORDER = ["pen", "rect", "ellipse", "arrow", "line", "text", "highlight", "erase"];
+      r1 = (n2) => Math.round(n2 * 10) / 10;
+      NON_TEXT_INPUTS = /* @__PURE__ */ new Set(["button", "submit", "reset", "checkbox", "radio", "range", "color", "file", "image"]);
+    }
+  });
+
+  // src/success-signal.ts
+  function signalSuccess(kind) {
+    try {
+      window.dispatchEvent(new CustomEvent("tracebug-success", { detail: { kind } }));
+    } catch (e2) {
+    }
+  }
+  var init_success_signal = __esm({
+    "src/success-signal.ts"() {
+      "use strict";
+    }
+  });
+
+  // src/ui/helpers.ts
+  function tbIsolationCss(root2) {
+    return `
+    ${root2} {
+      box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 14px; font-weight: 400; line-height: 1.5; font-style: normal;
+      letter-spacing: normal; text-transform: none; text-align: left;
+      text-indent: 0; white-space: normal; word-spacing: normal; text-shadow: none;
+      -webkit-font-smoothing: antialiased;
+    }
+    ${root2} *, ${root2} *::before, ${root2} *::after { box-sizing: border-box; }
+    ${root2} button, ${root2} input, ${root2} select, ${root2} textarea {
+      font-family: inherit; font-size: inherit; letter-spacing: normal;
+      text-transform: none; margin: 0;
+    }
+    ${root2} svg { max-width: none; max-height: none; vertical-align: middle; }
+    ${root2} img { max-width: none; }
+    ${root2} a { text-decoration: none; }
+  `;
+  }
+  function parseShortcut(shortcut) {
+    const parts = (shortcut || "").toLowerCase().split("+").map((s2) => s2.trim());
+    return {
+      mod: parts.includes("ctrl") || parts.includes("control") || parts.includes("cmd") || parts.includes("meta"),
+      shift: parts.includes("shift"),
+      alt: parts.includes("alt") || parts.includes("option"),
+      key: parts[parts.length - 1] || ""
+    };
+  }
+  function matchesShortcut(e2, shortcut) {
+    if (!shortcut) return false;
+    const s2 = parseShortcut(shortcut);
+    const mod = e2.ctrlKey || e2.metaKey;
+    const key = (e2.key || "").toLowerCase();
+    return mod === s2.mod && e2.shiftKey === s2.shift && e2.altKey === s2.alt && key === s2.key;
+  }
+  function escapeHtml(str) {
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function getTrustedTypesPolicy() {
+    if (_ttPolicy !== void 0) return _ttPolicy;
+    try {
+      const tt = window.trustedTypes;
+      _ttPolicy = tt ? tt.createPolicy("tracebug-html", { createHTML: (s2) => s2 }) : null;
+    } catch (e2) {
+      _ttPolicy = null;
+    }
+    return _ttPolicy;
+  }
+  function setInnerHTML(el, html) {
+    const policy = getTrustedTypesPolicy();
+    if (policy) {
+      try {
+        el.innerHTML = policy.createHTML(html);
+        reviveInlineStylesForCsp(el);
+        return;
+      } catch (e2) {
+      }
+    }
+    try {
+      el.innerHTML = html;
+      reviveInlineStylesForCsp(el);
+      return;
+    } catch (e2) {
+    }
+    try {
+      el.replaceChildren();
+    } catch (e2) {
+    }
+  }
+  function splitStyleDeclarations(cssText) {
+    let depth = 0;
+    let current = "";
+    const decls = [];
+    for (const ch of cssText) {
+      if (ch === "(") depth++;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+      if (ch === ";" && depth === 0) {
+        decls.push(current);
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    if (current.trim()) decls.push(current);
+    return decls;
+  }
+  function setInlineStyle(el, cssText) {
+    for (const decl of splitStyleDeclarations(cssText)) {
+      const idx = decl.indexOf(":");
+      if (idx < 0) continue;
+      const prop2 = decl.slice(0, idx).trim();
+      let value = decl.slice(idx + 1).trim();
+      if (!prop2 || !value) continue;
+      let priority = "";
+      if (/!\s*important\s*$/i.test(value)) {
+        priority = "important";
+        value = value.replace(/!\s*important\s*$/i, "").trim();
+      }
+      try {
+        el.style.setProperty(prop2, value, priority);
+      } catch (e2) {
+      }
+    }
+  }
+  function reviveInlineStylesForCsp(root2) {
+    try {
+      if (root2 instanceof HTMLElement) {
+        const own = root2.getAttribute("style");
+        if (own) setInlineStyle(root2, own);
+      }
+      const styled = root2.querySelectorAll("[style]");
+      for (let i2 = 0; i2 < styled.length; i2++) {
+        const attr = styled[i2].getAttribute("style");
+        if (attr) setInlineStyle(styled[i2], attr);
+      }
+    } catch (e2) {
+    }
+  }
+  function pageStyleNonce() {
+    if (_cspNonce !== void 0) return _cspNonce;
+    try {
+      const carrier = document.querySelector("script[nonce], style[nonce], link[nonce]");
+      _cspNonce = carrier && carrier.nonce || null;
+    } catch (e2) {
+      _cspNonce = null;
+    }
+    return _cspNonce;
+  }
+  function createStyleTag(id) {
+    const style = document.createElement("style");
+    if (id) style.id = id;
+    const nonce = pageStyleNonce();
+    if (nonce) style.nonce = nonce;
+    return style;
+  }
+  var _ttPolicy, _cspNonce;
+  var init_helpers = __esm({
+    "src/ui/helpers.ts"() {
+      "use strict";
+      init_success_signal();
+    }
+  });
+
+  // src/ui/screenshot-editor.ts
+  function openScreenshotEditor(opts) {
+    var _a2;
+    _open == null ? void 0 : _open();
+    _injectStyles();
+    const overlay = document.createElement("div");
+    overlay.id = OVERLAY_ID;
+    overlay.dataset.tracebug = "shot-editor";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", "Annotate screenshot");
+    const toolBtns = EDITOR_TOOLS.map((t2) => `<button type="button" class="tb-se-btn" data-se-tool="${t2.tool}" aria-pressed="false" data-tip="${t2.label} \xB7 ${t2.key}" aria-label="${t2.label} (${t2.key})">${t2.icon}</button>` + (t2.tool === "select" || t2.tool === "highlight" ? `<span class="tb-se-sep"></span>` : "")).join("");
+    const colorBtns = EDITOR_COLORS.map((c2) => `<button type="button" class="tb-se-swatch" data-se-color="${c2}" style="background:${c2}" aria-pressed="false" aria-label="Colour ${c2}" data-tip="Colour"></button>`).join("");
+    const sizeBtns = Object.keys(SIZES).map((k2) => `<button type="button" class="tb-se-size" data-se-size="${k2}" aria-pressed="false" data-tip="Line ${k2 === "S" ? "thin" : k2 === "M" ? "medium" : "thick"}" aria-label="Size ${k2}"><span style="height:${SIZES[k2]}px"></span></button>`).join("");
+    setInnerHTML(overlay, `
+    <div class="tb-se-head">
+      <div class="tb-se-title">Annotate screenshot <span class="tb-se-file" title="${_esc(opts.filename)}">${_esc(opts.filename)}</span></div>
+      <button type="button" class="tb-se-btn" data-se="close" data-tip="Close \xB7 Esc" aria-label="Close">${ico(`<path d="M6 6l12 12M18 6 6 18"/>`)}</button>
+    </div>
+    <div class="tb-se-bar" role="toolbar" aria-label="Annotation tools">
+      ${toolBtns}
+      <span class="tb-se-sep"></span>
+      <div class="tb-se-group" role="group" aria-label="Colour">${colorBtns}</div>
+      <span class="tb-se-sep"></span>
+      <div class="tb-se-group" role="group" aria-label="Size">${sizeBtns}</div>
+      <span class="tb-se-sep"></span>
+      <button type="button" class="tb-se-btn" data-se="undo" data-tip="Undo \xB7 Ctrl+Z" aria-label="Undo">${ico(`<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>`)}</button>
+      <button type="button" class="tb-se-btn" data-se="redo" data-tip="Redo \xB7 Ctrl+Shift+Z" aria-label="Redo">${ico(`<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>`)}</button>
+      <button type="button" class="tb-se-btn" data-se="clear" data-tip="Remove all marks" aria-label="Remove all marks">${ico(`<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>`)}</button>
+    </div>
+    <div class="tb-se-stage-wrap"><div class="tb-se-stage" data-se="stage"></div></div>
+    <div class="tb-se-hint" data-se="hint"></div>
+    <div class="tb-se-foot">
+      <button type="button" class="tb-se-act" data-se="cancel">Cancel</button>
+      <span class="tb-se-status" data-se="status" aria-live="polite"></span>
+      <button type="button" class="tb-se-act" data-se="copy" data-tip="Copy the image to the clipboard">Copy</button>
+      <button type="button" class="tb-se-act" data-se="download">Download</button>
+      <button type="button" class="tb-se-act tb-se-primary" data-se="save" data-tip="Save to the ticket \xB7 Ctrl+Enter">Save</button>
+    </div>
+  `);
+    opts.root.appendChild(overlay);
+    const q2 = (sel) => overlay.querySelector(sel);
+    const stage = q2("[data-se='stage']");
+    const hintEl = q2("[data-se='hint']");
+    const statusEl = q2("[data-se='status']");
+    const img = new Image();
+    img.className = "tb-se-img";
+    img.alt = "";
+    img.draggable = false;
+    const svg2 = document.createElementNS(SVG_NS, "svg");
+    svg2.classList.add("tb-se-svg");
+    const blurLayer = document.createElement("div");
+    blurLayer.className = "tb-se-blurs";
+    let W = 1, H = 1;
+    let shapes = [];
+    const undo = [];
+    const redo = [];
+    let tool = "pen";
+    let color = EDITOR_COLORS[0];
+    let sizeKey = "M";
+    let selected = null;
+    let dirty = false;
+    let pixelSrc = null;
+    let seq = 0;
+    let textEdit = null;
+    let confirmingClose = false;
+    const k = () => W / Math.max(1, stage.getBoundingClientRect().width || W);
+    const snapshot2 = () => {
+      undo.push(shapes.map((s2) => {
+        var _a3;
+        return { ...s2, points: (_a3 = s2.points) == null ? void 0 : _a3.slice() };
+      }));
+      if (undo.length > 100) undo.shift();
+      redo.length = 0;
+    };
+    const sizeFor = (kind) => {
+      const base = SIZES[sizeKey];
+      const kk = k();
+      if (kind === "text") return Math.round((12 + base * 2.5) * kk);
+      if (kind === "step") return Math.round((9 + base * 1.6) * kk);
+      if (kind === "highlight") return Math.round((10 + base * 3) * kk);
+      return Math.max(1, base * kk);
+    };
+    const render2 = () => {
+      setInnerHTML(svg2, "");
+      for (const c2 of Array.from(blurLayer.children)) c2.remove();
+      for (const sh of shapes) {
+        if (sh.kind === "blur") blurLayer.appendChild(_blurCanvas(sh, pixelSrc, W, H));
+        svg2.appendChild(_shapeSvg(sh, sh.id === selected, k()));
+      }
+      _sync();
+    };
+    const _sync = () => {
+      overlay.querySelectorAll("[data-se-tool]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.seTool === tool ? "true" : "false"));
+      overlay.querySelectorAll("[data-se-color]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.seColor === color ? "true" : "false"));
+      overlay.querySelectorAll("[data-se-size]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.seSize === sizeKey ? "true" : "false"));
+      q2("[data-se='undo']").disabled = undo.length === 0;
+      q2("[data-se='redo']").disabled = redo.length === 0;
+      q2("[data-se='clear']").disabled = shapes.length === 0;
+      stage.dataset.tool = tool;
+      svg2.classList.toggle("tb-se-hitmode", tool === "select" || tool === "erase");
+      hintEl.textContent = _hint(tool, selected !== null);
+      statusEl.textContent = shapes.length ? `${shapes.length} mark${shapes.length === 1 ? "" : "s"}${dirty ? " \xB7 not saved" : ""}` : "";
+    };
+    const setTool = (t2) => {
+      commitText();
+      tool = t2;
+      if (t2 !== "select") selected = null;
+      render2();
+    };
+    const setColor = (c2) => {
+      color = c2;
+      const sel = shapes.find((s2) => s2.id === selected);
+      if (sel && sel.kind !== "blur") {
+        snapshot2();
+        sel.color = c2;
+        dirty = true;
+      }
+      render2();
+    };
+    let stageRect = null;
+    const toImg = (cx, cy) => {
+      const r2 = stageRect || stage.getBoundingClientRect();
+      return { x: Math.max(0, Math.min(W, (cx - r2.left) / r2.width * W)), y: Math.max(0, Math.min(H, (cy - r2.top) / r2.height * H)) };
+    };
+    const nextStep = () => shapes.filter((s2) => s2.kind === "step").reduce((m, s2) => Math.max(m, s2.n || 0), 0) + 1;
+    let drag = null;
+    let raf = 0;
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(() => {
+        raf = 0;
+        render2();
+      });
+    };
+    const shapeAt = (e2) => {
+      var _a3, _b, _c;
+      const el = (_b = (_a3 = e2.target) == null ? void 0 : _a3.closest) == null ? void 0 : _b.call(_a3, "[data-se-id]");
+      if (el) return el.getAttribute("data-se-id");
+      for (const c2 of document.elementsFromPoint(e2.clientX, e2.clientY)) {
+        const id = (_c = c2.dataset) == null ? void 0 : _c.seId;
+        if (id && stage.contains(c2)) return id;
+      }
+      return null;
+    };
+    stage.addEventListener("pointerdown", (e2) => {
+      var _a3;
+      if (e2.button !== 0 || !W) return;
+      if (e2.target.closest(".tb-se-text")) return;
+      e2.preventDefault();
+      if (textEdit) {
+        commitText();
+        return;
+      }
+      stageRect = stage.getBoundingClientRect();
+      const p = toImg(e2.clientX, e2.clientY);
+      try {
+        stage.setPointerCapture(e2.pointerId);
+      } catch (e3) {
+      }
+      if (tool === "erase") {
+        snapshot2();
+        drag = { kind: "erase", pointerId: e2.pointerId, count: 0 };
+        eraseUnder(e2);
+        return;
+      }
+      if (tool === "select") {
+        const id = shapeAt(e2);
+        selected = id;
+        if (id) {
+          const orig = shapes.find((s2) => s2.id === id);
+          drag = { kind: "move", id, from: p, orig: { ...orig, points: (_a3 = orig.points) == null ? void 0 : _a3.slice() }, pointerId: e2.pointerId, moved: false };
+        }
+        render2();
+        return;
+      }
+      if (tool === "text") {
+        openText(e2.clientX, e2.clientY, p);
+        return;
+      }
+      if (tool === "step") {
+        snapshot2();
+        shapes.push({ id: `s${++seq}`, kind: "step", color, size: sizeFor("step"), a: p, b: p, n: nextStep() });
+        dirty = true;
+        render2();
+        return;
+      }
+      const sh = { id: `s${++seq}`, kind: tool, color, size: sizeFor(tool), a: p, b: p, points: tool === "pen" || tool === "highlight" ? [p] : void 0 };
+      drag = { kind: "draw", shape: sh, pointerId: e2.pointerId };
+      shapes.push(sh);
+      schedule();
+    });
+    const eraseUnder = (e2) => {
+      const id = shapeAt(e2);
+      if (!id || (drag == null ? void 0 : drag.kind) !== "erase") return;
+      shapes = shapes.filter((s2) => s2.id !== id);
+      drag.count++;
+      dirty = true;
+      render2();
+    };
+    stage.addEventListener("pointermove", (e2) => {
+      if (!drag || e2.pointerId !== drag.pointerId) {
+        if (tool === "erase" || tool === "select") stage.dataset.hover = shapeAt(e2) ? "1" : "";
+        return;
+      }
+      if (drag.kind === "erase") {
+        eraseUnder(e2);
+        return;
+      }
+      const batch = typeof e2.getCoalescedEvents === "function" ? e2.getCoalescedEvents() : [];
+      const last = batch.length ? batch[batch.length - 1] : e2;
+      if (drag.kind === "move") {
+        const p = toImg(last.clientX, last.clientY);
+        const dx = p.x - drag.from.x, dy = p.y - drag.from.y;
+        if (!drag.moved && Math.hypot(dx, dy) < 2 * k()) return;
+        if (!drag.moved) {
+          snapshot2();
+          drag.moved = true;
+        }
+        const o2 = drag.orig;
+        const id = drag.id;
+        const sh2 = shapes.find((s2) => s2.id === id);
+        if (sh2) {
+          sh2.a = { x: o2.a.x + dx, y: o2.a.y + dy };
+          sh2.b = { x: o2.b.x + dx, y: o2.b.y + dy };
+          if (o2.points) sh2.points = o2.points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy }));
+          dirty = true;
+        }
+        schedule();
+        return;
+      }
+      const sh = drag.shape;
+      for (const pe of batch.length ? batch : [e2]) {
+        const p = toImg(pe.clientX, pe.clientY);
+        if (sh.points) appendPoint(sh.points, p, 1.5 * k());
+        else sh.b = p;
+      }
+      if (!sh.points && e2.shiftKey) sh.b = constrainEnd(sh.kind === "blur" ? "rect" : sh.kind, sh.a, sh.b);
+      schedule();
+    });
+    const endPointer = (e2) => {
+      if (!drag || e2.pointerId !== drag.pointerId) return;
+      try {
+        stage.releasePointerCapture(e2.pointerId);
+      } catch (e3) {
+      }
+      const d = drag;
+      drag = null;
+      stageRect = null;
+      if (d.kind === "draw") {
+        const sh = d.shape;
+        const tiny = sh.points ? sh.points.length < 2 || Math.hypot(sh.points[sh.points.length - 1].x - sh.points[0].x, sh.points[sh.points.length - 1].y - sh.points[0].y) < 3 * k() && sh.points.length < 4 : Math.hypot(sh.b.x - sh.a.x, sh.b.y - sh.a.y) < 4 * k();
+        shapes = shapes.filter((s2) => s2 !== sh);
+        if (!tiny && e2.type === "pointerup") {
+          snapshot2();
+          shapes.push(sh);
+          dirty = true;
+        }
+      } else if (d.kind === "erase" && d.count === 0) {
+        undo.pop();
+      }
+      render2();
+    };
+    stage.addEventListener("pointerup", endPointer);
+    stage.addEventListener("pointercancel", endPointer);
+    stage.addEventListener("dblclick", (e2) => {
+      const id = shapeAt(e2);
+      const sh = shapes.find((s2) => s2.id === id);
+      if ((sh == null ? void 0 : sh.kind) === "text") {
+        const r2 = stage.getBoundingClientRect();
+        const cx = r2.left + sh.a.x / W * r2.width, cy = r2.top + sh.a.y / H * r2.height;
+        openText(cx, cy, sh.a, sh);
+      }
+    });
+    function openText(cx, cy, at, editing) {
+      var _a3;
+      commitText();
+      const r2 = stage.getBoundingClientRect();
+      const fs = ((_a3 = editing == null ? void 0 : editing.size) != null ? _a3 : sizeFor("text")) / k();
+      const input2 = document.createElement("input");
+      input2.type = "text";
+      input2.className = "tb-se-text";
+      input2.placeholder = "Type, then Enter";
+      input2.setAttribute("aria-label", "Text label");
+      input2.maxLength = 300;
+      input2.value = (editing == null ? void 0 : editing.text) || "";
+      input2.style.left = `${cx - r2.left}px`;
+      input2.style.top = `${cy - r2.top - fs * 0.85}px`;
+      input2.style.fontSize = `${fs}px`;
+      input2.style.color = (editing == null ? void 0 : editing.color) || color;
+      stage.appendChild(input2);
+      textEdit = { input: input2, at, editing };
+      input2.addEventListener("keydown", (ev) => {
+        ev.stopPropagation();
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          commitText();
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          commitText(true);
+        }
+      });
+      input2.addEventListener("blur", () => commitText());
+      input2.focus({ preventScroll: true });
+      if (editing) input2.select();
+    }
+    function commitText(cancel = false) {
+      const t2 = textEdit;
+      if (!t2) return;
+      textEdit = null;
+      const value = t2.input.value.trim();
+      t2.input.remove();
+      if (cancel) return;
+      if (t2.editing) {
+        if (value === t2.editing.text) return;
+        snapshot2();
+        if (value) t2.editing.text = value;
+        else shapes = shapes.filter((s2) => s2 !== t2.editing);
+      } else {
+        if (!value) return;
+        snapshot2();
+        shapes.push({ id: `s${++seq}`, kind: "text", color, size: sizeFor("text"), a: t2.at, b: t2.at, text: value });
+      }
+      dirty = true;
+      render2();
+    }
+    overlay.addEventListener("click", (e2) => {
+      const b = e2.target.closest("button");
+      if (!b || !overlay.contains(b)) return;
+      if (b.dataset.seTool) {
+        setTool(b.dataset.seTool);
+        return;
+      }
+      if (b.dataset.seColor) {
+        setColor(b.dataset.seColor);
+        return;
+      }
+      if (b.dataset.seSize) {
+        sizeKey = b.dataset.seSize;
+        render2();
+        return;
+      }
+      switch (b.dataset.se) {
+        case "undo":
+          doUndo();
+          break;
+        case "redo":
+          doRedo();
+          break;
+        case "clear":
+          if (shapes.length) {
+            snapshot2();
+            shapes = [];
+            selected = null;
+            dirty = true;
+            render2();
+          }
+          break;
+        case "close":
+        case "cancel":
+          requestClose();
+          break;
+        case "save":
+          void save();
+          break;
+        case "download":
+          void download();
+          break;
+        case "copy":
+          void copy();
+          break;
+        case "discard":
+          close();
+          break;
+        case "keep":
+          confirmingClose = false;
+          showFoot();
+          break;
+      }
+    });
+    const doUndo = () => {
+      commitText();
+      const prev = undo.pop();
+      if (!prev) return;
+      redo.push(shapes);
+      shapes = prev;
+      selected = null;
+      dirty = true;
+      render2();
+    };
+    const doRedo = () => {
+      const next = redo.pop();
+      if (!next) return;
+      undo.push(shapes);
+      shapes = next;
+      dirty = true;
+      render2();
+    };
+    const onKey4 = (e2) => {
+      const path = typeof e2.composedPath === "function" ? e2.composedPath() : [e2.target];
+      if (path.some(isEditableNode)) return;
+      const mod = e2.ctrlKey || e2.metaKey;
+      const key = e2.key.toLowerCase();
+      let handled = true;
+      if (mod && key === "z") {
+        if (e2.shiftKey) doRedo();
+        else doUndo();
+      } else if (mod && key === "y") doRedo();
+      else if (mod && key === "enter") void save();
+      else if (e2.key === "Escape") {
+        if (confirmingClose) {
+          confirmingClose = false;
+          showFoot();
+        } else if (selected) {
+          selected = null;
+          render2();
+        } else requestClose();
+      } else if ((e2.key === "Delete" || e2.key === "Backspace") && selected) {
+        snapshot2();
+        shapes = shapes.filter((s2) => s2.id !== selected);
+        selected = null;
+        dirty = true;
+        render2();
+      } else if (!mod && !e2.altKey && !e2.repeat) {
+        const t2 = EDITOR_TOOLS.find((x) => x.key.toLowerCase() === key);
+        if (t2) setTool(t2.tool);
+        else if (key === "[" || key === "]") {
+          const order = ["S", "M", "L"];
+          const i2 = Math.max(0, Math.min(2, order.indexOf(sizeKey) + (key === "]" ? 1 : -1)));
+          sizeKey = order[i2];
+          render2();
+        } else handled = false;
+      } else handled = false;
+      if (handled) {
+        e2.preventDefault();
+        e2.stopPropagation();
+      }
+    };
+    document.addEventListener("keydown", onKey4, true);
+    const flatten = async () => {
+      commitText();
+      if (!img.complete) await img.decode().catch(() => {
+      });
+      const c2 = document.createElement("canvas");
+      c2.width = W;
+      c2.height = H;
+      const ctx = c2.getContext("2d");
+      ctx.drawImage(img, 0, 0, W, H);
+      for (const sh of shapes) _paint(ctx, sh, pixelSrc);
+      return c2;
+    };
+    const save = async () => {
+      var _a3;
+      const c2 = await flatten();
+      const dataUrl = c2.toDataURL("image/png");
+      try {
+        opts.onSave({ dataUrl, width: W, height: H });
+      } catch (e2) {
+      }
+      dirty = false;
+      (_a3 = opts.toast) == null ? void 0 : _a3.call(opts, shapes.length ? `\u2713 Saved ${shapes.length} mark${shapes.length === 1 ? "" : "s"} to ${opts.filename}` : `\u2713 Saved ${opts.filename}`);
+      close();
+    };
+    const download = async () => {
+      var _a3;
+      const c2 = await flatten();
+      const a2 = document.createElement("a");
+      a2.href = c2.toDataURL("image/png");
+      a2.download = opts.filename.replace(/\.(png|jpe?g|webp)$/i, "") + ".png";
+      document.body.appendChild(a2);
+      a2.click();
+      a2.remove();
+      (_a3 = opts.toast) == null ? void 0 : _a3.call(opts, `\u2713 Downloaded ${a2.download}`);
+    };
+    const canCopy = typeof ClipboardItem !== "undefined" && !!((_a2 = navigator.clipboard) == null ? void 0 : _a2.write);
+    const copyBtn = q2("[data-se='copy']");
+    if (!canCopy) copyBtn.remove();
+    const copy = async () => {
+      var _a3, _b;
+      try {
+        const c2 = await flatten();
+        const blob2 = await new Promise((res, rej) => c2.toBlob((b) => b ? res(b) : rej(new Error("encode failed")), "image/png"));
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob2 })]);
+        (_a3 = opts.toast) == null ? void 0 : _a3.call(opts, "\u2713 Image copied \u2014 paste it into Slack, Jira or GitHub");
+      } catch (e2) {
+        (_b = opts.toast) == null ? void 0 : _b.call(opts, "Couldn't copy here \u2014 use Download instead");
+      }
+    };
+    const foot = q2(".tb-se-foot");
+    const footHtml = foot.innerHTML;
+    const showFoot = () => {
+      var _a3;
+      setInnerHTML(foot, footHtml);
+      if (!canCopy) (_a3 = foot.querySelector("[data-se='copy']")) == null ? void 0 : _a3.remove();
+      _sync();
+    };
+    const requestClose = () => {
+      var _a3;
+      commitText();
+      if (!dirty || shapes.length === 0) {
+        close();
+        return;
+      }
+      confirmingClose = true;
+      setInnerHTML(foot, `
+      <span class="tb-se-status tb-se-warn">Discard ${shapes.length} unsaved mark${shapes.length === 1 ? "" : "s"}?</span>
+      <button type="button" class="tb-se-act" data-se="keep">Keep editing</button>
+      <button type="button" class="tb-se-act tb-se-danger" data-se="discard">Discard</button>
+      <button type="button" class="tb-se-act tb-se-primary" data-se="save">Save</button>`);
+      (_a3 = foot.querySelector("[data-se='keep']")) == null ? void 0 : _a3.focus();
+    };
+    const wrap = q2(".tb-se-stage-wrap");
+    const layout = () => {
+      if (W <= 1) return;
+      const r2 = wrap.getBoundingClientRect();
+      const scale = Math.min(r2.width / W, r2.height / H, 1);
+      stage.style.width = `${Math.max(1, Math.floor(W * scale))}px`;
+      stage.style.height = `${Math.max(1, Math.floor(H * scale))}px`;
+    };
+    const onResize = () => {
+      layout();
+      render2();
+    };
+    window.addEventListener("resize", onResize);
+    function close() {
+      if (raf) cancelAnimationFrame(raf);
+      document.removeEventListener("keydown", onKey4, true);
+      window.removeEventListener("resize", onResize);
+      overlay.remove();
+      if (_open === close) _open = null;
+    }
+    _open = close;
+    img.onload = () => {
+      W = img.naturalWidth || 1;
+      H = img.naturalHeight || 1;
+      svg2.setAttribute("viewBox", `0 0 ${W} ${H}`);
+      svg2.setAttribute("preserveAspectRatio", "none");
+      stage.append(img, blurLayer, svg2);
+      pixelSrc = _pixelate(img, W, H);
+      layout();
+      render2();
+    };
+    img.onerror = () => {
+      hintEl.textContent = "Couldn't load this screenshot.";
+    };
+    img.src = opts.dataUrl;
+    _sync();
+    return close;
+  }
+  function _shapeSvg(sh, selected, k) {
+    const g = document.createElementNS(SVG_NS, "g");
+    g.setAttribute("data-se-id", sh.id);
+    g.setAttribute("data-se-kind", sh.kind);
+    const el = (tag, attrs) => {
+      const n2 = document.createElementNS(SVG_NS, tag);
+      for (const [a2, v2] of Object.entries(attrs)) n2.setAttribute(a2, String(v2));
+      g.appendChild(n2);
+      return n2;
+    };
+    const strokeAttrs = { fill: "none", stroke: sh.color, "stroke-width": sh.size, "stroke-linecap": "round", "stroke-linejoin": "round" };
+    const hitW = Math.max(sh.size, 14 * k);
+    const hit = (tag, attrs) => {
+      const n2 = el(tag, { ...attrs, class: "tb-se-hit", stroke: "transparent", "stroke-width": hitW, fill: "none" });
+      return n2;
+    };
+    const d = _shapePath(sh);
+    switch (sh.kind) {
+      case "pen":
+      case "line":
+        el("path", { d, ...strokeAttrs });
+        hit("path", { d });
+        break;
+      case "highlight":
+        el("path", { d, ...strokeAttrs, "stroke-opacity": 0.4 });
+        hit("path", { d });
+        break;
+      case "rect": {
+        const b = boxFrom(sh.a, sh.b);
+        el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, rx: sh.size, ...strokeAttrs });
+        hit("rect", { x: b.x, y: b.y, width: b.w, height: b.h });
+        break;
+      }
+      case "ellipse": {
+        const b = boxFrom(sh.a, sh.b);
+        const attrs = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2 };
+        el("ellipse", { ...attrs, ...strokeAttrs });
+        hit("ellipse", attrs);
+        break;
+      }
+      case "arrow": {
+        const ag = arrowGeometry(sh.a, sh.b, sh.size);
+        el("path", { d: ag.shaft, ...strokeAttrs });
+        el("path", { d: ag.head, fill: sh.color, stroke: sh.color, "stroke-width": Math.max(1, sh.size / 2), "stroke-linejoin": "round" });
+        hit("path", { d: `M ${sh.a.x} ${sh.a.y} L ${sh.b.x} ${sh.b.y}` });
+        break;
+      }
+      case "text": {
+        const t2 = el("text", {
+          x: sh.a.x,
+          y: sh.a.y,
+          fill: sh.color,
+          "font-size": sh.size,
+          "font-weight": 600,
+          "font-family": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+          stroke: _halo(sh.color),
+          "stroke-width": Math.max(2, sh.size / 6),
+          "stroke-linejoin": "round",
+          "paint-order": "stroke"
+        });
+        t2.textContent = sh.text || "";
+        const w = (sh.text || "").length * sh.size * 0.58;
+        el("rect", { x: sh.a.x - 4 * k, y: sh.a.y - sh.size, width: w + 8 * k, height: sh.size * 1.3, class: "tb-se-hit tb-se-hit-fill", fill: "transparent" });
+        break;
+      }
+      case "step": {
+        el("circle", { cx: sh.a.x, cy: sh.a.y, r: sh.size, fill: sh.color, stroke: "#ffffff", "stroke-width": Math.max(1.5, sh.size / 7) });
+        const t2 = el("text", {
+          x: sh.a.x,
+          y: sh.a.y,
+          fill: _onColor(sh.color),
+          "font-size": sh.size * 1.15,
+          "font-weight": 700,
+          "text-anchor": "middle",
+          "dominant-baseline": "central",
+          "font-family": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+        });
+        t2.textContent = String(sh.n || 1);
+        el("circle", { cx: sh.a.x, cy: sh.a.y, r: sh.size, class: "tb-se-hit tb-se-hit-fill", fill: "transparent" });
+        break;
+      }
+      case "blur": {
+        const b = boxFrom(sh.a, sh.b);
+        el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, fill: "none", stroke: "rgba(255,255,255,0.7)", "stroke-width": 1.5 * k, "stroke-dasharray": `${5 * k} ${4 * k}`, class: "tb-se-edge" });
+        el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: "tb-se-hit tb-se-hit-fill", fill: "transparent" });
+        break;
+      }
+    }
+    if (selected) {
+      const box2 = _bounds(sh);
+      const pad = 6 * k;
+      el("rect", { x: box2.x - pad, y: box2.y - pad, width: box2.w + pad * 2, height: box2.h + pad * 2, fill: "none", stroke: "#3b82f6", "stroke-width": 1.5 * k, "stroke-dasharray": `${4 * k} ${3 * k}`, class: "tb-se-sel" });
+    }
+    return g;
+  }
+  function _shapePath(sh) {
+    if (sh.points) return smoothPathData(sh.points);
+    return `M ${sh.a.x} ${sh.a.y} L ${sh.b.x} ${sh.b.y}`;
+  }
+  function _bounds(sh) {
+    if (sh.kind === "step") return { x: sh.a.x - sh.size, y: sh.a.y - sh.size, w: sh.size * 2, h: sh.size * 2 };
+    if (sh.kind === "text") return { x: sh.a.x, y: sh.a.y - sh.size, w: (sh.text || "").length * sh.size * 0.58, h: sh.size * 1.3 };
+    if (sh.points && sh.points.length) {
+      const xs = sh.points.map((p) => p.x), ys = sh.points.map((p) => p.y);
+      const x = Math.min(...xs), y = Math.min(...ys);
+      return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+    }
+    return boxFrom(sh.a, sh.b);
+  }
+  function _isLight(hex2) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex2);
+    if (!m) return false;
+    const n2 = parseInt(m[1], 16);
+    const r2 = n2 >> 16 & 255, g = n2 >> 8 & 255, b = n2 & 255;
+    return 0.299 * r2 + 0.587 * g + 0.114 * b > 170;
+  }
+  function _pixelate(img, W, H) {
+    const cell = Math.max(8, Math.round(Math.min(W, H) / 60));
+    const small = document.createElement("canvas");
+    small.width = Math.max(1, Math.ceil(W / cell));
+    small.height = Math.max(1, Math.ceil(H / cell));
+    small.getContext("2d").drawImage(img, 0, 0, small.width, small.height);
+    const big = document.createElement("canvas");
+    big.width = W;
+    big.height = H;
+    const bctx = big.getContext("2d");
+    bctx.imageSmoothingEnabled = false;
+    bctx.drawImage(small, 0, 0, W, H);
+    return big;
+  }
+  function _blurCanvas(sh, src, W, H) {
+    const b = boxFrom(sh.a, sh.b);
+    const c2 = document.createElement("canvas");
+    c2.dataset.seId = sh.id;
+    c2.className = "tb-se-blur";
+    c2.width = Math.max(1, Math.round(b.w));
+    c2.height = Math.max(1, Math.round(b.h));
+    c2.style.left = `${b.x / W * 100}%`;
+    c2.style.top = `${b.y / H * 100}%`;
+    c2.style.width = `${b.w / W * 100}%`;
+    c2.style.height = `${b.h / H * 100}%`;
+    if (src && b.w >= 1 && b.h >= 1) c2.getContext("2d").drawImage(src, b.x, b.y, b.w, b.h, 0, 0, c2.width, c2.height);
+    return c2;
+  }
+  function _paint(ctx, sh, pixelSrc) {
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = sh.color;
+    ctx.fillStyle = sh.color;
+    ctx.lineWidth = sh.size;
+    switch (sh.kind) {
+      case "blur": {
+        const b = boxFrom(sh.a, sh.b);
+        if (pixelSrc && b.w >= 1 && b.h >= 1) ctx.drawImage(pixelSrc, b.x, b.y, b.w, b.h, b.x, b.y, b.w, b.h);
+        break;
+      }
+      case "pen":
+      case "line":
+        ctx.stroke(new Path2D(_shapePath(sh)));
+        break;
+      case "highlight":
+        ctx.globalAlpha = 0.4;
+        ctx.stroke(new Path2D(_shapePath(sh)));
+        break;
+      case "rect": {
+        const b = boxFrom(sh.a, sh.b);
+        const r2 = Math.min(sh.size, b.w / 2, b.h / 2);
+        const p = new Path2D();
+        p.moveTo(b.x + r2, b.y);
+        p.arcTo(b.x + b.w, b.y, b.x + b.w, b.y + b.h, r2);
+        p.arcTo(b.x + b.w, b.y + b.h, b.x, b.y + b.h, r2);
+        p.arcTo(b.x, b.y + b.h, b.x, b.y, r2);
+        p.arcTo(b.x, b.y, b.x + b.w, b.y, r2);
+        p.closePath();
+        ctx.stroke(p);
+        break;
+      }
+      case "ellipse": {
+        const b = boxFrom(sh.a, sh.b);
+        ctx.beginPath();
+        ctx.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, b.h / 2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
+      case "arrow": {
+        const ag = arrowGeometry(sh.a, sh.b, sh.size);
+        ctx.stroke(new Path2D(ag.shaft));
+        const head = new Path2D(ag.head);
+        ctx.lineWidth = Math.max(1, sh.size / 2);
+        ctx.fill(head);
+        ctx.stroke(head);
+        break;
+      }
+      case "text": {
+        ctx.font = `600 ${sh.size}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
+        ctx.textBaseline = "alphabetic";
+        ctx.lineWidth = Math.max(2, sh.size / 6);
+        ctx.strokeStyle = _halo(sh.color);
+        ctx.strokeText(sh.text || "", sh.a.x, sh.a.y);
+        ctx.fillText(sh.text || "", sh.a.x, sh.a.y);
+        break;
+      }
+      case "step": {
+        ctx.beginPath();
+        ctx.arc(sh.a.x, sh.a.y, sh.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = Math.max(1.5, sh.size / 7);
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.fillStyle = _onColor(sh.color);
+        ctx.font = `700 ${sh.size * 1.15}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(sh.n || 1), sh.a.x, sh.a.y + sh.size * 0.05);
+        break;
+      }
+    }
+    ctx.restore();
+  }
+  function _hint(tool, hasSel) {
+    switch (tool) {
+      case "select":
+        return hasSel ? "Drag to move \xB7 Delete removes it \xB7 double-click text to edit" : "Click a mark to select it, then drag to move";
+      case "text":
+        return "Click where the label goes, type, press Enter";
+      case "step":
+        return "Click to drop numbered steps \u2014 1, 2, 3 \u2014 in the order things happen";
+      case "blur":
+        return "Drag over emails, names or tokens to pixelate them in the saved image";
+      case "erase":
+        return "Click or drag across marks to remove them";
+      default:
+        return "Drag to draw \xB7 Shift keeps lines straight and boxes square \xB7 [ ] change size";
+    }
+  }
+  function _esc(s2) {
+    return s2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function _injectStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const O = `#${OVERLAY_ID}`;
+    const st = createStyleTag(STYLE_ID);
+    st.textContent = `
+    ${O} { position:fixed; inset:0; z-index:2147483647; display:flex; flex-direction:column; align-items:center; gap:10px; padding:14px 16px 16px; box-sizing:border-box;
+      background:rgba(9,10,15,0.94); font-family:var(--tb-font-family, system-ui, -apple-system, 'Segoe UI', sans-serif); color:#e9eaee; pointer-events:auto; }
+    ${O} *, ${O} *::before, ${O} *::after { box-sizing:border-box; }
+    ${O} button { font-family:inherit; }
+    ${O} .tb-se-head { width:100%; max-width:1200px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    ${O} .tb-se-title { font-size:14px; font-weight:600; display:flex; align-items:baseline; gap:10px; min-width:0; }
+    ${O} .tb-se-file { font:400 11px var(--tb-font-mono, ui-monospace, monospace); color:rgba(255,255,255,0.45); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    ${O} .tb-se-bar { display:flex; align-items:center; flex-wrap:wrap; justify-content:center; gap:2px; padding:5px 8px; max-width:100%;
+      background:#1b1d24; border:1px solid rgba(255,255,255,0.07); border-radius:999px; box-shadow:0 12px 40px rgba(0,0,0,0.45); }
+    ${O} .tb-se-group { display:inline-flex; align-items:center; gap:5px; padding:0 3px; }
+    ${O} .tb-se-sep { width:1px; height:18px; background:rgba(255,255,255,0.1); margin:0 5px; }
+    ${O} .tb-se-btn { position:relative; width:32px; height:32px; border-radius:999px; border:none; padding:0; display:inline-flex; align-items:center; justify-content:center;
+      background:transparent; color:rgba(255,255,255,0.78); cursor:pointer; transition:background .12s, color .12s; }
+    ${O} .tb-se-btn:hover:not(:disabled) { background:rgba(255,255,255,0.08); color:#fff; }
+    ${O} .tb-se-btn[aria-pressed="true"] { background:#FF5C6C; color:#14161c; }
+    ${O} .tb-se-btn:disabled { opacity:.3; cursor:default; }
+    ${O} .tb-se-swatch { width:16px; height:16px; border-radius:50%; border:none; padding:0; cursor:pointer; box-shadow:inset 0 0 0 1px rgba(255,255,255,0.2); transition:transform .1s; }
+    ${O} .tb-se-swatch:hover { transform:scale(1.15); }
+    ${O} .tb-se-swatch[aria-pressed="true"] { transform:scale(1.1); box-shadow:0 0 0 2px #1b1d24, 0 0 0 3.5px #fff; }
+    ${O} .tb-se-size { width:26px; height:26px; border:none; border-radius:8px; background:transparent; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0 5px; }
+    ${O} .tb-se-size span { display:block; width:100%; border-radius:4px; background:rgba(255,255,255,0.7); }
+    ${O} .tb-se-size:hover { background:rgba(255,255,255,0.08); }
+    ${O} .tb-se-size[aria-pressed="true"] { background:rgba(255,92,108,0.2); }
+    ${O} .tb-se-size[aria-pressed="true"] span { background:#FF8590; }
+    ${O} [data-tip]:hover::after { content:attr(data-tip); position:absolute; top:calc(100% + 8px); left:50%; transform:translateX(-50%); white-space:nowrap;
+      padding:5px 8px; border-radius:6px; background:#fff; color:#14161c; font-size:11px; font-weight:500; pointer-events:none; z-index:3; box-shadow:0 4px 14px rgba(0,0,0,0.3); }
+    ${O} .tb-se-swatch[data-tip]:hover::after { content:none; }
+    ${O} .tb-se-stage-wrap { flex:1; min-height:0; width:100%; display:flex; align-items:center; justify-content:center; }
+    ${O} .tb-se-stage { position:relative; flex-shrink:0; border-radius:8px; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,0.6);
+      touch-action:none; user-select:none; cursor:crosshair; background:#fff; }
+    ${O} .tb-se-stage[data-tool="text"] { cursor:text; }
+    ${O} .tb-se-stage[data-tool="step"] { cursor:copy; }
+    ${O} .tb-se-stage[data-tool="select"] { cursor:default; }
+    ${O} .tb-se-stage[data-tool="select"][data-hover="1"] { cursor:move; }
+    ${O} .tb-se-stage[data-tool="erase"] { cursor:cell; }
+    ${O} .tb-se-img { display:block; width:100%; height:100%; pointer-events:none; }
+    ${O} .tb-se-blurs, ${O} .tb-se-svg { position:absolute; inset:0; width:100%; height:100%; }
+    ${O} .tb-se-blurs { pointer-events:none; }
+    ${O} .tb-se-blur { position:absolute; display:block; image-rendering:pixelated; }
+    ${O} .tb-se-svg { overflow:visible; pointer-events:none; }
+    ${O} .tb-se-hit { pointer-events:none; }
+    ${O} .tb-se-svg.tb-se-hitmode .tb-se-hit { pointer-events:stroke; }
+    ${O} .tb-se-svg.tb-se-hitmode .tb-se-hit-fill { pointer-events:all; }
+    ${O} .tb-se-text { position:absolute; z-index:4; min-width:160px; margin:0; padding:1px 4px; border:1.5px dashed currentColor; border-radius:4px; outline:none;
+      background:rgba(255,255,255,0.85); font-weight:600; font-family:system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; line-height:1.2; }
+    ${O} .tb-se-hint { min-height:16px; font-size:12px; color:rgba(255,255,255,0.6); text-align:center; }
+    ${O} .tb-se-foot { width:100%; max-width:1200px; display:flex; align-items:center; gap:8px; }
+    ${O} .tb-se-status { flex:1; font-size:12px; color:rgba(255,255,255,0.55); }
+    ${O} .tb-se-warn { color:#fbbf24; font-weight:500; }
+    ${O} .tb-se-act { position:relative; padding:8px 16px; border-radius:8px; border:1px solid rgba(255,255,255,0.14); background:rgba(255,255,255,0.04); color:#e9eaee;
+      font-size:13px; font-weight:500; cursor:pointer; }
+    ${O} .tb-se-act:hover { background:rgba(255,255,255,0.1); }
+    ${O} .tb-se-primary { background:#FF5C6C; border-color:#FF5C6C; color:#14161c; font-weight:600; }
+    ${O} .tb-se-primary:hover { background:#ff7480; }
+    ${O} .tb-se-danger { color:#fca5a5; border-color:rgba(248,113,113,0.4); }
+    ${O} .tb-se-foot [data-tip]:hover::after { top:auto; bottom:calc(100% + 8px); }
+  `;
+    document.head.appendChild(st);
+  }
+  var OVERLAY_ID, STYLE_ID, SVG_NS, EDITOR_COLORS, SIZES, ico, EDITOR_TOOLS, _open, _halo, _onColor;
+  var init_screenshot_editor = __esm({
+    "src/ui/screenshot-editor.ts"() {
+      "use strict";
+      init_annotate_geometry();
+      init_helpers();
+      OVERLAY_ID = "tracebug-shot-editor";
+      STYLE_ID = "tracebug-shot-editor-styles";
+      SVG_NS = "http://www.w3.org/2000/svg";
+      EDITOR_COLORS = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7", "#111827", "#ffffff"];
+      SIZES = { S: 2, M: 4, L: 7 };
+      ico = (b) => `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${b}</svg>`;
+      EDITOR_TOOLS = [
+        { tool: "select", label: "Select & move", key: "V", icon: ico(`<path d="M4 3l7 17 2.5-7.5L21 10z"/>`) },
+        { tool: "pen", label: "Pen", key: "P", icon: ico(`<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>`) },
+        { tool: "rect", label: "Box", key: "R", icon: ico(`<rect x="4" y="5" width="16" height="14" rx="1.5"/>`) },
+        { tool: "ellipse", label: "Ellipse", key: "O", icon: ico(`<ellipse cx="12" cy="12" rx="9" ry="7"/>`) },
+        { tool: "arrow", label: "Arrow", key: "A", icon: ico(`<path d="M5 19 19 5"/><path d="M9 5h10v10"/>`) },
+        { tool: "line", label: "Line", key: "L", icon: ico(`<path d="M5 19 19 5"/>`) },
+        { tool: "text", label: "Text", key: "T", icon: ico(`<path d="M5 7V5h14v2"/><path d="M12 5v14"/><path d="M9 19h6"/>`) },
+        { tool: "highlight", label: "Highlighter", key: "H", icon: ico(`<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>`) },
+        { tool: "step", label: "Numbered step", key: "N", icon: ico(`<circle cx="12" cy="12" r="9"/><path d="M10.5 9.5 12 8v8"/>`) },
+        { tool: "blur", label: "Pixelate \u2014 hide private info", key: "B", icon: ico(`<rect x="3" y="3" width="6" height="6"/><rect x="9" y="9" width="6" height="6"/><rect x="15" y="3" width="6" height="6"/><rect x="3" y="15" width="6" height="6"/><rect x="15" y="15" width="6" height="6"/>`) },
+        { tool: "erase", label: "Eraser \u2014 click a mark to remove it", key: "E", icon: ico(`<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>`) }
+      ];
+      _open = null;
+      _halo = (c2) => _isLight(c2) ? "#111827" : "#ffffff";
+      _onColor = (c2) => _isLight(c2) ? "#111827" : "#ffffff";
+    }
+  });
+
+  // tb-stub:html2canvas
+  var html2canvas_exports = {};
+  __export(html2canvas_exports, {
+    default: () => html2canvas_default
+  });
+  var html2canvas_default;
+  var init_html2canvas = __esm({
+    "tb-stub:html2canvas"() {
+      "use strict";
+      html2canvas_default = null;
+    }
+  });
+
+  // src/screenshot.ts
+  function loadHtml2CanvasShared() {
+    return loadHtml2Canvas();
+  }
+  function html2canvasFromWindow() {
+    const fn = window.html2canvas;
+    return typeof fn === "function" ? fn : null;
+  }
+  function loadHtml2Canvas() {
+    if (_html2canvasPromise) return _html2canvasPromise;
+    _html2canvasPromise = Promise.resolve().then(() => (init_html2canvas(), html2canvas_exports)).then((mod) => {
+      const fn = mod.default || mod;
+      return typeof fn === "function" ? fn : html2canvasFromWindow();
+    }).catch(() => html2canvasFromWindow());
+    return _html2canvasPromise;
+  }
+  function isNonRenderingLink(el) {
+    if (el.tagName !== "LINK") return false;
+    const rel = (el.getAttribute("rel") || "").toLowerCase();
+    return /(^|\s)(preload|prefetch|modulepreload|preconnect|dns-prefetch)(\s|$)/.test(rel);
+  }
+  function isExtensionContext() {
+    return !!window.__TRACEBUG_INITIALIZED__;
+  }
+  function captureViaExtension() {
+    return new Promise((resolve) => {
+      const handler = (e2) => {
+        var _a2;
+        window.removeEventListener("tracebug-ext-screenshot-result", handler);
+        const dataUrl = (_a2 = e2.detail) == null ? void 0 : _a2.dataUrl;
+        resolve(dataUrl || null);
+      };
+      window.addEventListener("tracebug-ext-screenshot-result", handler);
+      window.dispatchEvent(new CustomEvent("tracebug-request-screenshot"));
+      setTimeout(() => {
+        window.removeEventListener("tracebug-ext-screenshot-result", handler);
+        resolve(null);
+      }, 3e3);
+    });
+  }
+  function getScreenshots() {
+    return [...screenshots];
+  }
+  function clearScreenshots() {
+    screenshots.length = 0;
+    screenshotCounter = 0;
+  }
+  function removeScreenshot(id) {
+    const idx = screenshots.findIndex((s2) => s2.id === id);
+    if (idx < 0) return false;
+    screenshots.splice(idx, 1);
+    return true;
+  }
+  function pushScreenshot(ss) {
+    screenshots.push(ss);
+    if (screenshots.length > MAX_SCREENSHOTS) {
+      screenshots.splice(0, screenshots.length - MAX_SCREENSHOTS);
+    }
+  }
+  function updateScreenshot(id, patch2) {
+    const ss = screenshots.find((s2) => s2.id === id);
+    if (!ss) return false;
+    if (patch2.dataUrl !== void 0) ss.dataUrl = patch2.dataUrl;
+    if (patch2.filename !== void 0) ss.filename = patch2.filename;
+    if (patch2.width !== void 0) ss.width = patch2.width;
+    if (patch2.height !== void 0) ss.height = patch2.height;
+    return true;
+  }
+  function captureScreenshot(lastEvent, options) {
+    const run2 = _captureLock.then(() => _captureScreenshotImpl(lastEvent, options));
+    _captureLock = run2.catch(() => {
+    });
+    return run2;
+  }
+  async function _captureScreenshotImpl(lastEvent, options) {
+    var _a2, _b, _c, _d, _e;
+    screenshotCounter++;
+    const includeAnnotations = (_a2 = options == null ? void 0 : options.includeAnnotations) != null ? _a2 : false;
+    const highlightClicked = (_b = options == null ? void 0 : options.highlightClicked) != null ? _b : false;
+    const eventContext = lastEvent ? buildEventLabel(lastEvent) : includeAnnotations ? "annotated_capture" : "manual_capture";
+    const filename = `${String(screenshotCounter).padStart(2, "0")}_${sanitizeFilename(eventContext)}.png`;
+    const root2 = document.getElementById("tracebug-root");
+    const hiddenEls = [];
+    if (root2) {
+      if (includeAnnotations) {
+        for (const child of Array.from(root2.children)) {
+          const tag = ((_c = child.dataset) == null ? void 0 : _c.tracebug) || child.id || "";
+          const isAnnotation = tag === "annotation-badge" || tag === "annotation-outline";
+          if (!isAnnotation) {
+            child.style.display = "none";
+            hiddenEls.push(child);
+          }
+        }
+      } else {
+        root2.style.display = "none";
+      }
+    }
+    let dataUrl;
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    try {
+      if (isExtensionContext()) {
+        const extDataUrl = await captureViaExtension();
+        if (extDataUrl) {
+          dataUrl = extDataUrl;
+        } else {
+          dataUrl = await captureViaCanvas();
+        }
+      } else {
+        const renderer = await loadHtml2Canvas();
+        if (renderer) {
+          const canvas = await renderer(document.body, {
+            useCORS: true,
+            allowTaint: true,
+            scale: 1,
+            logging: false,
+            width: window.innerWidth,
+            height: window.innerHeight,
+            windowWidth: window.innerWidth,
+            windowHeight: window.innerHeight,
+            ignoreElements: (el) => {
+              var _a3, _b2;
+              if (isNonRenderingLink(el)) return true;
+              if (includeAnnotations) {
+                const tbAttr = ((_a3 = el.dataset) == null ? void 0 : _a3.tracebug) || "";
+                if (tbAttr === "annotation-badge" || tbAttr === "annotation-outline") return false;
+                if (hiddenEls.includes(el)) return true;
+                if (el.id === "tracebug-root") return false;
+                if (tbAttr) return true;
+              } else {
+                if (el.id === "tracebug-root") return true;
+                if ((_b2 = el.dataset) == null ? void 0 : _b2.tracebug) return true;
+              }
+              return false;
+            }
+          });
+          dataUrl = canvas.toDataURL("image/png", 0.8);
+          width = canvas.width;
+          height = canvas.height;
+        } else {
+          dataUrl = await captureViaCanvas();
+        }
+      }
+    } catch (err) {
+      console.warn("[TraceBug] Screenshot capture error:", err);
+      dataUrl = await captureViaCanvas();
+    } finally {
+      if (includeAnnotations) {
+        hiddenEls.forEach((el) => el.style.display = "");
+      } else {
+        if (root2) root2.style.display = "";
+      }
+    }
+    let originalDataUrl;
+    if (highlightClicked && (lastEvent == null ? void 0 : lastEvent.type) === "click") {
+      const bbox = (_e = (_d = lastEvent == null ? void 0 : lastEvent.data) == null ? void 0 : _d.element) == null ? void 0 : _e.boundingBox;
+      if (bbox && isBoundingBoxInViewport(bbox)) {
+        try {
+          const highlighted = await drawClickHighlight(dataUrl, bbox);
+          if (highlighted) {
+            originalDataUrl = dataUrl;
+            dataUrl = highlighted;
+          }
+        } catch (err) {
+          if (typeof console !== "undefined") console.warn("[TraceBug] Click highlight failed:", err);
+        }
+      }
+    }
+    const screenshot = {
+      id: `ss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      dataUrl,
+      originalDataUrl,
+      filename,
+      eventContext,
+      page: window.location.pathname,
+      width,
+      height
+    };
+    screenshots.push(screenshot);
+    if (screenshots.length > MAX_SCREENSHOTS) {
+      screenshots.splice(0, screenshots.length - MAX_SCREENSHOTS);
+    }
+    return screenshot;
+  }
+  async function captureViaCanvas() {
+    const canvas = document.createElement("canvas");
+    canvas.width = 400;
+    canvas.height = 200;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      try {
+        return canvas.toDataURL("image/png");
+      } catch (e2) {
+        return "";
+      }
+    }
+    ctx.fillStyle = "#1a1a2e";
+    ctx.fillRect(0, 0, 400, 200);
+    ctx.fillStyle = "#e0e0e0";
+    ctx.font = "14px monospace";
+    ctx.fillText("Screenshot (html2canvas unavailable)", 20, 40);
+    ctx.fillStyle = "#888";
+    ctx.font = "12px monospace";
+    ctx.fillText(`Page: ${window.location.pathname}`, 20, 70);
+    ctx.fillText(`Time: ${(/* @__PURE__ */ new Date()).toLocaleTimeString()}`, 20, 90);
+    ctx.fillText(`Viewport: ${window.innerWidth}x${window.innerHeight}`, 20, 110);
+    return canvas.toDataURL("image/png");
+  }
+  function lastActionEvent(events) {
+    if (!events) return null;
+    for (let i2 = events.length - 1; i2 >= 0; i2--) {
+      if (ACTION_TYPES.has(events[i2].type)) return events[i2];
+    }
+    return null;
+  }
+  function buildEventLabel(event) {
+    var _a2, _b, _c, _d, _e, _f, _g, _h;
+    switch (event.type) {
+      case "click": {
+        const el = event.data.element;
+        const target = ((_a2 = el == null ? void 0 : el.text) == null ? void 0 : _a2.trim()) || (el == null ? void 0 : el.id) || (el == null ? void 0 : el.ariaLabel) || (el == null ? void 0 : el.tag) || "element";
+        return `click_${target}`;
+      }
+      case "input": {
+        const name = ((_b = event.data.element) == null ? void 0 : _b.name) || ((_c = event.data.element) == null ? void 0 : _c.id) || "field";
+        return `enter_${name}`;
+      }
+      case "select_change": {
+        const name = ((_d = event.data.element) == null ? void 0 : _d.name) || "dropdown";
+        const val = ((_e = event.data.element) == null ? void 0 : _e.selectedText) || "";
+        return `select_${name}_${val}`;
+      }
+      case "form_submit":
+        return `submit_${((_f = event.data.form) == null ? void 0 : _f.id) || "form"}`;
+      case "route_change":
+        return `navigate_${event.data.to || "page"}`;
+      case "api_request":
+        return `api_${(_g = event.data.request) == null ? void 0 : _g.method}_${(_h = event.data.request) == null ? void 0 : _h.statusCode}`;
+      case "error":
+      case "unhandled_rejection":
+        return "error_occurred";
+      default:
+        return event.type;
+    }
+  }
+  function downloadAllScreenshots() {
+    for (const ss of screenshots) {
+      downloadDataUrl(ss.dataUrl, ss.filename);
+    }
+  }
+  function downloadScreenshot(dataUrl, filename) {
+    downloadDataUrl(dataUrl, filename);
+  }
+  function downloadDataUrl(dataUrl, filename) {
+    const a2 = document.createElement("a");
+    a2.href = dataUrl;
+    a2.download = filename;
+    document.body.appendChild(a2);
+    a2.click();
+    document.body.removeChild(a2);
+  }
+  function sanitizeFilename(str) {
+    return str.toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "").slice(0, 50);
+  }
+  function isBoundingBoxInViewport(bbox) {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    if (bbox.width <= 0 || bbox.height <= 0) return false;
+    if (bbox.x + bbox.width < 0 || bbox.y + bbox.height < 0) return false;
+    if (bbox.x > vw || bbox.y > vh) return false;
+    return true;
+  }
+  async function drawClickHighlight(dataUrl, bbox) {
+    const img = await loadImage(dataUrl);
+    if (!img) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    if (typeof ctx.roundRect !== "function") {
+      ctx.roundRect = function(x2, y2, w2, h2, radii) {
+        const r2 = typeof radii === "number" ? radii : 0;
+        const rad = Math.min(r2, w2 / 2, h2 / 2);
+        this.moveTo(x2 + rad, y2);
+        this.lineTo(x2 + w2 - rad, y2);
+        this.quadraticCurveTo(x2 + w2, y2, x2 + w2, y2 + rad);
+        this.lineTo(x2 + w2, y2 + h2 - rad);
+        this.quadraticCurveTo(x2 + w2, y2 + h2, x2 + w2 - rad, y2 + h2);
+        this.lineTo(x2 + rad, y2 + h2);
+        this.quadraticCurveTo(x2, y2 + h2, x2, y2 + h2 - rad);
+        this.lineTo(x2, y2 + rad);
+        this.quadraticCurveTo(x2, y2, x2 + rad, y2);
+        this.closePath();
+      };
+    }
+    ctx.drawImage(img, 0, 0);
+    const scaleX = canvas.width / window.innerWidth;
+    const scaleY = canvas.height / window.innerHeight;
+    const x = bbox.x * scaleX;
+    const y = bbox.y * scaleY;
+    const w = bbox.width * scaleX;
+    const h = bbox.height * scaleY;
+    const padding = 8 * Math.max(scaleX, 1);
+    const maxW = canvas.width * 0.8;
+    const maxH = canvas.height * 0.8;
+    const ringW = Math.min(w + padding * 2, maxW);
+    const ringH = Math.min(h + padding * 2, maxH);
+    const ringX = x - padding;
+    const ringY = y - padding;
+    const ringR = Math.min(ringW, ringH) / 2 + 4;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.18)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.beginPath();
+    ctx.roundRect(ringX, ringY, ringW, ringH, Math.min(12 * scaleX, ringR));
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(ringX, ringY, ringW, ringH, Math.min(12 * scaleX, ringR));
+    ctx.clip();
+    ctx.drawImage(img, 0, 0);
+    ctx.restore();
+    ctx.strokeStyle = "rgba(255,92,108, 0.85)";
+    ctx.lineWidth = Math.max(4 * scaleX, 3);
+    ctx.beginPath();
+    ctx.roundRect(ringX, ringY, ringW, ringH, Math.min(12 * scaleX, ringR));
+    ctx.stroke();
+    drawArrowToBox(ctx, canvas.width, canvas.height, ringX, ringY, ringW, ringH, scaleX);
+    try {
+      return canvas.toDataURL("image/png", 0.85);
+    } catch (e2) {
+      return null;
+    }
+  }
+  function drawArrowToBox(ctx, cw, ch, rx, ry, rw, rh, scale) {
+    const cx = rx + rw / 2;
+    const cy = ry + rh / 2;
+    const distLeft = rx;
+    const distRight = cw - (rx + rw);
+    const distTop = ry;
+    const distBottom = ch - (ry + rh);
+    const minDist = Math.min(distLeft, distRight, distTop, distBottom);
+    let startX, startY, endX, endY;
+    const margin = 24 * scale;
+    if (minDist === distLeft) {
+      startX = Math.max(8 * scale, rx - margin - 60 * scale);
+      startY = cy;
+      endX = rx - 6 * scale;
+      endY = cy;
+    } else if (minDist === distRight) {
+      startX = Math.min(cw - 8 * scale, rx + rw + margin + 60 * scale);
+      startY = cy;
+      endX = rx + rw + 6 * scale;
+      endY = cy;
+    } else if (minDist === distTop) {
+      startX = cx;
+      startY = Math.max(8 * scale, ry - margin - 60 * scale);
+      endX = cx;
+      endY = ry - 6 * scale;
+    } else {
+      startX = cx;
+      startY = Math.min(ch - 8 * scale, ry + rh + margin + 60 * scale);
+      endX = cx;
+      endY = ry + rh + 6 * scale;
+    }
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,92,108, 0.95)";
+    ctx.fillStyle = "rgba(255,92,108, 0.95)";
+    ctx.lineWidth = Math.max(3 * scale, 2);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+    const angle = Math.atan2(endY - startY, endX - startX);
+    const head = 14 * scale;
+    ctx.beginPath();
+    ctx.moveTo(endX, endY);
+    ctx.lineTo(endX - head * Math.cos(angle - Math.PI / 6), endY - head * Math.sin(angle - Math.PI / 6));
+    ctx.lineTo(endX - head * Math.cos(angle + Math.PI / 6), endY - head * Math.sin(angle + Math.PI / 6));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  function loadImage(src) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+  var _html2canvasPromise, MAX_SCREENSHOTS, screenshotCounter, screenshots, _captureLock, ACTION_TYPES;
+  var init_screenshot = __esm({
+    "src/screenshot.ts"() {
+      "use strict";
+      _html2canvasPromise = null;
+      MAX_SCREENSHOTS = 50;
+      screenshotCounter = 0;
+      screenshots = [];
+      _captureLock = Promise.resolve();
+      ACTION_TYPES = /* @__PURE__ */ new Set(["click", "input", "select_change", "form_submit", "route_change"]);
     }
   });
 
@@ -21777,9 +21961,9 @@ var TraceBugExtensionModule = (() => {
     _active = true;
     _onExit = onExit || null;
     _ensureStaticStyles();
-    const outline = document.createElement("div");
-    outline.id = OUTLINE_ID;
-    document.body.appendChild(outline);
+    const outline2 = document.createElement("div");
+    outline2.id = OUTLINE_ID;
+    document.body.appendChild(outline2);
     const hint = document.createElement("div");
     hint.id = HINT_ID;
     hint.textContent = "Click elements to blur \xB7 click again to unblur \xB7 Esc to finish";
@@ -21968,11 +22152,11 @@ var TraceBugExtensionModule = (() => {
       let cancelled = false;
       let timer;
       const finish = (completed) => {
-        document.removeEventListener("keydown", onKey3, true);
+        document.removeEventListener("keydown", onKey4, true);
         overlay.remove();
         resolve(completed);
       };
-      const onKey3 = (e2) => {
+      const onKey4 = (e2) => {
         if (e2.key !== "Escape") return;
         e2.preventDefault();
         e2.stopPropagation();
@@ -21980,7 +22164,7 @@ var TraceBugExtensionModule = (() => {
         clearTimeout(timer);
         finish(false);
       };
-      document.addEventListener("keydown", onKey3, true);
+      document.addEventListener("keydown", onKey4, true);
       let n2 = total;
       const tick = () => {
         if (cancelled) return;
@@ -22975,22 +23159,22 @@ var TraceBugExtensionModule = (() => {
 
   // src/dev-api.ts
   function setDevApiHooks(hooks) {
-    _emit = hooks.emit;
+    _emit2 = hooks.emit;
     _processError = hooks.processError;
   }
   function clearDevApiState() {
-    _emit = null;
+    _emit2 = null;
     _processError = null;
     _context = {};
   }
   function mark(label, payload) {
-    if (!_emit) {
+    if (!_emit2) {
       if (typeof console !== "undefined") console.warn("[TraceBug] mark() called before init() \u2014 ignored.");
       return;
     }
     if (typeof label !== "string" || !label.trim()) return;
     try {
-      _emit("mark", { label: label.slice(0, 200), payload: sanitizePayload(payload) });
+      _emit2("mark", { label: label.slice(0, 200), payload: sanitizePayload(payload) });
     } catch (e2) {
     }
   }
@@ -23003,7 +23187,7 @@ var TraceBugExtensionModule = (() => {
     } catch (e2) {
     }
     try {
-      _emit == null ? void 0 : _emit("console_error", { error: { message: msg, stack } });
+      _emit2 == null ? void 0 : _emit2("console_error", { error: { message: msg, stack } });
     } catch (e2) {
     }
     try {
@@ -23036,11 +23220,11 @@ var TraceBugExtensionModule = (() => {
       return void 0;
     }
   }
-  var _emit, _processError, _context;
+  var _emit2, _processError, _context;
   var init_dev_api = __esm({
     "src/dev-api.ts"() {
       "use strict";
-      _emit = null;
+      _emit2 = null;
       _processError = null;
       _context = {};
     }
@@ -23846,6 +24030,8 @@ var TraceBugExtensionModule = (() => {
         return `\u2139 ${(((_l = ev.data.error) == null ? void 0 : _l.message) || "").slice(0, 80)}`;
       case "console_log":
         return (((_m = ev.data.error) == null ? void 0 : _m.message) || "").slice(0, 80);
+      case "assertion":
+        return `\u2713 Check: ${describeCheck(ev.data)}`;
       case "mark": {
         const label = ((_n = ev.data) == null ? void 0 : _n.label) || "mark";
         const payload = (_o = ev.data) == null ? void 0 : _o.payload;
@@ -23879,6 +24065,7 @@ var TraceBugExtensionModule = (() => {
   var init_timeline_builder = __esm({
     "src/timeline-builder.ts"() {
       "use strict";
+      init_checks();
       init_url_hygiene();
       init_network_dedupe();
       init_request_status();
@@ -23958,7 +24145,7 @@ var TraceBugExtensionModule = (() => {
     const captured = [];
     const notCaptured = [];
     const dropped = [];
-    const actions = events.filter((e2) => ACTION_TYPES.has(e2.type)).length;
+    const actions = events.filter((e2) => ACTION_TYPES2.has(e2.type)).length;
     captured.push(plural(actions, "user action"));
     const errors = (report.consoleErrors || []).length;
     captured.push(plural(errors, "error"));
@@ -24022,14 +24209,14 @@ var TraceBugExtensionModule = (() => {
     if (s2.dropped.length) lines.push(`- **Dropped:** ${s2.dropped.join("; ")}`);
     return lines.join("\n");
   }
-  var ACTION_TYPES, VIDEO_CAP_MS, plural;
+  var ACTION_TYPES2, VIDEO_CAP_MS, plural;
   var init_evidence_summary = __esm({
     "src/evidence-summary.ts"() {
       "use strict";
       init_redaction_summary();
       init_collectors();
       init_recording_end();
-      ACTION_TYPES = /* @__PURE__ */ new Set(["click", "input", "select_change", "form_submit", "route_change"]);
+      ACTION_TYPES2 = /* @__PURE__ */ new Set(["click", "input", "select_change", "form_submit", "route_change"]);
       VIDEO_CAP_MS = RECORDING_LIMIT_S * 1e3;
       plural = (n2, one, many = `${one}s`) => `${n2} ${n2 === 1 ? one : many}`;
     }
@@ -24202,7 +24389,7 @@ var TraceBugExtensionModule = (() => {
     return map;
   }
   function buildActionChips(events) {
-    var _a2, _b, _c, _d, _e, _f, _g;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i;
     if (!events || events.length === 0) return [];
     const frustration = detectFrustration(events);
     const offset = events.length > MAX_CHIPS ? events.length - MAX_CHIPS : 0;
@@ -24308,8 +24495,23 @@ var TraceBugExtensionModule = (() => {
         // to have. The Actions tab is now ONLY the user's step-by-step story:
         // what they clicked, typed, selected, submitted, and where they
         // navigated. Errors live in Console; requests live in Network.
+        case "assertion": {
+          const el = ((_g = e2.data) == null ? void 0 : _g.element) || {};
+          const check = ((_h = e2.data) == null ? void 0 : _h.check) || {};
+          const kindLabel = { contains: "text contains", text: "text is", value: "value is", visible: "is visible" };
+          const what = kindLabel[String(check.kind)] || "checked";
+          chips.push({
+            verb: "Check",
+            kind: "check",
+            target: truncate2(String(el.label || el.text || el.tag || "element"), 50),
+            detail: check.expected ? `${what} "${truncate2(String(check.expected), MAX_DETAIL_LEN - what.length - 3)}"` : what,
+            eventId: e2.id,
+            timestamp: e2.timestamp
+          });
+          break;
+        }
         case "mark": {
-          const label = String(((_g = e2.data) == null ? void 0 : _g.label) || "Mark");
+          const label = String(((_i = e2.data) == null ? void 0 : _i.label) || "Mark");
           chips.push({
             verb: "Mark",
             kind: "mark",
@@ -24617,7 +24819,13 @@ var TraceBugExtensionModule = (() => {
     let steps = "";
     if (events.length > 0) {
       const errorMsg = session.errorMessage || "Issue reported by tester";
-      const result2 = generateReproSteps(events, errorMsg, session.errorStack || void 0, !!session.errorMessage);
+      const result2 = generateReproSteps(
+        events,
+        errorMsg,
+        session.errorStack || void 0,
+        !!session.errorMessage,
+        { screenshots: _ssForAnchor }
+      );
       steps = result2.reproSteps;
     }
     if (!steps) steps = session.reproSteps || "";
@@ -26488,7 +26696,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
       _highlightOverlay.style.width = rect.width + "px";
       _highlightOverlay.style.height = rect.height + "px";
     };
-    const onClick2 = (e2) => {
+    const onClick3 = (e2) => {
       if (!_active3) return;
       const target = e2.target;
       if (target && _isOurElement(target)) return;
@@ -26543,14 +26751,14 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
       }
     };
     document.addEventListener("mousemove", onMouseMove, { capture: true });
-    document.addEventListener("click", onClick2, { capture: true });
+    document.addEventListener("click", onClick3, { capture: true });
     document.addEventListener("contextmenu", onContext, { capture: true });
     document.addEventListener("keydown", onKeyDown, { capture: true });
     _cleanup = () => {
       var _a2;
       _active3 = false;
       document.removeEventListener("mousemove", onMouseMove, { capture: true });
-      document.removeEventListener("click", onClick2, { capture: true });
+      document.removeEventListener("click", onClick3, { capture: true });
       document.removeEventListener("contextmenu", onContext, { capture: true });
       document.removeEventListener("keydown", onKeyDown, { capture: true });
       window.removeEventListener("wheel", preventScroll, { capture: true });
@@ -26590,17 +26798,17 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
       const el = document.querySelector(a2.selector);
       if (!el) continue;
       const rect = el.getBoundingClientRect();
-      const outline = document.createElement("div");
-      outline.dataset.tracebug = "annotation-outline";
-      setInlineStyle(outline, `
+      const outline2 = document.createElement("div");
+      outline2.dataset.tracebug = "annotation-outline";
+      setInlineStyle(outline2, `
       position: fixed; z-index: 2147483644; pointer-events: none;
       left: ${rect.left - 2}px; top: ${rect.top - 2}px;
       width: ${rect.width + 4}px; height: ${rect.height + 4}px;
       border: 2px dashed ${_intentColor(a2.intent)}80;
       border-radius: 3px;
     `);
-      root2.appendChild(outline);
-      _persistentBadges.push(outline);
+      root2.appendChild(outline2);
+      _persistentBadges.push(outline2);
       const badge = document.createElement("div");
       badge.dataset.tracebug = "annotation-badge";
       badge.title = `Click to view: ${a2.intent.toUpperCase()} \u2014 ${a2.comment.slice(0, 60)}`;
@@ -27821,7 +28029,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
         sel.style.height = "0px";
         sel.style.display = "block";
       };
-      const onMove2 = (e2) => {
+      const onMove3 = (e2) => {
         if (!dragging) return;
         const x = Math.min(sx, e2.clientX), y = Math.min(sy, e2.clientY);
         const w = Math.abs(e2.clientX - sx), h = Math.abs(e2.clientY - sy);
@@ -27829,12 +28037,12 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
       };
       const cleanup = () => {
         overlay.removeEventListener("mousedown", onDown);
-        overlay.removeEventListener("mousemove", onMove2);
+        overlay.removeEventListener("mousemove", onMove3);
         overlay.removeEventListener("mouseup", onUp);
-        document.removeEventListener("keydown", onKey3, true);
+        document.removeEventListener("keydown", onKey4, true);
         overlay.remove();
       };
-      const onKey3 = (e2) => {
+      const onKey4 = (e2) => {
         if (e2.key === "Escape") {
           e2.stopPropagation();
           cleanup();
@@ -27920,9 +28128,9 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
         }
       };
       overlay.addEventListener("mousedown", onDown);
-      overlay.addEventListener("mousemove", onMove2);
+      overlay.addEventListener("mousemove", onMove3);
       overlay.addEventListener("mouseup", onUp);
-      document.addEventListener("keydown", onKey3, true);
+      document.addEventListener("keydown", onKey4, true);
     });
   }
   function cropDataUrl(dataUrl, r2) {
@@ -30149,6 +30357,55 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     if (text) return `page.getByText(${q(text)}, { exact: false }).first()`;
     return null;
   }
+  function checkLocatorFor(el) {
+    if (el.testId) return { loc: `page.getByTestId(${q(el.testId)})`, cssOnly: false };
+    if (el.id) return { loc: `page.locator(${q("#" + el.id)})`, cssOnly: false };
+    if (el.ariaLabel) return { loc: `page.getByLabel(${q(clean(el.ariaLabel))})`, cssOnly: false };
+    if (el.name && /^(input|textarea|select)$/.test(el.tag || "")) {
+      return { loc: `page.locator(${q(`[name="${el.name}"]`)}).first()`, cssOnly: false };
+    }
+    if (el.selector) return { loc: `page.locator(${q(el.selector)}).first()`, cssOnly: true };
+    const loc = locatorFor(el);
+    return loc ? { loc, cssOnly: false } : null;
+  }
+  function checkLines(data) {
+    var _a2;
+    const check = (data == null ? void 0 : data.check) || {};
+    const el = (data == null ? void 0 : data.element) || {};
+    const found = checkLocatorFor(el);
+    if (!found) return null;
+    const label = clean(el.label || el.text || el.tag || "element").slice(0, 50);
+    const v2 = (_a2 = check.expected) != null ? _a2 : "";
+    let assertion;
+    let should;
+    switch (check.kind) {
+      case "contains":
+        if (!v2) return null;
+        assertion = `toContainText(${q(v2)})`;
+        should = `text should contain "${v2}"`;
+        break;
+      case "text":
+        if (!v2) return null;
+        assertion = `toHaveText(${q(v2)})`;
+        should = `text should be "${v2}"`;
+        break;
+      case "value":
+        if (!v2) return null;
+        assertion = `toHaveValue(${q(v2)})`;
+        should = `value should be "${v2}"`;
+        break;
+      case "visible":
+        assertion = "toBeVisible()";
+        should = "should be visible";
+        break;
+      default:
+        return null;
+    }
+    const out = [`  // Expected behaviour (checked by the tester): "${label}" ${should}`];
+    if (found.cssOnly) out.push(`  // CSS selector: may break if the page structure changes; prefer a data-testid on this element.`);
+    out.push(`  await expect(${found.loc}, ${q(`Check on "${label}": ${should}`)}).${assertion};`);
+    return out;
+  }
   function fieldLocatorFor(el) {
     if (el.selector) return `page.locator(${q(el.selector)})`;
     if (el.name) return `page.locator(${q(`[name="${el.name}"], #${el.name}`)}).first()`;
@@ -30182,6 +30439,8 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     const steps = [];
     let lastStep = "";
     const filled = /* @__PURE__ */ new Map();
+    let checks = 0;
+    let destructive = "";
     const push = (line) => {
       if (line === lastStep) return;
       steps.push(line);
@@ -30200,6 +30459,8 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
             filled.set(f2.name, f2.value);
           }
           push(`  await ${loc}.click();`);
+          const clicked = clean(el.text || el.ariaLabel).slice(0, 40);
+          if (!destructive && clicked && DESTRUCTIVE_RE.test(clicked)) destructive = clicked;
           break;
         }
         case "input": {
@@ -30226,6 +30487,14 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
           if ((_d = ev.data) == null ? void 0 : _d.to) push(`  // \u2192 navigated to ${ev.data.to}`);
           break;
         }
+        case "assertion": {
+          const lines2 = checkLines(ev.data);
+          if (!lines2) break;
+          checks++;
+          for (const l2 of lines2) steps.push(l2);
+          lastStep = "";
+          break;
+        }
       }
     }
     const hasActions = steps.some((s2) => s2.trimStart().startsWith("await"));
@@ -30249,6 +30518,18 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     lines.push(`//`);
     lines.push(`// This test REPRODUCES the captured bug \u2014 expect it to FAIL until the bug`);
     lines.push(`// is fixed, then pass. Point BASE_URL at your running dev server.`);
+    lines.push(`//`);
+    if (checks > 0) {
+      lines.push(`// Expected-result checks: ${checks}. Green means the original bug is gone AND the page shows`);
+      lines.push(`// what the tester expected.`);
+    } else {
+      lines.push(`// Expected-result checks: 0. Green only proves the original bug is gone, not that the page`);
+      lines.push(`// now does the right thing. Add checks with "Check" on the recording bar next time.`);
+    }
+    if (destructive) {
+      lines.push(`//`);
+      lines.push(`// WARNING: this flow clicks ${q(destructive)}. Run it against a test or staging environment, never production.`);
+    }
     lines.push(`const BASE_URL = process.env.BASE_URL || ${q(origin)};`);
     lines.push(``);
     lines.push(`test(${q(title)}, async ({ page }) => {`);
@@ -30274,6 +30555,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     lines.push(`  // Give in-flight requests/errors a moment to land before asserting.`);
     lines.push(`  await page.waitForLoadState('networkidle').catch(() => {});`);
     lines.push(``);
+    lines.push(`  // Original bug is gone`);
     if (failure.kind === "network") {
       lines.push(`  const stillFailing = failedRequests.filter((f) => f.includes(${q(failure.needle)}));`);
       lines.push(`  expect(stillFailing, 'Bug reproduced \u2014 this request failed during capture and is still failing').toEqual([]);`);
@@ -30291,11 +30573,13 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     const slug = (clean(report.title) || "tracebug-bug").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "tracebug-bug";
     return `${slug}.spec.ts`;
   }
+  var DESTRUCTIVE_RE;
   var init_playwright_test = __esm({
     "src/exporters/playwright-test.ts"() {
       "use strict";
       init_url_hygiene();
       init_repro_generator();
+      DESTRUCTIVE_RE = /\b(pay|purchase|buy|place order|checkout|delete|remove|send|transfer|submit order|unsubscribe|cancel subscription)\b/i;
     }
   });
 
@@ -30851,6 +31135,230 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     }
   });
 
+  // src/ui/check-picker.ts
+  function isCheckPickerActive() {
+    return !!_layer;
+  }
+  function activateCheckPicker(opts = {}) {
+    var _a2, _b;
+    if (_layer) return true;
+    if (!opts.sink && !canAddChecks()) return false;
+    _onDone = (_a2 = opts.onDone) != null ? _a2 : null;
+    _sink = (_b = opts.sink) != null ? _b : null;
+    const layer = document.createElement("div");
+    layer.id = LAYER_ID;
+    layer.dataset.tracebug = "check-picker";
+    setInlineStyle(layer, "position:fixed;inset:0;pointer-events:none;z-index:2147483600;");
+    const box2 = document.createElement("div");
+    setInlineStyle(box2, "position:fixed;display:none;pointer-events:none;outline:2px solid #34D399;background:rgba(52,211,153,0.12);border-radius:3px;");
+    layer.appendChild(box2);
+    const hint = document.createElement("div");
+    hint.textContent = HINT;
+    setInlineStyle(hint, "position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#0B0B10;color:#EAECF3;border:1px solid #26262E;border-radius:999px;padding:7px 16px;font:12px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.4);pointer-events:none;max-width:calc(100vw - 32px);box-sizing:border-box;white-space:nowrap;overflow:hidden;text-overflow:ellipsis");
+    layer.appendChild(hint);
+    document.body.appendChild(layer);
+    _layer = layer;
+    _box = box2;
+    document.documentElement.style.cursor = "crosshair";
+    window.addEventListener("mousemove", onMove, true);
+    window.addEventListener("click", onClick, true);
+    window.addEventListener("keydown", onKey, true);
+    for (const t2 of BLOCKED) window.addEventListener(t2, block, true);
+    return true;
+  }
+  function deactivateCheckPicker(added = false) {
+    if (!_layer) return;
+    window.removeEventListener("mousemove", onMove, true);
+    window.removeEventListener("click", onClick, true);
+    window.removeEventListener("keydown", onKey, true);
+    for (const t2 of BLOCKED) window.removeEventListener(t2, block, true);
+    if (_raf) cancelAnimationFrame(_raf);
+    _raf = 0;
+    _layer.remove();
+    _layer = _box = _panel = _picked = null;
+    _sink = null;
+    document.documentElement.style.cursor = "";
+    const done = _onDone;
+    _onDone = null;
+    try {
+      done == null ? void 0 : done(added);
+    } catch (e2) {
+    }
+  }
+  function isOurs(t2) {
+    return t2 instanceof Element && isTraceBugUiElement(t2);
+  }
+  function targetAt(t2) {
+    if (!(t2 instanceof HTMLElement)) return null;
+    if (isOurs(t2) || t2 === document.body || t2 === document.documentElement) return null;
+    return t2;
+  }
+  function block(e2) {
+    if (isOurs(e2.target)) return;
+    e2.preventDefault();
+    e2.stopImmediatePropagation();
+  }
+  function outline(el) {
+    if (!_box) return;
+    if (!el) {
+      _box.style.display = "none";
+      return;
+    }
+    const r2 = el.getBoundingClientRect();
+    setInlineStyle(_box, `position:fixed;display:block;pointer-events:none;outline:2px solid #34D399;background:rgba(52,211,153,0.12);border-radius:3px;left:${r2.left}px;top:${r2.top}px;width:${r2.width}px;height:${r2.height}px;`);
+  }
+  function onMove(e2) {
+    if (_panel) return;
+    const t2 = e2.target;
+    if (_raf) cancelAnimationFrame(_raf);
+    _raf = requestAnimationFrame(() => outline(targetAt(t2)));
+  }
+  function onKey(e2) {
+    if (e2.key !== "Escape") return;
+    e2.preventDefault();
+    e2.stopImmediatePropagation();
+    if (_panel) {
+      closePanel();
+      return;
+    }
+    deactivateCheckPicker(false);
+  }
+  function onClick(e2) {
+    if (isOurs(e2.target)) return;
+    e2.preventDefault();
+    e2.stopImmediatePropagation();
+    if (_panel) {
+      closePanel();
+      return;
+    }
+    const el = targetAt(e2.target);
+    if (!el) return;
+    _picked = el;
+    outline(el);
+    openPanel(el);
+  }
+  function closePanel() {
+    _panel == null ? void 0 : _panel.remove();
+    _panel = null;
+    _picked = null;
+    outline(null);
+  }
+  function openPanel(el) {
+    if (!_layer) return;
+    const kinds = kindsFor(el);
+    const sensitive = isSensitiveCheckTarget(el);
+    const panel = document.createElement("div");
+    panel.dataset.tracebug = "check-panel";
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", "Add a check");
+    const r2 = el.getBoundingClientRect();
+    const w = 300;
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, r2.left));
+    const below = r2.bottom + 8 + 190 < window.innerHeight;
+    const top = below ? r2.bottom + 8 : Math.max(8, r2.top - 8 - 190);
+    setInlineStyle(panel, `position:fixed;left:${left}px;top:${top}px;width:${w}px;box-sizing:border-box;pointer-events:auto;cursor:default;background:#0B0B10;color:#EAECF3;border:1px solid #26262E;border-radius:12px;padding:12px;box-shadow:0 12px 32px rgba(0,0,0,0.5);font:12px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;display:flex;flex-direction:column;gap:8px;`);
+    const head = document.createElement("div");
+    head.textContent = "Check this element";
+    setInlineStyle(head, "font-weight:600;font-size:13px;");
+    panel.appendChild(head);
+    const sub = document.createElement("div");
+    sub.textContent = "The replayed test will fail if this is not true.";
+    setInlineStyle(sub, "color:#9AA0AE;");
+    panel.appendChild(sub);
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "What to check");
+    setInlineStyle(select, FIELD);
+    for (const k of kinds) {
+      const o2 = document.createElement("option");
+      o2.value = k;
+      o2.textContent = CHECK_KINDS[k].label;
+      select.appendChild(o2);
+    }
+    panel.appendChild(select);
+    const input2 = document.createElement("input");
+    input2.type = "text";
+    input2.maxLength = 200;
+    input2.autocomplete = "off";
+    input2.spellcheck = false;
+    input2.setAttribute("aria-label", "Expected value");
+    setInlineStyle(input2, FIELD);
+    panel.appendChild(input2);
+    const note = document.createElement("div");
+    setInlineStyle(note, "color:#9AA0AE;");
+    panel.appendChild(note);
+    const sync = () => {
+      const k = select.value;
+      const needs = CHECK_KINDS[k].needsValue;
+      input2.style.display = needs ? "" : "none";
+      if (needs) input2.value = suggestedExpected(el, k);
+      note.textContent = sensitive ? "This is a password or secret field: its value is never copied into a test." : k === "contains" ? "Tip: keep only the part that must not change (drop order numbers and dates)." : "";
+      note.style.display = note.textContent ? "" : "none";
+    };
+    select.addEventListener("change", sync);
+    sync();
+    const row = document.createElement("div");
+    setInlineStyle(row, "display:flex;gap:8px;justify-content:flex-end;");
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    setInlineStyle(cancel, BTN + "background:#1E1E26;color:#EAECF3;");
+    const add = document.createElement("button");
+    add.type = "button";
+    add.textContent = "Add check";
+    setInlineStyle(add, BTN + "background:#34D399;color:#0B0B10;");
+    row.appendChild(cancel);
+    row.appendChild(add);
+    panel.appendChild(row);
+    const submit = () => {
+      const k = select.value;
+      if (CHECK_KINDS[k].needsValue && !input2.value.trim()) {
+        input2.focus();
+        return;
+      }
+      const value = CHECK_KINDS[k].needsValue ? input2.value : "";
+      let ok = false;
+      if (_picked && _sink) {
+        const data = buildCheckEvent(describeCheckTarget(_picked), k, value, sensitive);
+        ok = !!data && _sink(data);
+      } else if (_picked) {
+        ok = addCheckForElement(_picked, k, CHECK_KINDS[k].needsValue ? value : void 0);
+      }
+      deactivateCheckPicker(ok);
+    };
+    add.addEventListener("click", submit);
+    cancel.addEventListener("click", () => closePanel());
+    input2.addEventListener("keydown", (e2) => {
+      if (e2.key === "Enter") {
+        e2.preventDefault();
+        submit();
+      }
+    });
+    _layer.appendChild(panel);
+    _panel = panel;
+    (CHECK_KINDS[select.value].needsValue ? input2 : add).focus();
+  }
+  var LAYER_ID, HINT, _layer, _box, _panel, _picked, _onDone, _sink, _raf, BLOCKED, BTN, FIELD;
+  var init_check_picker = __esm({
+    "src/ui/check-picker.ts"() {
+      "use strict";
+      init_helpers();
+      init_dom_helpers();
+      init_checks();
+      LAYER_ID = "tracebug-check-layer";
+      HINT = "\u2713 Check \u2014 click the element whose result you expect \xB7 Esc to cancel";
+      _layer = null;
+      _box = null;
+      _panel = null;
+      _picked = null;
+      _onDone = null;
+      _sink = null;
+      _raf = 0;
+      BLOCKED = ["pointerdown", "mousedown", "pointerup", "mouseup", "touchstart", "touchend", "dblclick", "auxclick", "contextmenu"];
+      BTN = "margin:0;border:0;border-radius:8px;padding:7px 12px;font:600 12px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;cursor:pointer;";
+      FIELD = "box-sizing:border-box;width:100%;margin:0;background:#16161D;color:#EAECF3;border:1px solid #33333D;border-radius:8px;padding:7px 10px;font:12px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;outline:none;";
+    }
+  });
+
   // src/cloud-endpoint.ts
   function resolveCloudEndpoint(endpoint) {
     const raw = endpoint == null ? void 0 : endpoint.trim();
@@ -30939,16 +31447,16 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     </p>
   `);
     const close = () => {
-      document.removeEventListener("keydown", onKey3, true);
+      document.removeEventListener("keydown", onKey4, true);
       card.remove();
     };
-    const onKey3 = (e2) => {
+    const onKey4 = (e2) => {
       if (e2.key === "Escape") {
         e2.stopPropagation();
         close();
       }
     };
-    document.addEventListener("keydown", onKey3, true);
+    document.addEventListener("keydown", onKey4, true);
     (_a2 = card.querySelector('[data-act="close"]')) == null ? void 0 : _a2.addEventListener("click", close);
     (_b = card.querySelector('[data-act="no"]')) == null ? void 0 : _b.addEventListener("click", close);
     (_c = card.querySelector('[data-act="form"]')) == null ? void 0 : _c.addEventListener("submit", (e2) => {
@@ -31098,16 +31606,16 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     row.append(rate, notNow);
     card.append(head, line, row);
     const dismiss = () => {
-      document.removeEventListener("keydown", onKey3, true);
+      document.removeEventListener("keydown", onKey4, true);
       card.remove();
     };
-    const onKey3 = (e2) => {
+    const onKey4 = (e2) => {
       if (e2.key === "Escape") {
         e2.stopPropagation();
         dismiss();
       }
     };
-    document.addEventListener("keydown", onKey3, true);
+    document.addEventListener("keydown", onKey4, true);
     close.addEventListener("click", dismiss);
     notNow.addEventListener("click", dismiss);
     rate.addEventListener("click", () => {
@@ -32098,7 +32606,7 @@ ${issueSignatureSlack()}`;
     track.addEventListener("mouseleave", () => {
       if (hoverEl) hoverEl.style.display = "none";
     });
-    const onKey3 = (e2) => {
+    const onKey4 = (e2) => {
       if (e2.key === " " || e2.code === "Space") {
         e2.preventDefault();
         togglePlay();
@@ -32139,7 +32647,7 @@ ${issueSignatureSlack()}`;
         _toggleHelpOverlay(root2);
       }
     };
-    root2.addEventListener("keydown", onKey3);
+    root2.addEventListener("keydown", onKey4);
     jumpBtn.addEventListener("click", () => {
       if (errorMarkers.length === 0) return;
       seek(errorMarkers[0].timestamp, { snap: true });
@@ -32151,7 +32659,7 @@ ${issueSignatureSlack()}`;
         track.removeEventListener("pointerdown", onPointerDown);
         track.removeEventListener("pointermove", onPointerMove);
         track.removeEventListener("pointerup", onPointerUp);
-        root2.removeEventListener("keydown", onKey3);
+        root2.removeEventListener("keydown", onKey4);
         setInnerHTML(container2, "");
       }
     };
@@ -34501,7 +35009,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       setInlineStyle(row, "display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap");
       const done = (v2) => {
         box2.remove();
-        document.removeEventListener("keydown", onKey3, true);
+        document.removeEventListener("keydown", onKey4, true);
         resolve(v2);
       };
       const mk = (text, act, primary) => {
@@ -34513,14 +35021,14 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
         b.addEventListener("click", () => done(act));
         return b;
       };
-      const onKey3 = (e2) => {
+      const onKey4 = (e2) => {
         if (e2.key === "Escape") {
           e2.preventDefault();
           e2.stopPropagation();
           done("cancel");
         }
       };
-      document.addEventListener("keydown", onKey3, true);
+      document.addEventListener("keydown", onKey4, true);
       const trimBtn = mk("Trim video", "trim", true);
       row.append(mk("Cancel", "cancel", false), mk("Save full video", "save", false), trimBtn);
       box2.append(p, row);
@@ -34888,7 +35396,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
           <div data-panel="info" class="tb-qb-panel tb-qb-panel-active">${_buildInfoTab(data.report, data.currentSession)}</div>
           <div data-panel="console" class="tb-qb-panel" hidden>${_buildConsoleTab(data.report)}</div>
           <div data-panel="network" class="tb-qb-panel" hidden>${_buildNetworkTab(data.report)}</div>
-          <div data-panel="actions" class="tb-qb-panel" hidden>${_buildActionsTab(data.report)}</div>
+          <div data-panel="actions" class="tb-qb-panel" hidden>${_buildChecksBar(data.currentSession)}${_buildActionsTab(data.report)}</div>
           <div data-panel="ai" class="tb-qb-panel" hidden>${_buildAITab(data.report)}</div>
           ${annotationsCount ? `<div data-panel="annotations" class="tb-qb-panel" hidden>${_buildAnnotationsTab(data.currentSession)}</div>` : ""}
         </div>
@@ -35605,6 +36113,49 @@ ${report.steps}` : userDesc : void 0,
       } catch (err) {
         console.warn("[TraceBug] Failing-test export failed:", err);
         showToast("Test export failed", root2);
+      }
+    });
+    const actionsPanel = modal.querySelector('[data-panel="actions"]');
+    const redrawActions = () => {
+      if (!actionsPanel || !data.currentSession) return;
+      const fresh = getCachedSessions().find((s2) => s2.sessionId === data.currentSession.sessionId);
+      if (fresh) data.currentSession = fresh;
+      try {
+        data.report = buildReport(data.currentSession);
+      } catch (e2) {
+      }
+      setInnerHTML(actionsPanel, _buildChecksBar(data.currentSession) + _buildActionsTab(data.report));
+    };
+    actionsPanel == null ? void 0 : actionsPanel.addEventListener("click", (e2) => {
+      var _a3;
+      const btn = (_a3 = e2.target) == null ? void 0 : _a3.closest("[data-action]");
+      if (!btn || !data.currentSession) return;
+      if (btn.dataset.action === "remove-check" && btn.dataset.eventId) {
+        if (removeSessionCheck(data.currentSession.sessionId, btn.dataset.eventId)) {
+          redrawActions();
+          showToast("Check removed", root2);
+        }
+      } else if (btn.dataset.action === "add-check" && !btn.disabled) {
+        const sessionId = data.currentSession.sessionId;
+        const prevModal = modal.style.display;
+        const prevOverlay = overlay.style.display;
+        modal.style.display = "none";
+        overlay.style.display = "none";
+        const started = activateCheckPicker({
+          sink: (check) => !!addSessionCheck(sessionId, check),
+          onDone: (added) => {
+            modal.style.display = prevModal;
+            overlay.style.display = prevOverlay;
+            if (added) {
+              redrawActions();
+              showToast("\u2713 Check added \u2014 the Playwright test now asserts it", root2);
+            }
+          }
+        });
+        if (!started) {
+          modal.style.display = prevModal;
+          overlay.style.display = prevOverlay;
+        }
       }
     });
     (_H = modal.querySelector('[data-action="export-zip"]')) == null ? void 0 : _H.addEventListener("click", async () => {
@@ -36977,16 +37528,28 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     ].sort((a2, b) => a2.timestamp - b.timestamp);
     return `<div class="tb-qb-chips">${items.map((i2) => i2.html).join("")}</div>`;
   }
+  function _buildChecksBar(session) {
+    var _a2;
+    if (!session) return "";
+    const n2 = session.events.filter((e2) => e2.type === "assertion").length;
+    const lastPage = ((_a2 = [...session.events].reverse().find((e2) => e2.page)) == null ? void 0 : _a2.page) || "";
+    const samePage = !lastPage || lastPage === window.location.pathname;
+    const text = n2 ? `<span><strong>${n2} check${n2 === 1 ? "" : "s"}</strong> \xB7 the Playwright test fails unless ${n2 === 1 ? "it holds" : "they hold"}</span>` : `<span>No checks yet \xB7 the Playwright test only proves the error is gone. Add what the page should show.</span>`;
+    const btn = samePage ? `<button type="button" class="tb-qb-btn tb-qb-btn-ghost" data-action="add-check" title="Pick an element on the page and say what it should show">+ Add a check</button>` : `<button type="button" class="tb-qb-btn tb-qb-btn-ghost" data-action="add-check" disabled title="Open ${escapeHtml(lastPage)} (where this bug was captured) to add a check">+ Add a check</button>`;
+    return `<div class="tb-qb-checks-bar" data-checks-bar>${text}${btn}</div>`;
+  }
   function _renderActionChip(chip) {
     const elPreview = chip.element ? _renderElementPreview(chip.element) : "";
     const detail = chip.detail ? `<span class="tb-qb-chip-detail${chip.isError ? " tb-qb-chip-detail-err" : ""}">${escapeHtml(chip.detail)}</span>` : "";
     const target = chip.target ? `<span class="tb-qb-chip-target"><span class="tb-qb-chip-target-name">${escapeHtml(`\u201C${chip.target}\u201D`)}</span>${chip.nounLabel ? ` <span class="tb-qb-chip-target-noun">${escapeHtml(chip.nounLabel)}</span>` : ""}</span>` : "";
     const frust = chip.frustration ? `<span class="tb-qb-chip-frust tb-qb-chip-frust-${chip.frustration}" title="${chip.frustration === "rage" ? "Rage click \u2014 multiple rapid clicks on the same element" : chip.frustration === "dead" ? "Dead click \u2014 clicked again a few seconds later, as if nothing happened" : "Form abandoned \u2014 filled but never submitted"}">${chip.frustration === "rage" ? "\u26A1" : chip.frustration === "dead" ? "\u2715" : "\u21A9"}</span>` : "";
-    const errClass = chip.isError || chip.frustration ? "tb-qb-chip-err" : "";
+    const errClass = chip.isError || chip.frustration ? "tb-qb-chip-err" : chip.kind === "check" ? "tb-qb-chip-check" : "";
+    const remove = chip.kind === "check" && chip.eventId ? `<button type="button" class="tb-qb-chip-x" data-action="remove-check" data-event-id="${escapeHtml(chip.eventId)}" title="Remove this check" aria-label="Remove check">\xD7</button>` : "";
     return `<div class="tb-qb-chip ${errClass}">
     ${frust}
     <span class="tb-qb-chip-verb tb-qb-chip-verb-${chip.kind}">${escapeHtml(chip.verb)}</span>
     <span class="tb-qb-chip-body">${target}${elPreview}${detail}</span>
+    ${remove}
   </div>`;
   }
   function _renderElementPreview(el) {
@@ -37787,6 +38350,12 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     #${MODAL_ID} .tb-qb-chip-verb-api { color:var(--tb-warning); }
     #${MODAL_ID} .tb-qb-chip-verb-error { color:var(--tb-error); }
     #${MODAL_ID} .tb-qb-chip-verb-mark { color:#ea580c; }
+    #${MODAL_ID} .tb-qb-chip-verb-check { color:var(--tb-success); }
+    #${MODAL_ID} .tb-qb-chip-check { border-left-color:var(--tb-success); }
+    #${MODAL_ID} .tb-qb-chip-x { flex:none; margin:0; padding:0 6px; background:none; border:0; border-radius:var(--tb-radius-sm); color:var(--tb-text-muted); font-size:16px; line-height:20px; cursor:pointer; }
+    #${MODAL_ID} .tb-qb-chip-x:hover, #${MODAL_ID} .tb-qb-chip-x:focus-visible { color:var(--tb-error); background:var(--tb-bg-secondary); }
+    #${MODAL_ID} .tb-qb-checks-bar { display:flex; align-items:center; gap:10px; justify-content:space-between; margin:0 0 10px; padding:9px 12px; border:1px dashed var(--tb-border); border-radius:var(--tb-radius-sm); font-size:12px; color:var(--tb-text-secondary); }
+    #${MODAL_ID} .tb-qb-checks-bar strong { color:var(--tb-text-primary); }
     #${MODAL_ID} .tb-qb-chip-body { flex:1; min-width:0; word-break:break-word; }
     #${MODAL_ID} .tb-qb-chip-detail { display:inline-block; margin-left:6px; color:var(--tb-text-primary); font-family:var(--tb-font-mono); }
     #${MODAL_ID} .tb-qb-chip-detail-err { color:var(--tb-error); }
@@ -38084,14 +38653,14 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
         }
       } else if (action === "close" || target === overlay) close();
     });
-    const onKey3 = (e2) => {
+    const onKey4 = (e2) => {
       if (e2.key === "Escape") close();
     };
     function close() {
       overlay.remove();
-      document.removeEventListener("keydown", onKey3);
+      document.removeEventListener("keydown", onKey4);
     }
-    document.addEventListener("keydown", onKey3);
+    document.addEventListener("keydown", onKey4);
   }
   function showMcpHandoffCard(filename, sizeBytes) {
     var _a2;
@@ -38250,14 +38819,14 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
         }
       } else if (action === "close" || target === overlay) close();
     });
-    const onKey3 = (e2) => {
+    const onKey4 = (e2) => {
       if (e2.key === "Escape") close();
     };
     function close() {
       overlay.remove();
-      document.removeEventListener("keydown", onKey3);
+      document.removeEventListener("keydown", onKey4);
     }
-    document.addEventListener("keydown", onKey3);
+    document.addEventListener("keydown", onKey4);
   }
   var _githubRepo, MODAL_ID, DRAFT_KEY, EXPORT_FOOTER_KEY, THEME_PREF_KEY, _isOpen, EXPORT_WARN_BYTES, GITHUB_ATTACHMENT_CAP, ATTACH_FILE_CAP, ATTACH_TOTAL_CAP, _draftCleared, _LU, CON_ICONS, _lastActiveFeedTs;
   var init_quick_bug = __esm({
@@ -38267,6 +38836,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       init_region_screenshot();
       init_dashboard();
       init_storage();
+      init_check_picker();
       init_ticket_store_client();
       init_milestone_ask();
       init_success_signal();
@@ -38588,7 +39158,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       s2.drag = { tool: s2.tool, pointerId: e2.pointerId, start: p, end: p, points: [p], shift: e2.shiftKey, el, lastClient: { x: e2.clientX, y: e2.clientY } };
       _schedule(s2);
     };
-    const onMove2 = (e2) => {
+    const onMove3 = (e2) => {
       if (s2.erase && e2.pointerId === s2.erase.pointerId) {
         const batch2 = typeof e2.getCoalescedEvents === "function" ? e2.getCoalescedEvents() : [];
         for (const pe of batch2.length ? batch2 : [e2]) _eraseAt(s2, toDoc(pe.clientX, pe.clientY));
@@ -38635,7 +39205,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       d.end = p;
       _schedule(s2);
     };
-    const onKey3 = (e2) => {
+    const onKey4 = (e2) => {
       const path = typeof e2.composedPath === "function" ? e2.composedPath() : [e2.target];
       const sc = shortcutFor(e2, path);
       if (!sc) return;
@@ -38649,14 +39219,14 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       else setAnnotateTool("move");
     };
     surface.addEventListener("pointerdown", onDown);
-    surface.addEventListener("pointermove", onMove2);
+    surface.addEventListener("pointermove", onMove3);
     surface.addEventListener("pointerup", onUp);
     surface.addEventListener("pointercancel", onUp);
     window.addEventListener("scroll", onScroll, { passive: true, capture: true });
-    document.addEventListener("keydown", onKey3, { capture: true });
+    document.addEventListener("keydown", onKey4, { capture: true });
     s2.dispose.push(
       () => window.removeEventListener("scroll", onScroll, { capture: true }),
-      () => document.removeEventListener("keydown", onKey3, { capture: true })
+      () => document.removeEventListener("keydown", onKey4, { capture: true })
     );
     _syncButtons(s2);
   }
@@ -39199,6 +39769,9 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     <button class="tb-hud-btn" data-tb-hud="blur" title="Blur sensitive elements \u2014 click to blur, click again to unblur (${eventsOnly ? "the element's text is masked in the DOM replay" : "captured in the recording"})" aria-label="Blur sensitive elements">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></svg>
     </button>
+    <button class="tb-hud-btn" data-tb-hud="check" title="Add a check \u2014 pick an element and say what it should show. The Playwright test made from this ticket fails if it does not." aria-label="Add a check" aria-pressed="false">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+    </button>
   `);
     root2.appendChild(hud);
     _hud = hud;
@@ -39209,6 +39782,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     const annotateBtn = hud.querySelector('[data-tb-hud="annotate"]');
     const blurBtn = hud.querySelector('[data-tb-hud="blur"]');
     const shotBtn = hud.querySelector('[data-tb-hud="shot"]');
+    const checkBtn = hud.querySelector('[data-tb-hud="check"]');
     const stopBtn = hud.querySelector('[data-tb-hud="stop"]');
     const renderVideoTimer = () => {
       if (eventsOnly || !isVideoRecording() || isVideoPaused()) return;
@@ -39274,7 +39848,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
         startY = e2.clientY;
         e2.preventDefault();
       };
-      const onMove2 = (e2) => {
+      const onMove3 = (e2) => {
         if (!dragging) return;
         const nx = Math.max(4, Math.min(window.innerWidth - hud.offsetWidth - 4, hudX + (e2.clientX - startX)));
         const ny = Math.max(4, Math.min(window.innerHeight - hud.offsetHeight - 4, hudY + (e2.clientY - startY)));
@@ -39293,7 +39867,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
         }
       };
       gripEl.addEventListener("pointerdown", onDown);
-      gripEl.addEventListener("pointermove", onMove2);
+      gripEl.addEventListener("pointermove", onMove3);
       gripEl.addEventListener("pointerup", onUp);
       gripEl.addEventListener("pointercancel", onUp);
     }
@@ -39338,10 +39912,17 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       setAnnotatePressed(true);
     });
     shotBtn == null ? void 0 : shotBtn.addEventListener("click", async () => {
+      var _a3;
       if (shotBtn.dataset.busy === "1") return;
       shotBtn.dataset.busy = "1";
       try {
-        await captureScreenshot(null);
+        let last = null;
+        try {
+          const sid = getActiveSessionId();
+          last = lastActionEvent(sid ? (_a3 = getAllSessions().find((s2) => s2.sessionId === sid)) == null ? void 0 : _a3.events : null);
+        } catch (e2) {
+        }
+        await captureScreenshot(last);
         flashRecordingHUD();
       } catch (e2) {
       }
@@ -39359,7 +39940,31 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       });
       blurBtn.dataset.active = "1";
     });
+    const setCheckPressed = (on2) => {
+      if (!checkBtn) return;
+      checkBtn.dataset.active = on2 ? "1" : "";
+      checkBtn.setAttribute("aria-pressed", on2 ? "true" : "false");
+    };
+    checkBtn == null ? void 0 : checkBtn.addEventListener("click", () => {
+      if (isCheckPickerActive()) {
+        deactivateCheckPicker(false);
+        return;
+      }
+      if (isAnnotateToolbarOpen()) setAnnotateTool("move");
+      if (isBlurModeActive()) {
+        deactivateBlurMode();
+        if (blurBtn) blurBtn.dataset.active = "";
+      }
+      const started = activateCheckPicker({
+        onDone: (added) => {
+          setCheckPressed(false);
+          if (added) flashRecordingHUD();
+        }
+      });
+      setCheckPressed(started);
+    });
     const triggerStop = () => {
+      deactivateCheckPicker(false);
       closeAnnotateToolbar();
       _onStopRequested == null ? void 0 : _onStopRequested();
     };
@@ -39382,6 +39987,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       _timerInterval = null;
     }
     closeAnnotateToolbar();
+    deactivateCheckPicker(false);
     if (isBlurModeActive()) {
       try {
         deactivateBlurMode();
@@ -39404,6 +40010,8 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       init_blur_tool();
       init_helpers();
       init_screenshot();
+      init_storage();
+      init_check_picker();
       HUD_ID = "tracebug-recording-hud";
       _root = null;
       _hud = null;
@@ -41527,10 +42135,10 @@ Response: ${match.response.slice(0, 160)}` : "";
         }
       }
     }
-    const outline = detectOutlineRemoved(doc, els);
-    findings.push(...outline.findings);
+    const outline2 = detectOutlineRemoved(doc, els);
+    findings.push(...outline2.findings);
     findings.push(...detectFocusObscured(doc));
-    return { findings, unreadableSheets: outline.unreadableSheets };
+    return { findings, unreadableSheets: outline2.unreadableSheets };
   }
   function isCustomControlOrSkipLink(el) {
     if (el instanceof HTMLInputElement && ["checkbox", "radio", "range", "file", "color"].includes(el.type)) return true;
@@ -42585,7 +43193,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     var _a2;
     clearHighlight();
     (_a2 = document.getElementById(PANEL_ID2)) == null ? void 0 : _a2.remove();
-    document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("keydown", onKey2, true);
     window.removeEventListener("resize", placePanel);
     if (_clock) clearInterval(_clock);
     _clock = null;
@@ -42740,7 +43348,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     toast.style.setProperty("left", `${Math.round((from + to) / 2)}px`, "important");
     toast.style.setProperty("max-width", `${Math.min(560, Math.round(to - from - 32))}px`, "important");
   }
-  function onKey(e2) {
+  function onKey2(e2) {
     if (e2.key !== "Escape" || !_open2) return;
     const panel = document.getElementById(PANEL_ID2);
     const active = document.activeElement;
@@ -42844,7 +43452,7 @@ Response: ${match.response.slice(0, 160)}` : "";
         syncSelection(run2);
       }
     });
-    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("keydown", onKey2, true);
     (_b = panel.querySelector(`#${PANEL_ID2}-title`)) == null ? void 0 : _b.focus({ preventScroll: true });
   }
   function placePanel() {
@@ -43697,6 +44305,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       "Screenshot (Ctrl+Shift+S) \u2014 new ticket",
       `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="12" cy="12" r="3"/></svg>`,
       async () => {
+        var _a2;
         if (!_checkLimit()) return;
         showToast3("Capturing\u2026", root2);
         try {
@@ -43706,7 +44315,12 @@ Response: ${match.response.slice(0, 160)}` : "";
             } catch (e2) {
             }
           }
-          await captureScreenshot(null);
+          let last = null;
+          if (_isTracking) {
+            const sid = getActiveSessionId();
+            last = lastActionEvent(sid ? (_a2 = getAllSessions().find((s2) => s2.sessionId === sid)) == null ? void 0 : _a2.events : null);
+          }
+          await captureScreenshot(last);
           if (_isTracking) {
             showToast3("\u2713 Screenshot added to tracked session", root2);
           } else {
@@ -43934,7 +44548,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       _trackBtn = null;
     };
   }
-  function _createToolbarBtn(title, iconHtml, onClick2, id) {
+  function _createToolbarBtn(title, iconHtml, onClick3, id) {
     const btn = document.createElement("button");
     if (id) btn.id = id;
     btn.dataset.tracebug = "toolbar-btn";
@@ -43959,7 +44573,7 @@ Response: ${match.response.slice(0, 160)}` : "";
         btn.style.color = "var(--tb-btn-text, #aaa)";
       }
     });
-    btn.addEventListener("click", onClick2);
+    btn.addEventListener("click", onClick3);
     return btn;
   }
   function _divider() {
@@ -44194,11 +44808,11 @@ Response: ${match.response.slice(0, 160)}` : "";
         if (settled) return;
         settled = true;
         pop.remove();
-        document.removeEventListener("keydown", onKey3, true);
+        document.removeEventListener("keydown", onKey4, true);
         document.removeEventListener("mousedown", onOutside, true);
         resolve(value);
       };
-      const onKey3 = (e2) => {
+      const onKey4 = (e2) => {
         if (e2.key === "Escape") {
           e2.preventDefault();
           finish(null);
@@ -44213,7 +44827,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       };
       cancelEl.addEventListener("click", () => finish(null));
       startEl.addEventListener("click", () => finish({ surface, withMicrophone: micEl.checked }));
-      document.addEventListener("keydown", onKey3, true);
+      document.addEventListener("keydown", onKey4, true);
       setTimeout(() => document.addEventListener("mousedown", onOutside, true), 0);
       setTimeout(() => startEl.focus(), 0);
     });
@@ -46949,11 +47563,11 @@ First element: \`${exampleSnippet}\``,
     if (parsed) {
       fetchSourceWindow(parsed.fileUrl, parsed.line, parsed.column).then((html) => {
         if (_currentRoot !== overlay) return;
-        const block = overlay.querySelector(`#${sourceBlockId}`);
-        if (block) setInnerHTML(block, html);
+        const block2 = overlay.querySelector(`#${sourceBlockId}`);
+        if (block2) setInnerHTML(block2, html);
       }).catch(() => {
-        const block = overlay.querySelector(`#${sourceBlockId}`);
-        if (block) setInnerHTML(block, `<span class="tb-lbc-no-source">Source not available (cross-origin or 404)</span>`);
+        const block2 = overlay.querySelector(`#${sourceBlockId}`);
+        if (block2) setInnerHTML(block2, `<span class="tb-lbc-no-source">Source not available (cross-origin or 404)</span>`);
       });
     }
   }
@@ -48271,10 +48885,10 @@ First element: \`${exampleSnippet}\``,
   init_dom_helpers();
   var _active5 = false;
   var _root3 = null;
-  var _raf = 0;
+  var _raf2 = 0;
   var _onChange = null;
-  var LAYER_ID = "tracebug-inspect-layer";
-  var HINT = "\u{1F3AF} Inspect \u2014 click an element to attach it \xB7 Esc to exit";
+  var LAYER_ID2 = "tracebug-inspect-layer";
+  var HINT2 = "\u{1F3AF} Inspect \u2014 click an element to attach it \xB7 Esc to exit";
   function isInspectModeActive() {
     return _active5;
   }
@@ -48284,7 +48898,7 @@ First element: \`${exampleSnippet}\``,
     _active5 = true;
     _onChange = onChange != null ? onChange : null;
     const layer = document.createElement("div");
-    layer.id = LAYER_ID;
+    layer.id = LAYER_ID2;
     setInlineStyle(layer, "position:fixed;inset:0;pointer-events:none;z-index:2147483600;");
     setInnerHTML(layer, `
     <div data-tb-i="margin" style="position:fixed;background:rgba(246,178,107,0.25);pointer-events:none;display:none"></div>
@@ -48301,22 +48915,22 @@ First element: \`${exampleSnippet}\``,
     _root3 = layer;
     document.body.style.cursor = "crosshair";
     const hint = box("hint");
-    if (hint) hint.textContent = HINT;
+    if (hint) hint.textContent = HINT2;
     (_a2 = box("copy")) == null ? void 0 : _a2.addEventListener("click", (e2) => {
       void onCopyClick(e2);
     });
     refreshBar();
-    document.addEventListener("mousemove", onMove, true);
-    document.addEventListener("click", onClick, true);
-    document.addEventListener("keydown", onKey2, true);
+    document.addEventListener("mousemove", onMove2, true);
+    document.addEventListener("click", onClick2, true);
+    document.addEventListener("keydown", onKey3, true);
   }
   function deactivateInspectMode() {
     if (!_active5) return;
     _active5 = false;
-    document.removeEventListener("mousemove", onMove, true);
-    document.removeEventListener("click", onClick, true);
-    document.removeEventListener("keydown", onKey2, true);
-    if (_raf) cancelAnimationFrame(_raf);
+    document.removeEventListener("mousemove", onMove2, true);
+    document.removeEventListener("click", onClick2, true);
+    document.removeEventListener("keydown", onKey3, true);
+    if (_raf2) cancelAnimationFrame(_raf2);
     saveNote();
     _pending = null;
     clearTimeout(_flashTimer);
@@ -48324,7 +48938,7 @@ First element: \`${exampleSnippet}\``,
     _root3 = null;
     document.body.style.cursor = "";
   }
-  function isOurs(el) {
+  function isOurs2(el) {
     return isTraceBugUiElement(el);
   }
   function box(name) {
@@ -48337,16 +48951,16 @@ First element: \`${exampleSnippet}\``,
       if (el) el.style.display = "none";
     }
   }
-  function onMove(e2) {
+  function onMove2(e2) {
     if (!_active5) return;
-    if (_raf) cancelAnimationFrame(_raf);
+    if (_raf2) cancelAnimationFrame(_raf2);
     const { clientX, clientY } = e2;
-    _raf = requestAnimationFrame(() => paint(clientX, clientY));
+    _raf2 = requestAnimationFrame(() => paint(clientX, clientY));
   }
   function paint(x, y) {
     var _a2;
     const el = document.elementFromPoint(x, y);
-    if (!el || el === document.body || el === document.documentElement || isOurs(el)) {
+    if (!el || el === document.body || el === document.documentElement || isOurs2(el)) {
       hideAll();
       return;
     }
@@ -48402,10 +49016,10 @@ First element: \`${exampleSnippet}\``,
       tip.style.top = `${Math.max(4, top)}px`;
     }
   }
-  function onClick(e2) {
+  function onClick2(e2) {
     if (!_active5) return;
     const el = document.elementFromPoint(e2.clientX, e2.clientY);
-    if (!el || isOurs(el)) return;
+    if (!el || isOurs2(el)) return;
     e2.preventDefault();
     e2.stopPropagation();
     e2.stopImmediatePropagation();
@@ -48442,7 +49056,7 @@ First element: \`${exampleSnippet}\``,
       }
     }
   }
-  function onKey2(e2) {
+  function onKey3(e2) {
     const note = box("note");
     if (note && e2.target === note) {
       e2.stopPropagation();
@@ -48526,12 +49140,14 @@ First element: \`${exampleSnippet}\``,
     clearTimeout(_flashTimer);
     _flashTimer = window.setTimeout(() => {
       if (!hint.isConnected) return;
-      hint.textContent = HINT;
+      hint.textContent = HINT2;
       hint.style.background = "#0B0B10";
     }, 1800);
   }
 
   // src/index.ts
+  init_checks();
+  init_check_picker();
   init_pre_record();
   init_annotation_store();
   init_theme();
@@ -48653,6 +49269,7 @@ First element: \`${exampleSnippet}\``,
             if (this.sessionId) this.processError(this.sessionId, msg, stack);
           }
         });
+        setCheckEmitter(emit);
         this._startCollectors(emit);
         this._emit = emit;
         this._consoleLevel = (_a2 = this.config.captureConsole) != null ? _a2 : "all";
@@ -49858,6 +50475,29 @@ First element: \`${exampleSnippet}\``,
       assertCondition(condition, message);
     }
     /**
+     * Add an expected-result check to the capture in progress. The generated
+     * Playwright spec asserts it at this point in the replay, so the test also
+     * fails on a silent bug (wrong text, wrong value, missing element).
+     * `target` is an element or a CSS selector. Returns false when nothing is
+     * being captured, the element is missing, or the check is not allowed (a
+     * value check on a password or secret field).
+     *
+     *   TraceBug.addCheck("#total", "contains", "$40.00");
+     *   TraceBug.addCheck("[data-testid=toast]", "visible");
+     */
+    addCheck(target, kind, expected) {
+      const el = typeof target === "string" ? document.querySelector(target) : target;
+      if (!(el instanceof HTMLElement)) return false;
+      return addCheckForElement(el, kind, expected);
+    }
+    /** Open the check picker (the recording bar's "Check" button). */
+    activateCheckPicker() {
+      deactivateElementAnnotateMode();
+      deactivateDrawMode();
+      deactivateInspectMode();
+      return activateCheckPicker();
+    }
+    /**
      * Set or merge custom context attached to every subsequent report.
      * Keys are merged shallow — call multiple times to accumulate fields.
      *
@@ -50182,6 +50822,8 @@ First element: \`${exampleSnippet}\``,
       clearAllPlugins();
       clearIssues();
       clearDevApiState();
+      deactivateCheckPicker();
+      setCheckEmitter(null);
       removeTheme();
     }
     // ── Network Failures ────────────────────────────────────────────────

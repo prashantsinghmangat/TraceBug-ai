@@ -1,7 +1,10 @@
 // ── Recording HUD ─────────────────────────────────────────────────────────
 // Compact pill that appears while a capture is in progress. Layout:
 //
-//   [● stop]  [‖ pause]  00:08  [🎤 mic]  |  [📷 shot]  [✎ draw]  [💧 blur]
+//   [● stop]  [‖ pause]  00:08  [🎤 mic]  |  [📷 shot]  [✎ draw]  [💧 blur]  [✓ check]
+//
+// Check opens the check picker (./check-picker.ts): pick an element and say what
+// it should show; the generated Playwright spec asserts it (Record & Replay).
 //
 // The draw button opens the annotate toolbar (./annotate-toolbar.ts) under
 // the pill.
@@ -42,7 +45,9 @@ import {
 import { openAnnotateToolbar, closeAnnotateToolbar, isAnnotateToolbarOpen, setAnnotateTool } from "./annotate-toolbar";
 import { activateBlurMode, deactivateBlurMode, isBlurModeActive, removeAllBlurBoxes } from "./blur-tool";
 import { setInnerHTML, createStyleTag } from "./helpers";
-import { captureScreenshot } from "../screenshot";
+import { captureScreenshot, lastActionEvent } from "../screenshot";
+import { getActiveSessionId, getAllSessions } from "../storage";
+import { activateCheckPicker, deactivateCheckPicker, isCheckPickerActive } from "./check-picker";
 
 const HUD_ID = "tracebug-recording-hud";
 
@@ -226,6 +231,9 @@ export function showRecordingHUD(
     <button class="tb-hud-btn" data-tb-hud="blur" title="Blur sensitive elements — click to blur, click again to unblur (${eventsOnly ? "the element's text is masked in the DOM replay" : "captured in the recording"})" aria-label="Blur sensitive elements">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></svg>
     </button>
+    <button class="tb-hud-btn" data-tb-hud="check" title="Add a check — pick an element and say what it should show. The Playwright test made from this ticket fails if it does not." aria-label="Add a check" aria-pressed="false">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+    </button>
   `);
 
   root.appendChild(hud);
@@ -238,6 +246,7 @@ export function showRecordingHUD(
   const annotateBtn = hud.querySelector('[data-tb-hud="annotate"]') as HTMLButtonElement | null;
   const blurBtn = hud.querySelector('[data-tb-hud="blur"]') as HTMLButtonElement | null;
   const shotBtn = hud.querySelector('[data-tb-hud="shot"]') as HTMLButtonElement | null;
+  const checkBtn = hud.querySelector('[data-tb-hud="check"]') as HTMLButtonElement | null;
   const stopBtn = hud.querySelector('[data-tb-hud="stop"]') as HTMLButtonElement;
 
   // Video only: "Starting…" until frames flow, then the timer. Called by the
@@ -381,7 +390,14 @@ export function showRecordingHUD(
     if (shotBtn.dataset.busy === "1") return;
     shotBtn.dataset.busy = "1";
     try {
-      await captureScreenshot(null);
+      // Named after the tester's last action (02_click_Pay.png), and the
+      // report lists it under that step (report-builder → generateReproSteps).
+      let last = null;
+      try {
+        const sid = getActiveSessionId();
+        last = lastActionEvent(sid ? getAllSessions().find((s) => s.sessionId === sid)?.events : null);
+      } catch {}
+      await captureScreenshot(last);
       flashRecordingHUD();
     } catch {}
     shotBtn.dataset.busy = "";
@@ -400,7 +416,24 @@ export function showRecordingHUD(
     blurBtn.dataset.active = "1";
   });
 
+  const setCheckPressed = (on: boolean) => {
+    if (!checkBtn) return;
+    checkBtn.dataset.active = on ? "1" : "";
+    checkBtn.setAttribute("aria-pressed", on ? "true" : "false");
+  };
+  checkBtn?.addEventListener("click", () => {
+    if (isCheckPickerActive()) { deactivateCheckPicker(false); return; }
+    // Picking needs the page's clicks: put the pen down and leave blur mode.
+    if (isAnnotateToolbarOpen()) setAnnotateTool("move");
+    if (isBlurModeActive()) { deactivateBlurMode(); if (blurBtn) blurBtn.dataset.active = ""; }
+    const started = activateCheckPicker({
+      onDone: (added) => { setCheckPressed(false); if (added) flashRecordingHUD(); },
+    });
+    setCheckPressed(started);
+  });
+
   const triggerStop = () => {
+    deactivateCheckPicker(false);
     closeAnnotateToolbar();
     _onStopRequested?.();
   };
@@ -427,6 +460,7 @@ export function hideRecordingHUD(): void {
     _timerInterval = null;
   }
   closeAnnotateToolbar();
+  deactivateCheckPicker(false);
   // Recording is done — the video already captured any blur boxes, so take them
   // off the live page (keep the timestamped events for the timeline/report).
   if (isBlurModeActive()) { try { deactivateBlurMode(); } catch {} }

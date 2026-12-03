@@ -293,6 +293,17 @@ the same step.
   `tracebug-extension/early-capture.js` (hand-written, `window.__tbEarly`, capped, gives up after 60 s) → SDK
   `drainEarlyCapture` (`src/early-capture.ts`) in `_restoreVideoSessionOnInit` before the console hooks attach.
   Tests `tests/early-capture.test.ts`; gate `e2e:early-errors` (`e2e/ext-early-errors.e2e.mjs`). Plan: `PLAN-early-capture.md`.
+- **Record & Replay checks (expected results → `expect()`)**: event type `assertion` (`types.ts`). Data + privacy
+  `src/checks.ts` (`describeCheckTarget`, `kindsFor`, `buildCheckEvent` refuses value checks on sensitive fields,
+  `addCheckForElement`, `setCheckEmitter` wired in `index.ts` init next to `setDevApiHooks`; public `addCheck` /
+  `activateCheckPicker`). Picker UI `src/ui/check-picker.ts` (window capture-phase listeners so the pick never reaches
+  the page or `collectClicks`; optional `sink` for the ticket). HUD button `data-tb-hud="check"` (`recording-hud.ts`).
+  Ticket Actions tab: `_buildChecksBar` + remove/add handler (`quick-bug.ts`), storage `addSessionCheck` /
+  `removeSessionCheck` (assertion events only). Spec: `checkLocatorFor` / `checkLines` / `DESTRUCTIVE_RE`
+  (`exporters/playwright-test.ts`; marker `// Expected behaviour (checked by the tester)`). Chips (`action-chips.ts`,
+  kind `check`, `eventId`), repro "Expected:" step, timeline "✓ Check". MCP: `countSpecChecks`, `SPEC_RULES`,
+  `buildVerifyPrompt` / prompt `verify_with_test` (`cli/mcp-server.ts`). Tests `tests/record-replay-checks.test.ts`;
+  gate `e2e:record-replay` (picker in Chromium + Firefox, ticket add/remove, the generated spec run red → green).
 - **`chrome.storage.sync`**: `tracebug_redact` only — redaction rules.
 - **Legacy, migrated and deleted on sight** (`secret-migration.js`): page `tracebug_integrations`,
   `tracebug_ai_config`, `tracebug_ai_key`.

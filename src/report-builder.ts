@@ -182,7 +182,9 @@ export function buildReport(
   let steps = "";
   if (events.length > 0) {
     const errorMsg = session.errorMessage || "Issue reported by tester";
-    const result = generateReproSteps(events, errorMsg, session.errorStack || undefined, !!session.errorMessage);
+    // Screenshots go in so each step names the shot taken after it.
+    const result = generateReproSteps(events, errorMsg, session.errorStack || undefined, !!session.errorMessage,
+      { screenshots: _ssForAnchor });
     steps = result.reproSteps;
   }
   if (!steps) steps = session.reproSteps || "";

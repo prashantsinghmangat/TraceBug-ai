@@ -5,7 +5,8 @@
 import { downloadScreenshot, getScreenshots, removeScreenshot, updateScreenshot, pushScreenshot, isExtensionContext } from "../screenshot";
 import { captureRegionScreenshot } from "../region-screenshot";
 import { showAnnotationEditor } from "../dashboard";
-import { getAllSessions, getCachedSessions, setSessionPriority, setSessionAttachedVideo, markSessionSaved, markSessionInStore, recordStorageStat } from "../storage";
+import { getAllSessions, getCachedSessions, setSessionPriority, setSessionAttachedVideo, markSessionSaved, markSessionInStore, recordStorageStat, addSessionCheck, removeSessionCheck } from "../storage";
+import { activateCheckPicker } from "./check-picker";
 import { usesTicketStore, saveTicketToStore, saveTicketVideo, LARGE_VIDEO_BYTES } from "../ticket-store-client";
 import { maybeShowMilestoneAsk } from "./milestone-ask";
 import { signalSuccess } from "../success-signal";
@@ -936,7 +937,7 @@ function _openModal(
           <div data-panel="info" class="tb-qb-panel tb-qb-panel-active">${_buildInfoTab(data.report, data.currentSession)}</div>
           <div data-panel="console" class="tb-qb-panel" hidden>${_buildConsoleTab(data.report)}</div>
           <div data-panel="network" class="tb-qb-panel" hidden>${_buildNetworkTab(data.report)}</div>
-          <div data-panel="actions" class="tb-qb-panel" hidden>${_buildActionsTab(data.report)}</div>
+          <div data-panel="actions" class="tb-qb-panel" hidden>${_buildChecksBar(data.currentSession)}${_buildActionsTab(data.report)}</div>
           <div data-panel="ai" class="tb-qb-panel" hidden>${_buildAITab(data.report)}</div>
           ${annotationsCount ? `<div data-panel="annotations" class="tb-qb-panel" hidden>${_buildAnnotationsTab(data.currentSession)}</div>` : ""}
         </div>
@@ -1768,6 +1769,43 @@ ${report.steps}` : userDesc)
     } catch (err) {
       console.warn("[TraceBug] Failing-test export failed:", err);
       showToast("Test export failed", root);
+    }
+  });
+
+  // Expected-result checks in the Actions tab (Record & Replay): add one after
+  // the capture stopped (the modal steps aside while the tester picks), or take
+  // one out. Both rewrite the stored session, then redraw the tab.
+  const actionsPanel = modal.querySelector<HTMLElement>('[data-panel="actions"]');
+  const redrawActions = () => {
+    if (!actionsPanel || !data.currentSession) return;
+    const fresh = getCachedSessions().find((s) => s.sessionId === data.currentSession!.sessionId);
+    if (fresh) data.currentSession = fresh;
+    try { data.report = buildReport(data.currentSession); } catch {}
+    setInnerHTML(actionsPanel, _buildChecksBar(data.currentSession) + _buildActionsTab(data.report));
+  };
+  actionsPanel?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-action]");
+    if (!btn || !data.currentSession) return;
+    if (btn.dataset.action === "remove-check" && btn.dataset.eventId) {
+      if (removeSessionCheck(data.currentSession.sessionId, btn.dataset.eventId)) {
+        redrawActions();
+        showToast("Check removed", root);
+      }
+    } else if (btn.dataset.action === "add-check" && !btn.disabled) {
+      const sessionId = data.currentSession.sessionId;
+      const prevModal = modal.style.display;
+      const prevOverlay = overlay.style.display;
+      modal.style.display = "none";
+      overlay.style.display = "none";
+      const started = activateCheckPicker({
+        sink: (check) => !!addSessionCheck(sessionId, check),
+        onDone: (added) => {
+          modal.style.display = prevModal;
+          overlay.style.display = prevOverlay;
+          if (added) { redrawActions(); showToast("✓ Check added — the Playwright test now asserts it", root); }
+        },
+      });
+      if (!started) { modal.style.display = prevModal; overlay.style.display = prevOverlay; }
     }
   });
 
@@ -3455,6 +3493,23 @@ function _buildActionsTab(report: import("../types").BugReport | null): string {
   return `<div class="tb-qb-chips">${items.map((i) => i.html).join("")}</div>`;
 }
 
+/** Top of the Actions tab: how many expected-result checks the ticket has and
+ *  a button to add one. Adding needs the page the bug was captured on (the
+ *  picker reads the live element), so on another page the button explains. */
+function _buildChecksBar(session: StoredSession | null): string {
+  if (!session) return "";
+  const n = session.events.filter((e) => e.type === "assertion").length;
+  const lastPage = [...session.events].reverse().find((e) => e.page)?.page || "";
+  const samePage = !lastPage || lastPage === window.location.pathname;
+  const text = n
+    ? `<span><strong>${n} check${n === 1 ? "" : "s"}</strong> · the Playwright test fails unless ${n === 1 ? "it holds" : "they hold"}</span>`
+    : `<span>No checks yet · the Playwright test only proves the error is gone. Add what the page should show.</span>`;
+  const btn = samePage
+    ? `<button type="button" class="tb-qb-btn tb-qb-btn-ghost" data-action="add-check" title="Pick an element on the page and say what it should show">+ Add a check</button>`
+    : `<button type="button" class="tb-qb-btn tb-qb-btn-ghost" data-action="add-check" disabled title="Open ${escapeHtml(lastPage)} (where this bug was captured) to add a check">+ Add a check</button>`;
+  return `<div class="tb-qb-checks-bar" data-checks-bar>${text}${btn}</div>`;
+}
+
 function _renderActionChip(chip: import("../types").ActionChip): string {
   const elPreview = chip.element ? _renderElementPreview(chip.element) : "";
   const detail = chip.detail
@@ -3468,11 +3523,16 @@ function _renderActionChip(chip: import("../types").ActionChip): string {
   const frust = chip.frustration
     ? `<span class="tb-qb-chip-frust tb-qb-chip-frust-${chip.frustration}" title="${chip.frustration === "rage" ? "Rage click — multiple rapid clicks on the same element" : chip.frustration === "dead" ? "Dead click — clicked again a few seconds later, as if nothing happened" : "Form abandoned — filled but never submitted"}">${chip.frustration === "rage" ? "⚡" : chip.frustration === "dead" ? "✕" : "↩"}</span>`
     : "";
-  const errClass = chip.isError || chip.frustration ? "tb-qb-chip-err" : "";
+  const errClass = chip.isError || chip.frustration ? "tb-qb-chip-err" : chip.kind === "check" ? "tb-qb-chip-check" : "";
+  // Checks (unlike recorded steps) are the tester's own claims, so they can be taken out.
+  const remove = chip.kind === "check" && chip.eventId
+    ? `<button type="button" class="tb-qb-chip-x" data-action="remove-check" data-event-id="${escapeHtml(chip.eventId)}" title="Remove this check" aria-label="Remove check">×</button>`
+    : "";
   return `<div class="tb-qb-chip ${errClass}">
     ${frust}
     <span class="tb-qb-chip-verb tb-qb-chip-verb-${chip.kind}">${escapeHtml(chip.verb)}</span>
     <span class="tb-qb-chip-body">${target}${elPreview}${detail}</span>
+    ${remove}
   </div>`;
 }
 
@@ -4280,6 +4340,12 @@ function _injectStyles(): void {
     #${MODAL_ID} .tb-qb-chip-verb-api { color:var(--tb-warning); }
     #${MODAL_ID} .tb-qb-chip-verb-error { color:var(--tb-error); }
     #${MODAL_ID} .tb-qb-chip-verb-mark { color:#ea580c; }
+    #${MODAL_ID} .tb-qb-chip-verb-check { color:var(--tb-success); }
+    #${MODAL_ID} .tb-qb-chip-check { border-left-color:var(--tb-success); }
+    #${MODAL_ID} .tb-qb-chip-x { flex:none; margin:0; padding:0 6px; background:none; border:0; border-radius:var(--tb-radius-sm); color:var(--tb-text-muted); font-size:16px; line-height:20px; cursor:pointer; }
+    #${MODAL_ID} .tb-qb-chip-x:hover, #${MODAL_ID} .tb-qb-chip-x:focus-visible { color:var(--tb-error); background:var(--tb-bg-secondary); }
+    #${MODAL_ID} .tb-qb-checks-bar { display:flex; align-items:center; gap:10px; justify-content:space-between; margin:0 0 10px; padding:9px 12px; border:1px dashed var(--tb-border); border-radius:var(--tb-radius-sm); font-size:12px; color:var(--tb-text-secondary); }
+    #${MODAL_ID} .tb-qb-checks-bar strong { color:var(--tb-text-primary); }
     #${MODAL_ID} .tb-qb-chip-body { flex:1; min-width:0; word-break:break-word; }
     #${MODAL_ID} .tb-qb-chip-detail { display:inline-block; margin-left:6px; color:var(--tb-text-primary); font-family:var(--tb-font-mono); }
     #${MODAL_ID} .tb-qb-chip-detail-err { color:var(--tb-error); }

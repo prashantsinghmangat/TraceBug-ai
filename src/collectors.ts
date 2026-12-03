@@ -231,7 +231,7 @@ export function collectClicks(emit: Emit): () => void {
  * then walks up the tree using nth-of-type for uniqueness.
  * Capped at 4 levels deep to keep selectors readable.
  */
-function buildSelector(el: HTMLElement | null): string {
+export function buildSelector(el: HTMLElement | null): string {
   if (!el) return "";
   if (el.id) return `#${CSS.escape(el.id)}`;
   const testId = el.getAttribute("data-testid");

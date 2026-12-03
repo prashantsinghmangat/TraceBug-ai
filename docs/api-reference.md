@@ -218,7 +218,7 @@ The modal:
 | **Open in GitHub** _(npm SDK, when `githubRepo` is set but no token is configured)_ | Prefilled GitHub issue page opens in a new tab. |
 | **Send to GitHub** _(when a BYO-token GitHub integration is configured)_ | Same button; files the issue directly instead — through a confirm window in the extension, or a direct API call in the SDK. |
 | **Download .zip (attach to GitHub)** *(More)* | The replay `.html` wrapped in a `.zip` — GitHub issues accept `.zip` attachments but reject bare `.html`. |
-| **Download failing test (.spec.ts)** *(More)* | Runnable Playwright spec that replays the session and asserts the failure is gone — red until fixed. |
+| **Download failing test (.spec.ts)** *(More)* | Runnable Playwright spec that replays the session and asserts the failure is gone — red until fixed — plus every expected-result check you added (recording bar **Check**, or the Actions tab's **+ Add a check**). |
 | **Export for AI (.html)** *(More)* | Tiny (~5 KB) text-only HTML report — paste/upload into a chat, no MCP needed. |
 | **Download report (.md)** *(More)* | Compact markdown report. |
 | **Download screenshots** *(More)* | Raw PNG(s) to attach alongside the `.md`. |
@@ -454,6 +454,17 @@ console.log(report.drawRegions);        // DrawRegion[]
 ### `TraceBug.exportAnnotationsJSON(): string`
 
 Export all annotations as a formatted JSON string.
+
+### `TraceBug.addCheck(target, kind, expected?): boolean`
+
+Add an expected-result check to the capture in progress (what the recording bar's **Check** button does). The generated Playwright spec asserts it at this point in the replay, so the test also fails on a silent bug. `target` is an element or a CSS selector; `kind` is `"contains"`, `"text"`, `"value"` or `"visible"`; `expected` defaults to the element's current text or value. Returns `false` when nothing is being captured, the element is missing, or the check is not allowed (a value check on a password or secret field).
+
+```js
+TraceBug.addCheck("#total", "contains", "$40.00");
+TraceBug.addCheck("[data-testid=toast]", "visible");
+```
+
+`TraceBug.activateCheckPicker()` opens the picker from code. See [playwright.md](playwright.md#checks-say-what-the-page-should-show-20).
 
 ### `TraceBug.exportAnnotationsMarkdown(): string`
 

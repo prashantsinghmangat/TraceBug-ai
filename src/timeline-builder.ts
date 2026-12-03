@@ -3,6 +3,7 @@
 // Shows elapsed time from session start for each event.
 
 import { TraceBugEvent, TimelineEntry } from "./types";
+import { describeCheck } from "./checks";
 import { isNoiseRequest, isStaticResource } from "./url-hygiene";
 import { dedupeNetworkRows } from "./network-dedupe";
 import { isFailedRequest, requestStatusLabel } from "./request-status";
@@ -131,6 +132,8 @@ function describeTimelineEvent(ev: TraceBugEvent): string {
       return `ℹ ${(ev.data.error?.message || "").slice(0, 80)}`;
     case "console_log":
       return (ev.data.error?.message || "").slice(0, 80);
+    case "assertion":
+      return `✓ Check: ${describeCheck(ev.data)}`;
     case "mark": {
       const label = ev.data?.label || "mark";
       const payload = ev.data?.payload;

@@ -128,7 +128,7 @@ Reports are listed newest first. `--dir <path>` restricts the listing to that on
 | Tool | What it returns |
 |---|---|
 | `list_bug_reports` | Every TraceBug export under the directory: title, summary, severity, priority, root-cause hint, and counts of captured data. **Agents start here.** |
-| `get_bug_report` | Overview of one report: environment, tester annotations (including element-level **style evidence** — computed typography/colors/box model + WCAG contrast for annotated elements, and on React pages the component name + source file:line), description, the tester's **voice notes** as text (`voiceNotes`, from the npm SDK's Voice Note), plus the **investigation guide** — a prioritized list of which tools to call next for this specific bug. |
+| `get_bug_report` | Overview of one report: environment, tester annotations (including element-level **style evidence** — computed typography/colors/box model + WCAG contrast for annotated elements, and on React pages the component name + source file:line), description, the tester's **voice notes** as text (`voiceNotes`, from the npm SDK's Voice Note), each screenshot's file and `get_screenshot` index (`screenshots`; the steps in `description` end with "→ screenshot <file>" on the step a shot followed), plus the **investigation guide** — a prioritized list of which tools to call next for this specific bug. |
 | `get_console_errors` | Full console capture (errors / warnings / logs) with stack traces. |
 | `get_network_activity` | Failed requests with response-body snippets by default; pass `failuresOnly: false` for every captured request. |
 | `get_repro_steps` | Plain-English reproduction steps, structured user actions (including rage-click / dead-click frustration signals), and the full session timeline. |
@@ -155,9 +155,16 @@ Diagnosis tools tell the agent *what broke*; the fix-loop tools close the rest:
 
 Every tool's `file` argument is forgiving: pass a path, a bare filename (found anywhere under the scan dir), or a case-insensitive fragment of the filename or report title — `get_bug_report("vendor update")` works. Unresolvable names error with the list of available reports.
 
-The server also exposes two MCP **prompts**, each with an optional `file` argument, invokable in Claude Code as `/tracebug:<name>` or from any client's prompt picker:
+The server also exposes three MCP **prompts**, each with an optional `file` argument, invokable in Claude Code as `/tracebug:<name>` or from any client's prompt picker:
 
 - `debug_bug_report` — the same hand-off prompt above, for a bug report.
+- `verify_with_test` — fix a bug against its generated Playwright test. The agent saves the spec, runs it red, fixes the app, and runs it green (then twice more to rule out flakes). It reports what green proves: the original bug is gone, plus the tester's expected-result checks, if the spec has any ([playwright.md](playwright.md#checks-say-what-the-page-should-show-20)). The rules come with `get_playwright_test`, which also returns `expectedChecks` and `whatGreenProves`:
+  - Never weaken, skip or delete an assertion to get green.
+  - Classify each failure: app bug, wrong expectation (ask you), test bug or environment.
+  - Never invent an expected value.
+  - Use `storageState` or environment-variable credentials for logins.
+
+  The agent runs Playwright in your project; the server never runs commands.
 - `fix_site_audit` — for a Site Audit (what the audit panel's **Fix with AI** points at): read the audit and every finding, group findings only where the evidence shows a shared cause (no guessing which component owns an element), fix a shared cause once, explain the changes and **ask for approval before editing**, run the relevant tests, then ask you to press **Re-scan** in the browser and compare the runs with `compare_audits`. The server never launches a browser, so a fix is only reported as verified from a fresh audit.
 
 ## Reports from CI too

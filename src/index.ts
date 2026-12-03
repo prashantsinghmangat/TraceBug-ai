@@ -148,6 +148,8 @@ import type { AuditRun } from "./types";
 import { activateElementAnnotateMode, deactivateElementAnnotateMode, isElementAnnotateActive } from "./element-annotate";
 import { activateDrawMode, deactivateDrawMode, isDrawModeActive } from "./draw-mode";
 import { activateInspectMode, deactivateInspectMode, isInspectModeActive } from "./inspect-mode";
+import { addCheckForElement, setCheckEmitter, CheckKind } from "./checks";
+import { activateCheckPicker, deactivateCheckPicker } from "./ui/check-picker";
 import { runRecordCountdown, startBlurThenRecord, getCountdownMicChoice } from "./ui/pre-record";
 import {
   getAnnotationReport,
@@ -195,6 +197,7 @@ export {
 } from "./report-builder";
 export { getNetworkFailures } from "./collectors";
 export type { NetworkFailure } from "./collectors";
+export type { CheckKind } from "./checks";
 export type { NetworkErrorEntry, ClickedElementSummary, RootCauseHint, RedactRules } from "./types";
 export { setRedactRules } from "./sanitize/custom-redaction";
 // Extension-mode bridge: tracebug-init.js pushes the non-secret integration
@@ -379,6 +382,9 @@ class TraceBugSDK {
           if (this.sessionId) this.processError(this.sessionId, msg, stack);
         },
       });
+
+      // Expected-result checks (Record & Replay) go through the same pipeline.
+      setCheckEmitter(emit);
 
       this._startCollectors(emit);
 
@@ -1872,6 +1878,31 @@ class TraceBugSDK {
   }
 
   /**
+   * Add an expected-result check to the capture in progress. The generated
+   * Playwright spec asserts it at this point in the replay, so the test also
+   * fails on a silent bug (wrong text, wrong value, missing element).
+   * `target` is an element or a CSS selector. Returns false when nothing is
+   * being captured, the element is missing, or the check is not allowed (a
+   * value check on a password or secret field).
+   *
+   *   TraceBug.addCheck("#total", "contains", "$40.00");
+   *   TraceBug.addCheck("[data-testid=toast]", "visible");
+   */
+  addCheck(target: Element | string, kind: CheckKind, expected?: string): boolean {
+    const el = typeof target === "string" ? document.querySelector(target) : target;
+    if (!(el instanceof HTMLElement)) return false;
+    return addCheckForElement(el, kind, expected);
+  }
+
+  /** Open the check picker (the recording bar's "Check" button). */
+  activateCheckPicker(): boolean {
+    deactivateElementAnnotateMode();
+    deactivateDrawMode();
+    deactivateInspectMode();
+    return activateCheckPicker();
+  }
+
+  /**
    * Set or merge custom context attached to every subsequent report.
    * Keys are merged shallow — call multiple times to accumulate fields.
    *
@@ -2268,6 +2299,8 @@ class TraceBugSDK {
     clearAllPlugins();
     _clearIssues();
     clearDevApiState();
+    deactivateCheckPicker();
+    setCheckEmitter(null);
     removeTheme();
   }
 

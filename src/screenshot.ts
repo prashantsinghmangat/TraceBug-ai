@@ -315,6 +315,20 @@ async function captureViaCanvas(): Promise<string> {
   return canvas.toDataURL("image/png");
 }
 
+/** Event types a tester does (the steps a screenshot can follow). Network
+ *  calls, logs and errors happen on their own and would name a shot after an
+ *  API request instead of the click the tester just made. */
+const ACTION_TYPES = new Set(["click", "input", "select_change", "form_submit", "route_change"]);
+
+/** The last thing the tester did, for naming a screenshot taken now. */
+export function lastActionEvent(events: TraceBugEvent[] | null | undefined): TraceBugEvent | null {
+  if (!events) return null;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (ACTION_TYPES.has(events[i].type)) return events[i];
+  }
+  return null;
+}
+
 function buildEventLabel(event: TraceBugEvent): string {
   switch (event.type) {
     case "click": {

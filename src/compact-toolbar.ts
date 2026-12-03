@@ -6,7 +6,7 @@
 import { deactivateElementAnnotateMode } from "./element-annotate";
 import { isExtensionMode } from "./ext-transport";
 import { deactivateDrawMode } from "./draw-mode";
-import { captureScreenshot } from "./screenshot";
+import { captureScreenshot, lastActionEvent } from "./screenshot";
 import { captureRegionScreenshot } from "./region-screenshot";
 import { getAllSessions, deleteSession, adoptStoredSession, getActiveSessionId, getActiveCaptureMode, setActiveCaptureMode, clearActiveSessionId, getTrackedSessionId, setTrackedSessionId, getStorageUsageBytes, QUOTA_ESTIMATE_BYTES } from "./storage";
 import { buildReport } from "./report-builder";
@@ -160,7 +160,14 @@ export function mountCompactToolbar(
         // instead of resetting to a fresh ticket, and the modal stays closed
         // until the user stops tracking.
         if (!_isTracking) { try { _onNewCapture?.(); } catch {} }
-        await captureScreenshot(null);
+        // While tracking, name the shot after the last action, so the report
+        // lists it under that step; a lone screenshot has no step to follow.
+        let last = null;
+        if (_isTracking) {
+          const sid = getActiveSessionId();
+          last = lastActionEvent(sid ? getAllSessions().find((s) => s.sessionId === sid)?.events : null);
+        }
+        await captureScreenshot(last);
         if (_isTracking) {
           showToast("✓ Screenshot added to tracked session", root);
         } else {

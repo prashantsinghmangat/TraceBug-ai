@@ -107,6 +107,7 @@ export const USE_CASES: Record<string, UseCase> = {
     related: [
       { href: "/github-issue-from-browser", label: "GitHub issues from the browser" },
       { href: "/linear-bug-report", label: "Linear bug reports" },
+      { href: "/blog/jira-bug-report-template", label: "A Jira bug report template, field by field" },
       { href: "/qa-bug-reporting-tool", label: "TraceBug for QA testing" },
       { href: "/blog/how-to-write-a-bug-report-developers-actually-read", label: "How to write a bug report developers read" },
     ],

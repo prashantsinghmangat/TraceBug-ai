@@ -597,6 +597,43 @@ export function setSessionPriority(sessionId: string, priority: BugPriority): vo
   scheduleFlush();
 }
 
+// ── Expected-result checks added or removed from the ticket (Record & Replay) ──
+// A check made while capturing arrives through appendEvent like any event.
+// These two serve the ticket's Actions tab: a check added after the capture
+// stopped goes after the last recorded event (the spec asserts it at the end),
+// and a check can be taken out before export. Only `assertion` events can be
+// removed here: the recorded steps themselves are evidence and stay.
+
+export function addSessionCheck(sessionId: string, data: TraceBugEvent["data"]): TraceBugEvent | null {
+  const session = getCachedSessions().find((s) => s.sessionId === sessionId);
+  if (!session) return null;
+  const last = session.events.reduce((m, e) => Math.max(m, e.timestamp), 0);
+  const ev: TraceBugEvent = {
+    id: "chk_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    sessionId,
+    projectId: session.projectId,
+    type: "assertion",
+    page: session.events[session.events.length - 1]?.page || (typeof location !== "undefined" ? location.pathname : "/"),
+    timestamp: Math.max(Date.now(), last + 1),
+    data,
+  };
+  session.events.push(ev);
+  session.updatedAt = Date.now();
+  scheduleFlush();
+  return ev;
+}
+
+export function removeSessionCheck(sessionId: string, eventId: string): boolean {
+  const session = getCachedSessions().find((s) => s.sessionId === sessionId);
+  if (!session) return false;
+  const before = session.events.length;
+  session.events = session.events.filter((e) => !(e.id === eventId && e.type === "assertion"));
+  if (session.events.length === before) return false;
+  session.updatedAt = Date.now();
+  scheduleFlush();
+  return true;
+}
+
 // ── Attach an earlier recording to this ticket (owner, 2026-12-01) ───────
 
 export function setSessionAttachedVideo(sessionId: string, startedAt: number): void {

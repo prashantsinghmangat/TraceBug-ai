@@ -33,6 +33,134 @@ export interface BlogPost {
 
 const POSTS: BlogPost[] = [
   {
+    slug: "jira-bug-report-template",
+    title: "A Jira bug report template that gets bugs fixed on the first read",
+    description:
+      "A copy-paste Jira bug report template, field by field: summary, steps, expected and actual, environment, console and network evidence, severity versus priority. Plus the fields teams fill in wrong.",
+    date: "2026-12-03",
+    readMinutes: 7,
+    tag: "Bug reporting",
+    seoTitle: "Jira Bug Report Template (Copy-Paste, Field by Field)",
+    seoDescription:
+      "A copy-paste Jira bug report template: summary, steps to reproduce, expected vs actual, environment, console and network logs, severity vs priority.",
+    faq: [
+      {
+        q: "What fields should a Jira bug report have?",
+        a: "Issue type Bug, a specific Summary, a Description with numbered steps to reproduce, expected and actual result, the environment, the console error and the failing network request, plus Priority, Component, Affects Version and Labels if your project uses them. Attach a screenshot or recording when the bug is visual.",
+      },
+      {
+        q: "What is the difference between severity and priority in Jira?",
+        a: "Severity is how bad the bug is for the user: a crash or data loss is high, a typo is low. Priority is how soon the team will fix it, which also depends on how many people hit it and what else is planned. Jira has a Priority field by default; teams that track severity usually add it as a custom field or a label.",
+      },
+      {
+        q: "How do I write a good Jira bug summary?",
+        a: "Name where it happens, what broke and the error if there is one, for example: Checkout: Place order does nothing, POST /api/orders 404. A summary like that can be searched for duplicates and triaged without opening the issue.",
+      },
+      {
+        q: "Can I create a Jira issue from the browser automatically?",
+        a: "Yes. A capture tool can fill the template for you. TraceBug records the steps, console errors and network requests while you reproduce the bug and, from version 2.0.0, files the issue on your Jira Cloud or Data Center site with screenshots inline and the replay attached, using your own API token.",
+      },
+    ],
+    content: `
+**The short version:** a Jira bug gets fixed fast when the developer can reproduce it without asking you anything. Put a specific summary, numbered steps, expected versus actual, the environment, the console error as text and the failing request in the issue. The template below has every field, ready to paste.
+
+Jira is where most QA teams' bugs live, and it gives you a lot of fields. That's both the problem and the opportunity: a Jira bug can carry everything a developer needs, or it can be a one-line summary with "see screenshot" and five empty fields. The difference shows up a week later, as either a closed issue or a comment thread asking "which account were you using?"
+
+This is the template we'd want to receive, field by field, with the reason each part is there.
+
+## The template
+
+Create the issue with **Issue type: Bug**, then fill it in like this. Delete any line you genuinely don't know rather than guessing.
+
+\`\`\`
+Summary:   [Where]: [what broke], [error if you saw one]
+           e.g. Checkout: "Place order" does nothing, POST /api/orders 404
+
+Description:
+
+Steps to reproduce
+1. Log in as a trial user on staging
+2. Add any item to the cart
+3. Apply coupon SAVE20
+4. Click "Place order"
+
+Expected result
+The order confirmation page opens.
+
+Actual result
+Nothing visible happens. The button stays enabled.
+
+Console
+TypeError: Cannot read properties of undefined (reading 'total')
+    at placeOrder (checkout.js:142:18)
+
+Network
+POST /api/orders → 404 (after step 4)
+
+Environment
+Chrome 142, Windows 11, 1920×1080, staging, trial account
+
+How often
+Every time (3 of 3 tries)
+
+Priority:        High
+Component:       Checkout
+Affects version: 2.4.1
+Labels:          regression, staging
+Attachments:     screenshot, recording or replay
+\`\`\`
+
+## Field by field
+
+**Summary.** It's the only thing most people read: on the board, in search results, in the triage meeting. Use the pattern *where, what broke, error*. "Checkout: Place order does nothing, POST /api/orders 404" can be searched for duplicates and assigned without opening the issue. "Checkout broken" or "URGENT" can't.
+
+**Steps to reproduce.** Start from somewhere the developer can also start: which deployment, which kind of account, which page. Number every action, and write typed input exactly: \`SAVE20\` and \`save20\` have been the entire bug more than once. If it takes more than eight steps, say which ones matter.
+
+**Expected and actual result.** Two short paragraphs. This is where misunderstandings show up early: sometimes the answer is "that's by design", and it's cheaper to learn that in triage than after an hour of debugging.
+
+**Console.** Paste the error as text, not a screenshot of it. Text can be searched in the codebase, and it keeps the stack frame that points at the file and line (\`checkout.js:142\` above). Open DevTools (F12), right-click the red error, copy it whole.
+
+**Network.** If DevTools' Network tab shows a red request, its method, path and status is often the diagnosis. A large share of "button does nothing" bugs are a request failing quietly behind the button. Add when it happened, relative to your steps.
+
+**Environment.** Browser and version, OS, screen size, deployment and account type. Jira has an optional *Environment* field; if your project shows it, put this there, otherwise keep it in the description so it's never hidden.
+
+**How often.** "3 of 3" and "1 of 10" are different bugs: one is a debugging session, the other needs logs from the time it happened. A count is worth more than "sometimes".
+
+**Attachments.** A screenshot for visual bugs, a recording for timing bugs. A HAR file or a replay is better still, because a developer can inspect it instead of watching it. Keep files small enough for your Jira's attachment limit.
+
+## Severity is not priority
+
+Jira gives you a **Priority** field out of the box. Teams often use it to mean two different things, and the triage meeting pays for it.
+
+- **Severity** is the impact on the user: data loss or a crash in checkout is high; a misaligned icon is low.
+- **Priority** is when the team will fix it: severity, plus how many users hit it, plus what else is planned this sprint.
+
+A severe bug on a page nobody uses can wait; a minor bug on the signup page might not. If your team tracks both, add severity as a custom field or a label (\`sev-1\` to \`sev-4\`) and let the person who plans the sprint own Priority.
+
+## The fields teams fill in wrong
+
+- **Several bugs in one issue.** One gets fixed, the issue gets closed, the others are lost. One bug per issue; link related ones with *relates to*.
+- **"See screenshot"** as the whole description. The screenshot shows *what*, never *why*, and it can't be searched.
+- **Affects version left empty.** Without it, nobody can tell a regression from an old bug.
+- **Steps written the next day.** Memory drops the step that mattered. If you can't file it now, at least copy the console error now.
+- **Secrets in the issue.** Tokens, passwords and real customer data end up in pasted logs and HAR files. Remove them before you attach anything.
+
+## Filling the template without typing it
+
+Everything above is transcription: watching a browser and writing down what it did. It's slow, and it's where most mistakes come from.
+
+[TraceBug](/jira-bug-report) fills the template for you. Press Capture Bug, reproduce the bug, Stop: the steps, the console errors with stack traces, the failed requests and the environment are already written, and passwords, tokens and card numbers are masked as they're captured. From version 2.0.0, **Send to Jira** files it on your own Jira Cloud or Data Center site with your API token: pick the project, issue type, priority, assignee and labels, and the screenshots show inline with the \`.html\` replay attached. Without a Jira connection, **Copy for Jira** copies the same report as Jira markup. It's free and open source, and nothing goes through a TraceBug server.
+
+Try it on a deliberate bug first: the [live sandbox](https://tracebug.dev/try.html) has two waiting.
+
+## Keep reading
+
+- [How to write a bug report developers will actually read](/blog/how-to-write-a-bug-report-developers-actually-read)
+- [Bug reporting for QA teams whose developers use AI agents](/blog/qa-bug-reporting-ai)
+- [Jira bug reports with screenshots, logs and replay attached](/jira-bug-report)
+`.trim(),
+  },
+  {
     slug: "browser-bug-to-github-issue",
     title: "From a browser bug to a GitHub issue in two clicks, with no token and no backend",
     description:

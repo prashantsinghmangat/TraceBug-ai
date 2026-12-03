@@ -205,6 +205,9 @@ describe('tool handlers', () => {
     expect(r.rootCause).toEqual({ hint: expect.stringContaining('500'), confidence: 'HIGH' });
     expect(r.annotations).toHaveLength(1);
     expect(JSON.stringify(r)).not.toContain(TINY_PNG);
+    // Each file's get_screenshot index, so a step naming a file can be opened.
+    expect(r.screenshots).toEqual([{ index: 0, filename: '01_click_save.png', takenAt: new Date(1751789990500).toISOString() }]);
+    expect(r.untrustedFields).toContain('screenshots[].filename');
   });
 
   it('get_bug_report includes a prioritized investigation guide', () => {
@@ -398,7 +401,11 @@ describe('MCP protocol (handleMessage)', () => {
 
   it('advertises and serves the fix_site_audit prompt next to debug_bug_report', () => {
     const list = handleMessage(tmpDir, { jsonrpc: '2.0', id: 10, method: 'prompts/list' }) as Record<string, any>;
-    expect(list.result.prompts.map((p: { name: string }) => p.name)).toEqual(['debug_bug_report', 'fix_site_audit']);
+    expect(list.result.prompts.map((p: { name: string }) => p.name)).toEqual(['debug_bug_report', 'verify_with_test', 'fix_site_audit']);
+    const verify = handleMessage(tmpDir, {
+      jsonrpc: '2.0', id: 12, method: 'prompts/get', params: { name: 'verify_with_test', arguments: { file: 'cart.html' } },
+    }) as Record<string, any>;
+    expect(verify.result.messages[0].content.text).toContain('Never weaken, skip or delete an assertion');
 
     const get = handleMessage(tmpDir, {
       jsonrpc: '2.0', id: 11, method: 'prompts/get', params: { name: 'fix_site_audit' },

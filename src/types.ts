@@ -161,7 +161,9 @@ export type EventType =
   | "console_log"
   | "unhandled_rejection"
   /** Developer breadcrumb (`TraceBug.mark()`) — manually-placed semantic checkpoint. */
-  | "mark";
+  | "mark"
+  /** Expected-result check the tester added (`src/checks.ts`) — becomes an `expect()` in the generated spec. */
+  | "assertion";
 
 /**
  * Custom context attached to every report this session via `TraceBug.context()`.
@@ -411,8 +413,10 @@ export interface ActionChipAttr {
 export interface ActionChip {
   /** Headline verb shown to the left — "Clicked" | "Typed" | "Selected" | ... */
   verb: string;
+  /** The session event this chip came from (checks: lets the Actions tab remove it). */
+  eventId?: string;
   /** Category — drives the verb color. */
-  kind: "click" | "input" | "select" | "submit" | "navigate" | "api" | "error" | "mark";
+  kind: "click" | "input" | "select" | "submit" | "navigate" | "api" | "error" | "mark" | "check";
   /** Human-readable target — the button text, field name, form purpose, etc.
    *  Renders as `"Checkout" button` between the verb and the technical
    *  element preview. Missing when no nice label exists. */
