@@ -18,7 +18,7 @@ export async function GET(req: Request) {
   } catch {}
 
   if (code) {
-    const supabase = createSupabaseServerClient();
+    const supabase = await createSupabaseServerClient();
     await supabase.auth.exchangeCodeForSession(code);
   }
 

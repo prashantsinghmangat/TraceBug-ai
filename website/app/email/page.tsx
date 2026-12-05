@@ -31,7 +31,8 @@ const STEPS: Record<string, { title: string; body: string; action: string; butto
 
 const TOKEN_RE = /^[a-f0-9]{64}$/;
 
-export default function EmailStatusPage({ searchParams }: { searchParams: { s?: string; token?: string } }) {
+export default async function EmailStatusPage(props: { searchParams: Promise<{ s?: string; token?: string }> }) {
+  const searchParams = await props.searchParams;
   const s = searchParams.s ?? "";
   const token = searchParams.token ?? "";
   const step = STEPS[s] && TOKEN_RE.test(token) ? STEPS[s] : null;

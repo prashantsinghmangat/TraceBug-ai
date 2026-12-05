@@ -1,9 +1,12 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // The website is its own app: trace files from here, not from the repo root
+  // (Next 15 would otherwise pick the root package-lock.json and guess).
+  outputFileTracingRoot: __dirname,
   // Nothing on the site uses next/image, so the Image Optimization API
-  // (/_next/image) is pure attack surface: Next 14.x carries unpatched RCEs in
-  // it (GHSA-2xp9-vwfh-vxw4, GHSA-2464-fhr4-w9xw — fixed only in >=15.5.28).
-  // unoptimized turns the optimizer off entirely.
+  // (/_next/image) is pure attack surface. Next 15.5.29 fixes the optimizer
+  // RCEs that 14.x carried (GHSA-2xp9-vwfh-vxw4, GHSA-2464-fhr4-w9xw); it stays
+  // off anyway (defense in depth). unoptimized turns the optimizer off entirely.
   images: {
     unoptimized: true,
   },

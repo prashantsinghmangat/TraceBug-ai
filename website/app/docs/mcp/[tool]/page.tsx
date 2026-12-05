@@ -130,7 +130,8 @@ export function generateStaticParams() {
   return Object.keys(TOOLS).map((tool) => ({ tool }));
 }
 
-export function generateMetadata({ params }: { params: { tool: string } }): Metadata {
+export async function generateMetadata(props: { params: Promise<{ tool: string }> }): Promise<Metadata> {
+  const params = await props.params;
   const guide = TOOLS[params.tool];
   if (!guide) return {};
   return {
@@ -141,7 +142,8 @@ export function generateMetadata({ params }: { params: { tool: string } }): Meta
   };
 }
 
-export default function McpToolPage({ params }: { params: { tool: string } }) {
+export default async function McpToolPage(props: { params: Promise<{ tool: string }> }) {
+  const params = await props.params;
   const guide = TOOLS[params.tool];
   if (!guide) notFound();
 

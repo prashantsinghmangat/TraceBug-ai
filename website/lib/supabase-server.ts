@@ -5,8 +5,9 @@ import { createClient } from "@supabase/supabase-js";
 // User-scoped client. Honors RLS via the authenticated user's session cookie.
 // Use this in API routes, Server Components, and Server Actions that act on
 // behalf of the signed-in user.
-export function createSupabaseServerClient() {
-  const cookieStore = cookies();
+// Async since Next 15: cookies() returns a Promise.
+export async function createSupabaseServerClient() {
+  const cookieStore = await cookies();
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,

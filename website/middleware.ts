@@ -13,7 +13,12 @@ import { isOurExtensionOrigin } from "@/lib/ext-origin";
 //      Origin-checked because they're idempotent and the public viewer route
 //      is by design open.
 
-const ALLOWED_API_PREFIXES = ["/api/me", "/api/sessions", "/api/share", "/api/upload", "/api/auth", "/api/notify-me"];
+// /api/notify-me is NOT here: the SDK milestone card posts to it from whatever
+// page the user is debugging, so an Origin check refused every signup. The
+// route sets its own CORS (*), validates input and only inserts a pending,
+// double-opt-in signup; a forged cross-site post gains nothing a direct POST
+// (no Origin header at all, which always passed) could not.
+const ALLOWED_API_PREFIXES = ["/api/me", "/api/sessions", "/api/share", "/api/upload", "/api/auth"];
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function allowedSameSiteOrigins(): string[] {

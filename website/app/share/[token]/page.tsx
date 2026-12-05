@@ -20,8 +20,9 @@ async function fetchShare(token: string) {
 }
 
 export async function generateMetadata(
-  { params }: { params: { token: string } },
+  props: { params: Promise<{ token: string }> },
 ): Promise<Metadata> {
+  const params = await props.params;
   const row = await fetchShare(params.token);
   // Share links are private (the token is the access): never index them.
   const robots = { index: false, follow: false };
@@ -36,7 +37,8 @@ export async function generateMetadata(
   };
 }
 
-export default async function SharePage({ params }: { params: { token: string } }) {
+export default async function SharePage(props: { params: Promise<{ token: string }> }) {
+  const params = await props.params;
   const row = await fetchShare(params.token);
   if (!row) notFound();
 

@@ -151,8 +151,10 @@ export default function PrivacyPage() {
                 page address, scores and how many problems were found; no page
                 content) so its Home page can list them, and which
                 getting-started steps you have done. Neither ever leaves your
-                device. Home&apos;s Back up writes your tickets to a file on your own
-                computer; TraceBug sends it nowhere.
+                device. Home&apos;s Back up writes your tickets (with their screen
+                recordings, if you tick that box) and your saved tests to a file on
+                your own computer; it never includes your tracker tokens, AI keys or
+                settings, and TraceBug sends the file nowhere.
               </li>
               <li>
                 Voice-note transcripts come from your browser&apos;s speech

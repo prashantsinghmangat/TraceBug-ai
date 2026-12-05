@@ -13,7 +13,7 @@ export const metadata = { robots: { index: false, follow: false } };
 
 export default async function AuthPage() {
   if (!PHASE2_CLOUD_LIVE) notFound();
-  const supabase = createSupabaseServerClient();
+  const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (user) redirect("/dashboard");
   return <AuthClient />;

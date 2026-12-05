@@ -15,7 +15,7 @@ export const metadata = { robots: { index: false, follow: false } };
 // known to work, and using them avoids any Server Component caching surprises.
 export default async function DashboardPage() {
   if (!PHASE2_CLOUD_LIVE) notFound();
-  const supabase = createSupabaseServerClient();
+  const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/auth");
 
