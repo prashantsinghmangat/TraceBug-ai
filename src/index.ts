@@ -124,7 +124,8 @@ import { startDomRecording, stopDomRecording, stashDomReplay, clearStashedDomRep
 import { showCaptureBlockedNotice, showActionToast, showToast } from "./ui/toast";
 import { eventsCaptureFidelityWarning, framesCaptureWarning } from "./replay-fidelity";
 import { isVideoOffered, takeLastEndReason } from "./video-recorder";
-import { endReasonText } from "./recording-end";
+import { endReasonText, MASKED_VIDEO_TEXT } from "./recording-end";
+import { hasMaskedRegions } from "./mask-regions";
 import {
   mark as _mark,
   assertCondition as _assertCondition,
@@ -1098,9 +1099,9 @@ class TraceBugSDK {
    */
   /**
    * Pre-capture flow: optionally let the user BLUR sensitive areas first
-   * (the blur is real backdrop blur — the redacted pixels are what the
-   * recording captures, and the element's text is masked in the DOM replay),
-   * then an optional 3-2-1 countdown, then capture.
+   * (a box in screenshots, masked in the DOM replay; with anything masked the
+   * capture runs without video, see below), then an optional 3-2-1
+   * countdown, then capture.
    *
    * `video` decides which capture runs. It defaults to FALSE (Phase 4): the
    * popup's Capture Bug no longer opens a screen-share picker unless the user
@@ -1123,6 +1124,15 @@ class TraceBugSDK {
         // storage so 1.11.2 can honour it again; it is simply not acted on.
         if (!opts.video || !isVideoOffered()) {
           void this.startEventsCapture();
+          return;
+        }
+        // PRIV-7: no video while part of the page is masked (Blur before
+        // recording does exactly that). Capture without it, and say why.
+        if (hasMaskedRegions(document)) {
+          void this.startEventsCapture().then((ok) => {
+            const root = document.getElementById("tracebug-root");
+            if (ok && root) showToast(MASKED_VIDEO_TEXT, root);
+          });
           return;
         }
         void this.startVideoRecording({
@@ -1486,6 +1496,8 @@ class TraceBugSDK {
     // a ticket. Even if the recording payload is null, the modal still shows
     // screenshots, console errors, network requests, and action chips from
     // the session.
+    // A Stop after something was masked keeps no video (PRIV-7): say why.
+    const maskedReason = !recording && takeLastEndReason() === "masked";
     if (this.config?.enableDashboard) {
       const root = document.getElementById("tracebug-root");
       if (root) {
@@ -1495,6 +1507,7 @@ class TraceBugSDK {
         } catch (err) {
           console.warn("[TraceBug] Failed to open ticket review after recording:", err);
         }
+        if (maskedReason) showToast(MASKED_VIDEO_TEXT, root);
       }
     }
     return recording;

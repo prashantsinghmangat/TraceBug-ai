@@ -697,10 +697,11 @@ var TraceBugHome = (() => {
 
   // src/recording-end.ts
   var RECORDING_LIMIT_S = 600;
-  var REASONS = ["share-ended", "tab-closed", "recorder-closed", "time-limit", "error"];
+  var REASONS = ["share-ended", "tab-closed", "recorder-closed", "time-limit", "error", "masked"];
   function isEndReason(x) {
     return typeof x === "string" && REASONS.includes(x);
   }
+  var MASKED_VIDEO_TEXT = "No video: part of the page is masked (blurred or marked private), and a video can't hide it. The steps, console, network, screenshots and the replay are kept, with the masked parts hidden.";
   function endReasonText(reason, limitMinutes = RECORDING_LIMIT_S / 60) {
     switch (reason) {
       case "share-ended":
@@ -713,6 +714,9 @@ var TraceBugHome = (() => {
         return `The recording stopped at TraceBug's ${limitMinutes}-minute limit.`;
       case "error":
         return "The recording stopped because the browser's recorder failed.";
+      // PRIV-7: video cannot hide a masked area, so the video is not kept at all.
+      case "masked":
+        return MASKED_VIDEO_TEXT;
     }
   }
 

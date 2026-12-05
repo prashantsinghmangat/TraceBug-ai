@@ -161,9 +161,35 @@ if (!arg("sdk") && BROWSERS.includes("chromium")) {
     await page.waitForFunction(() => !!window.__TraceBugExtension, null, { timeout: 12000 });
     await page.waitForTimeout(800);
 
+    // The worker only screenshots the tab that is showing (background.js
+    // CAPTURE_SCREENSHOT). The extension opens its own first-run tab a moment
+    // after install, and when that lands in front the capture is refused and
+    // the SDK keeps its placeholder: 4 of 12 runs failed that way (2026-12-05).
+    // Close every other tab and wait until ours is the active one.
+    for (const p of ctx.pages()) if (p !== page) await p.close().catch(() => {});
+    await page.bringToFront();
+    const activeOk = await sw.evaluate(async (port) => {
+      for (let i = 0; i < 40; i++) {
+        const tabs = await chrome.tabs.query({});
+        const ours = tabs.find((t) => (t.url || "").startsWith(`http://localhost:${port}/`));
+        if (tabs.length === 1 && ours && ours.active) return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return false;
+    }, PORT);
+    check("the page is the only tab, and in front", activeOk);
+    const warnings = [];
+    page.on("console", (m) => { if (/TraceBug/.test(m.text())) warnings.push(m.text().slice(0, 160)); });
+    const tabs = await sw.evaluate(() => chrome.tabs.query({}).then((ts) => ts.map((t) => `${t.active ? "*" : ""}${(t.url || "").slice(0, 40)}`)));
     const shot = await page.evaluate(() => window.__TraceBugExtension.takeScreenshot().then((s) => s && s.dataUrl, (e) => "err " + e));
     check("captureVisibleTab screenshot taken", typeof shot === "string" && shot.startsWith("data:image/png"), String(shot).slice(0, 60));
-    if (typeof shot === "string" && shot.startsWith("data:")) expectMasked(await countPixels(page, shot), "captureVisibleTab screenshot");
+    if (typeof shot === "string" && shot.startsWith("data:")) {
+      const px = await countPixels(page, shot);
+      // A failed capture gives the 400x200 placeholder, not the page: say so, with why.
+      check("captureVisibleTab gave the page, not the placeholder", px.w === 900 && px.h === 560,
+        `${px.w}x${px.h} tabs=${JSON.stringify(tabs)} warnings=${JSON.stringify(warnings)}`);
+      expectMasked(px, "captureVisibleTab screenshot");
+    }
     check("page unchanged after the capture", await pageRestored(page));
 
     current = "replay-cdp";

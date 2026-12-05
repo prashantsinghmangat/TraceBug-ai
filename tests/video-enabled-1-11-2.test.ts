@@ -96,9 +96,11 @@ describe('a stored video:true is honoured again', () => {
     // `video` flag, which reaches prepareRecording.
     const index = src('index.ts');
     const i = index.indexOf('prepareRecording(opts: {');
-    const body = index.slice(i, i + 1200);
+    // Wide enough for the PRIV-7 branch (no video while anything is masked).
+    const body = index.slice(i, i + 2000);
     expect(body).toContain('if (!opts.video || !isVideoOffered())');
     expect(body).toContain('startEventsCapture');
+    expect(body).toContain('if (hasMaskedRegions(document))');
     expect(body).toContain('startVideoRecording');
   });
 

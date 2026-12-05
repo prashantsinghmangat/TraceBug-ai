@@ -18,11 +18,12 @@
 // so they can be synced to the video on playback in the Quick Bug modal.
 // No backend, no API keys.
 
-import { startDomRecording, stopDomRecording, snapshotDomEvents } from "./rrweb-recorder";
+import { startDomRecording, stopDomRecording, snapshotDomEvents, stashDomReplay, type RrwebEvent } from "./rrweb-recorder";
+import { hasMaskedRegions, watchMaskedRegions } from "./mask-regions";
 // The page→content-script→background RPC helper moved to src/ext-rpc.ts in
 // Phase 2b so the provider bridge could share its id/timeout shape.
 import { rpcCall } from "./ext-rpc";
-import { isEndReason, RECORDING_LIMIT_S, type RecordingEndReason } from "./recording-end";
+import { isEndReason, RECORDING_LIMIT_S, MASKED_VIDEO_TEXT, type RecordingEndReason } from "./recording-end";
 import { showPickerHint, hidePickerHint } from "./ui/pre-record";
 import { isSystemPermissionDenial, explainCaptureFailure } from "./capture-errors";
 
@@ -153,6 +154,68 @@ function scheduleDurationCap(): void {
       _onAutoStop?.(null);
     }
   }, left);
+}
+
+// ── Masked regions (PRIV-7) ──────────────────────────────────────────────
+// A video cannot hide a masked area: the blur tool's CSS blur leaves large
+// text readable, and a region the site marks private (tb-mask / tb-block /
+// data-tb-mask) has no look at all. Redacting the recorded frames is not
+// reliable (the page and the recorder run in different processes and the
+// boxes would lag scrolling), so video fails closed: it does not start while
+// anything is masked, and once a mask appears the recording stops and the
+// whole video is dropped — the frames just before it was noticed may already
+// show the region. The DOM replay (which masks) and the rest are kept.
+
+let _maskSeen = false;
+let _stopMaskWatch: (() => void) | null = null;
+let _maskStopping = false;
+
+function armMaskWatch(): void {
+  _stopMaskWatch?.();
+  _maskSeen = false;
+  if (typeof document === "undefined") return;
+  _stopMaskWatch = watchMaskedRegions(() => {
+    _maskSeen = true;
+    // A task later: when armed by a restore, the caller mounts the HUD first.
+    setTimeout(() => { void stopBecauseMasked(); }, 0);
+  });
+}
+
+function disarmMaskWatch(): void {
+  _stopMaskWatch?.();
+  _stopMaskWatch = null;
+}
+
+/** Was anything masked during this recording (or is it now)? */
+function maskedDuringRecording(): boolean {
+  return _maskSeen || (typeof document !== "undefined" && hasMaskedRegions(document));
+}
+
+async function stopBecauseMasked(): Promise<void> {
+  if (!_active || _maskStopping) return;
+  _maskStopping = true;
+  try {
+    const recording = await stopVideoRecording(); // null: masked, so dropped
+    _onAutoStop?.(recording);
+  } catch {
+    _onAutoStop?.(null);
+  } finally {
+    _maskStopping = false;
+  }
+}
+
+/** Drop a recording made while something was masked: the page copy, and the
+ *  extension recorder's stored copy (a ticket would restore it from there).
+ *  Keeps its DOM replay for the ticket, which masks. */
+async function dropMaskedVideo(recording: VideoRecording | null, startedAt: number, domEvents: unknown[]): Promise<null> {
+  _lastEndReason = "masked";
+  const events = recording?.rrwebEvents?.length ? recording.rrwebEvents : domEvents;
+  if (events.length && startedAt > 0) {
+    try { stashDomReplay(events as RrwebEvent[], startedAt, Date.now() - startedAt); } catch {}
+  }
+  clearVideoRecording();
+  if (isExtensionContext()) await rpcCall("tb:rec:discard").catch(() => {});
+  return null;
 }
 
 // ── In-page-only state (null when extension transport is in use) ─────────
@@ -437,6 +500,12 @@ async function _startVideoRecordingInner(options?: {
     _onStatus?.("error", "Screen recording is paused in this version — capturing console, network and a replay instead.");
     return false;
   }
+  // PRIV-7: never record video while part of the page is masked. "blocked":
+  // callers show it with a one-click capture without video.
+  if (typeof document !== "undefined" && hasMaskedRegions(document)) {
+    _onStatus?.("blocked", MASKED_VIDEO_TEXT);
+    return false;
+  }
 
   if (isExtensionContext()) {
     const result = await rpcCall<{ ok: boolean; error?: string; tabModeFallback?: boolean; tabModeReason?: string }>("tb:rec:start", {
@@ -476,6 +545,7 @@ async function _startVideoRecordingInner(options?: {
     // transport had NO client cap, so a long recording would silently blow past
     // the 50 MB cloud-upload limit. Cleared by finalizeStop on any stop.
     scheduleDurationCap();
+    armMaskWatch();
     _onStatus?.("recording");
     return true;
   }
@@ -484,11 +554,27 @@ async function _startVideoRecordingInner(options?: {
   return startVideoRecordingInPage(requestedMode, { ...options, surfaceMode: surfaceMode === "auto" ? "desktop" : surfaceMode });
 }
 
-export function stopVideoRecording(): Promise<VideoRecording | null> {
+/** Stop and finalize. Resolves null, with the video dropped, when anything was
+ *  masked during the recording (see "Masked regions" above). */
+export async function stopVideoRecording(): Promise<VideoRecording | null> {
+  if (!_active) return null;
+  const startedAt = _startedAt;
+  _lastDomEvents = [];
+  const recording = await stopRecordingTransport();
+  const masked = maskedDuringRecording();
+  disarmMaskWatch();
+  return masked ? dropMaskedVideo(recording, startedAt, _lastDomEvents) : recording;
+}
+
+/** The DOM replay of the last extension stop, kept even when no video came back. */
+let _lastDomEvents: unknown[] = [];
+
+function stopRecordingTransport(): Promise<VideoRecording | null> {
   if (!_active) return Promise.resolve(null);
   if (isExtensionContext()) {
     return rpcCall<RawRecording | null>("tb:rec:stop").then((rec) => {
       const domEvents = stopDomRecording();
+      _lastDomEvents = domEvents;
       const recording = rec && !rec.error ? hydrateRecording(rec) : null;
       if (recording) { recording.rrwebEvents = domEvents; revokeAndStash(recording); }
       finalizeStop(recording);
@@ -501,7 +587,20 @@ export function stopVideoRecording(): Promise<VideoRecording | null> {
   return stopVideoRecordingInPage();
 }
 
-export function captureRollingBuffer(): Promise<VideoRecording | null> {
+export async function captureRollingBuffer(): Promise<VideoRecording | null> {
+  if (!_active) return null;
+  // Masked now or earlier: no clip; the recording itself stops (PRIV-7).
+  if (maskedDuringRecording()) { void stopBecauseMasked(); return null; }
+  const recording = await captureRollingTransport();
+  if (recording && maskedDuringRecording()) {
+    clearVideoRecording();
+    void stopBecauseMasked();
+    return null;
+  }
+  return recording;
+}
+
+function captureRollingTransport(): Promise<VideoRecording | null> {
   if (!_active) return Promise.resolve(null);
   if (isExtensionContext()) {
     return rpcCall<RawRecording | null>("tb:rec:capture").then((rec) => {
@@ -554,6 +653,7 @@ export function abortVideoRecording(): void {
     _chunks = [];
   }
   stopDomRecording();
+  disarmMaskWatch();
   _active = false;
   _liveAt = 0;
   _comments = [];
@@ -600,6 +700,7 @@ export async function restoreFromOffscreenIfActive(): Promise<boolean> {
   _liveAt = typeof status.liveAt === "number" && status.liveAt > 0 ? status.liveAt : 0;
   // The limit carries over: counted from the recording's start, not this page.
   scheduleDurationCap();
+  armMaskWatch();
   return true;
 }
 
@@ -656,8 +757,12 @@ export function wireAutoStopListener(): void {
         if (isUsableRecording(pulled)) recording = pulled;
       } catch {}
     }
+    const startedAt = _startedAt;
     if (recording && isUsableRecording(recording)) { recording.rrwebEvents = domEvents; recording.endReason = reason; revokeAndStash(recording); }
+    const masked = maskedDuringRecording();
+    disarmMaskWatch();
     finalizeStop(recording);
+    if (masked) recording = await dropMaskedVideo(recording, startedAt, domEvents);
     _onAutoStop?.(recording);
   });
 }
@@ -700,6 +805,7 @@ export function wireStartedListener(): void {
       // without the rrweb DOM replay.
       void startDomRecording();
       scheduleDurationCap();
+      armMaskWatch();
       _onStatus?.("recording");
     }
     _setExtMicState(!!d.micIncluded, false);
@@ -883,6 +989,7 @@ async function startVideoRecordingInPage(
   // Schedule the 2-min cloud-share cap — warnings at 1:30 / 1:55, auto-stop
   // at 2:00. Cleared on any stop path so manual stops don't double-fire.
   scheduleDurationCap();
+  armMaskWatch();
 
   _onStatus?.("recording");
   return true;
@@ -1014,6 +1121,8 @@ function installInPageReloadGuards(): void {
   window.addEventListener("pagehide", () => {
     if (!_active || isExtensionContext()) return;
     if (!_recorder || _recorder.state === "inactive") return;
+    // Never save a video that may show a masked region (PRIV-7).
+    if (maskedDuringRecording()) return;
     try { _recorder.requestData(); } catch {}
     // Synchronous-ish: assemble the chunks we already have and trigger a
     // download. The browser keeps the page alive long enough for the click().
@@ -1035,6 +1144,7 @@ function installInPageReloadGuards(): void {
 
 function finalizeStop(_recording: VideoRecording | null): void {
   _active = false;
+  disarmMaskWatch();
   _liveAt = 0;
   _stopping = false;
   _comments = [];

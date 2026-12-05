@@ -60,6 +60,10 @@ the same step.
   html2canvas `onclone`; no image if the mask did not take), `replay-masking.ts`, `rrweb-recorder.ts`
   (`MASKED_MEDIA_SELECTOR`), `replay/page-fns.ts` (inline copy of the selector), `background.js` failure shot.
   Tests `tests/mask-regions.test.ts`; pixels `e2e/mask-capture.e2e.mjs` (`e2e:mask`).
+  Video fails closed: `hasMaskedRegions` / `watchMaskedRegions` → `video-recorder.ts` (`armMaskWatch`, `dropMaskedVideo`,
+  end reason `masked` + `MASKED_VIDEO_TEXT` in `recording-end.ts`; `tb:rec:discard` in offscreen/worker/content
+  script); `index.ts` `prepareRecording` falls back to a capture without video. Tests `tests/video-mask-policy.test.ts`,
+  `e2e/ext-video-mask.e2e.mjs` (`e2e:video-mask`).
 
 - **Tracker connect + Create panel (Phase 13, ADR 010).** Worker bundle entry `src/providers/worker.ts` (tsup →
   `tracebug-provider-api.js`) re-exports: `api.ts` (HTTP adapters, `ProviderHttpError` carries `status`,

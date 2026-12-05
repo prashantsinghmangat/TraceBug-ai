@@ -212,9 +212,11 @@ recording. Unlike draw mode, it is **element-level — no dragging**:
 
 Blurred elements also get the `tb-mask` class. Screenshots show them as
 solid boxes, the rrweb DOM replay masks their text and blocks their images,
-and a click or check on them records no text. The video shows them blurred,
-and anything on screen before you blurred it is already in what was
-captured. Blurs persist through the
+and a click or check on them records no text. A video can't hide a masked
+area, so while anything is masked there is no video: it doesn't start, and
+blurring during a recording stops it and leaves the video out. Masking works
+from the moment it is applied: anything on screen before you blurred it is
+already in what was captured, and tickets saved earlier are not changed. Blurs persist through the
 recording and are removed (original inline `filter` restored) when it
 stops.
 

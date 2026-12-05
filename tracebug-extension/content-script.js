@@ -479,6 +479,9 @@ const REC_RPC_TYPES = new Set([
   // the button showed. Carries no secret and targets only the tab's own
   // in-progress recording, same trust level as the other tb:rec:* verbs.
   "tb:rec:mic-mute",
+  // PRIV-7: drop the last video when part of the page was masked while it
+  // recorded. Only removes; same owner check in the worker as the rest.
+  "tb:rec:discard",
   // Capture ownership (1.11.1). These three carry no secret and no
   // destination: the page asks whether ITS OWN tab is still capturing, and
   // reports its own origin. The worker answers for sender.tab.id only, so a

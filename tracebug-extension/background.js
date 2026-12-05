@@ -1781,6 +1781,10 @@ async function handleRecordingMessage(message, sender) {
       }
       case "tb:rec:comment":
         return { ok: false };
+      case "tb:rec:discard":
+        // No recorder running: the stored copy is all there is (PRIV-7).
+        try { await chrome.storage.local.remove(["tb_rec_data_v2", "tb_rec_meta_v2"]); } catch {}
+        return { ok: true };
       default:
         // tb:rec:stop / tb:rec:capture with no recorder → nothing to return.
         return null;

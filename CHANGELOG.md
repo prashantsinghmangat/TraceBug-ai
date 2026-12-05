@@ -182,7 +182,10 @@ All notable changes to TraceBug are documented here.
   only blurred. A click, check, inspect or annotation on it records no text, label or link, and the masked part of
   a larger element's text becomes `[masked]`. The DOM replay now really masks blurred text (it was recorded in
   clear) and leaves out images inside masked areas. A hidden dropdown no longer records which option was picked.
-  The video still shows blurred areas blurred, and anything captured before you blurred it stays as it was.
+  A video can't hide a masked area, so video now stops at one: it doesn't start while anything is masked (you get a
+  capture without video and are told why), and a mask that appears during a recording stops it and leaves the whole
+  video out. Masking works from the moment it is applied; tickets and exports saved before this version are not
+  changed.
 - **rrweb 2.3.1 (DOM recording and replay).** The PostCSS copy that rrweb builds into its own files is now 8.5.32
   (was 8.4.38), past its published advisories, including the `</style>` escaping fix for replayed CSS. The recorder
   also stops leaking observers on stop and no longer records iframes masked with `tb-block`.

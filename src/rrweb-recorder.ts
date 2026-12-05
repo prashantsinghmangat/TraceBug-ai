@@ -12,8 +12,8 @@
 //
 // Privacy posture mirrors the rest of TraceBug: all inputs are masked
 // (`maskAllInputs`), and elements the host app tags with `.tb-block` /
-// `.tb-mask` are blocked or text-masked. Visual data (screenshots/video) is
-// still the tester's responsibility, but DOM text defaults to "don't leak."
+// `.tb-mask` are blocked or text-masked. Screenshots paint the same regions as
+// solid boxes, and video does not run while any exist (src/mask-regions.ts).
 
 import { sensitiveEditorSelector, maskReplayText } from "./replay-masking";
 import { redactUrl } from "./url-hygiene";

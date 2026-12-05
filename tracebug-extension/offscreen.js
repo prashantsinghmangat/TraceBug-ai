@@ -866,6 +866,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return getStatus();
       case "tb:rec:mic-mute":
         return setMicMuted(!!message.data?.muted);
+      case "tb:rec:discard":
+        // PRIV-7: the page dropped this video (part of the page was masked while
+        // it recorded). Forget it here and in storage, so no ticket restores it.
+        try { await _hydratePromise; } catch {}
+        _lastBuiltRecording = null;
+        await clearPersistedRecording();
+        return { ok: true };
       case "tb:rec:last-recording":
         // Returns the most-recent finalized recording metadata. The dataUrl
         // is fetched separately via chrome.storage.local so IPC limits

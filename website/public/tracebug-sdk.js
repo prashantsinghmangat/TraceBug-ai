@@ -1279,6 +1279,69 @@ var TraceBugModule = (() => {
     }
     return (copy.textContent || "").replace(/[ \t]+/g, " ").trim();
   }
+  function hasMaskedRegions(doc = document) {
+    const scan2 = (root, depth) => {
+      try {
+        if (root.querySelector(MASK_SELECTOR)) return true;
+      } catch (e2) {
+        return false;
+      }
+      if (depth > 20) return false;
+      for (const el of Array.from(root.querySelectorAll("*"))) {
+        const sr = el.shadowRoot;
+        if (sr && scan2(sr, depth + 1)) return true;
+      }
+      return false;
+    };
+    return scan2(doc, 0);
+  }
+  function watchMaskedRegions(onFound, doc = document, intervalMs = 500) {
+    let done = false;
+    let observer = null;
+    let timer = null;
+    const stop = () => {
+      done = true;
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const found = () => {
+      if (done) return;
+      stop();
+      try {
+        onFound();
+      } catch (e2) {
+      }
+    };
+    if (hasMaskedRegions(doc)) {
+      found();
+      return stop;
+    }
+    try {
+      observer = new MutationObserver(() => {
+        try {
+          if (doc.querySelector(MASK_SELECTOR)) found();
+        } catch (e2) {
+        }
+      });
+      observer.observe(doc.documentElement, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["class", "data-tb-mask"]
+      });
+    } catch (e2) {
+    }
+    timer = setInterval(() => {
+      if (hasMaskedRegions(doc)) found();
+    }, intervalMs);
+    return stop;
+  }
   function installCaptureMask(doc, css, shadowCss, selector) {
     const win = doc.defaultView;
     const masked = (start) => {
@@ -20302,14 +20365,18 @@ var TraceBugModule = (() => {
         return `The recording stopped at TraceBug's ${limitMinutes}-minute limit.`;
       case "error":
         return "The recording stopped because the browser's recorder failed.";
+      // PRIV-7: video cannot hide a masked area, so the video is not kept at all.
+      case "masked":
+        return MASKED_VIDEO_TEXT;
     }
   }
-  var RECORDING_LIMIT_S, REASONS;
+  var RECORDING_LIMIT_S, REASONS, MASKED_VIDEO_TEXT;
   var init_recording_end = __esm({
     "src/recording-end.ts"() {
       "use strict";
       RECORDING_LIMIT_S = 600;
-      REASONS = ["share-ended", "tab-closed", "recorder-closed", "time-limit", "error"];
+      REASONS = ["share-ended", "tab-closed", "recorder-closed", "time-limit", "error", "masked"];
+      MASKED_VIDEO_TEXT = "No video: part of the page is masked (blurred or marked private), and a video can't hide it. The steps, console, network, screenshots and the replay are kept, with the masked parts hidden.";
     }
   });
 
@@ -20908,6 +20975,51 @@ var TraceBugModule = (() => {
       }
     }, left);
   }
+  function armMaskWatch() {
+    _stopMaskWatch == null ? void 0 : _stopMaskWatch();
+    _maskSeen = false;
+    if (typeof document === "undefined") return;
+    _stopMaskWatch = watchMaskedRegions(() => {
+      _maskSeen = true;
+      setTimeout(() => {
+        void stopBecauseMasked();
+      }, 0);
+    });
+  }
+  function disarmMaskWatch() {
+    _stopMaskWatch == null ? void 0 : _stopMaskWatch();
+    _stopMaskWatch = null;
+  }
+  function maskedDuringRecording() {
+    return _maskSeen || typeof document !== "undefined" && hasMaskedRegions(document);
+  }
+  async function stopBecauseMasked() {
+    if (!_active2 || _maskStopping) return;
+    _maskStopping = true;
+    try {
+      const recording2 = await stopVideoRecording();
+      _onAutoStop == null ? void 0 : _onAutoStop(recording2);
+    } catch (e2) {
+      _onAutoStop == null ? void 0 : _onAutoStop(null);
+    } finally {
+      _maskStopping = false;
+    }
+  }
+  async function dropMaskedVideo(recording2, startedAt, domEvents) {
+    var _a2;
+    _lastEndReason = "masked";
+    const events = ((_a2 = recording2 == null ? void 0 : recording2.rrwebEvents) == null ? void 0 : _a2.length) ? recording2.rrwebEvents : domEvents;
+    if (events.length && startedAt > 0) {
+      try {
+        stashDomReplay(events, startedAt, Date.now() - startedAt);
+      } catch (e2) {
+      }
+    }
+    clearVideoRecording();
+    if (isExtensionContext2()) await rpcCall("tb:rec:discard").catch(() => {
+    });
+    return null;
+  }
   function takeLastEndReason() {
     const r2 = _lastEndReason;
     _lastEndReason = null;
@@ -21045,6 +21157,10 @@ var TraceBugModule = (() => {
       _onStatus == null ? void 0 : _onStatus("error", "Screen recording is paused in this version \u2014 capturing console, network and a replay instead.");
       return false;
     }
+    if (typeof document !== "undefined" && hasMaskedRegions(document)) {
+      _onStatus == null ? void 0 : _onStatus("blocked", MASKED_VIDEO_TEXT);
+      return false;
+    }
     if (isExtensionContext2()) {
       const result = await rpcCall("tb:rec:start", {
         mode: requestedMode,
@@ -21069,16 +21185,27 @@ var TraceBugModule = (() => {
       _mimeType = "video/webm";
       void startDomRecording();
       scheduleDurationCap();
+      armMaskWatch();
       _onStatus == null ? void 0 : _onStatus("recording");
       return true;
     }
     return startVideoRecordingInPage(requestedMode, { ...options, surfaceMode: surfaceMode === "auto" ? "desktop" : surfaceMode });
   }
-  function stopVideoRecording() {
+  async function stopVideoRecording() {
+    if (!_active2) return null;
+    const startedAt = _startedAt;
+    _lastDomEvents = [];
+    const recording2 = await stopRecordingTransport();
+    const masked = maskedDuringRecording();
+    disarmMaskWatch();
+    return masked ? dropMaskedVideo(recording2, startedAt, _lastDomEvents) : recording2;
+  }
+  function stopRecordingTransport() {
     if (!_active2) return Promise.resolve(null);
     if (isExtensionContext2()) {
       return rpcCall("tb:rec:stop").then((rec) => {
         const domEvents = stopDomRecording();
+        _lastDomEvents = domEvents;
         const recording2 = rec && !rec.error ? hydrateRecording(rec) : null;
         if (recording2) {
           recording2.rrwebEvents = domEvents;
@@ -21093,7 +21220,21 @@ var TraceBugModule = (() => {
     }
     return stopVideoRecordingInPage();
   }
-  function captureRollingBuffer() {
+  async function captureRollingBuffer() {
+    if (!_active2) return null;
+    if (maskedDuringRecording()) {
+      void stopBecauseMasked();
+      return null;
+    }
+    const recording2 = await captureRollingTransport();
+    if (recording2 && maskedDuringRecording()) {
+      clearVideoRecording();
+      void stopBecauseMasked();
+      return null;
+    }
+    return recording2;
+  }
+  function captureRollingTransport() {
     if (!_active2) return Promise.resolve(null);
     if (isExtensionContext2()) {
       return rpcCall("tb:rec:capture").then((rec) => {
@@ -21140,6 +21281,7 @@ var TraceBugModule = (() => {
       _chunks = [];
     }
     stopDomRecording();
+    disarmMaskWatch();
     _active2 = false;
     _liveAt = 0;
     _comments = [];
@@ -21172,6 +21314,7 @@ var TraceBugModule = (() => {
     _setExtMicState(!!status.micIncluded, !!status.micMuted);
     _liveAt = typeof status.liveAt === "number" && status.liveAt > 0 ? status.liveAt : 0;
     scheduleDurationCap();
+    armMaskWatch();
     return true;
   }
   async function restoreLastRecordingFromOffscreen() {
@@ -21209,12 +21352,16 @@ var TraceBugModule = (() => {
         } catch (e3) {
         }
       }
+      const startedAt = _startedAt;
       if (recording2 && isUsableRecording(recording2)) {
         recording2.rrwebEvents = domEvents;
         recording2.endReason = reason;
         revokeAndStash(recording2);
       }
+      const masked = maskedDuringRecording();
+      disarmMaskWatch();
       finalizeStop(recording2);
+      if (masked) recording2 = await dropMaskedVideo(recording2, startedAt, domEvents);
       _onAutoStop == null ? void 0 : _onAutoStop(recording2);
     });
   }
@@ -21237,6 +21384,7 @@ var TraceBugModule = (() => {
         _mimeType = typeof d.mimeType === "string" && d.mimeType ? d.mimeType : "video/webm";
         void startDomRecording();
         scheduleDurationCap();
+        armMaskWatch();
         _onStatus == null ? void 0 : _onStatus("recording");
       }
       _setExtMicState(!!d.micIncluded, false);
@@ -21360,6 +21508,7 @@ var TraceBugModule = (() => {
     void startDomRecording();
     installInPageReloadGuards();
     scheduleDurationCap();
+    armMaskWatch();
     _onStatus == null ? void 0 : _onStatus("recording");
     return true;
   }
@@ -21478,6 +21627,7 @@ var TraceBugModule = (() => {
     window.addEventListener("pagehide", () => {
       if (!_active2 || isExtensionContext2()) return;
       if (!_recorder || _recorder.state === "inactive") return;
+      if (maskedDuringRecording()) return;
       try {
         _recorder.requestData();
       } catch (e2) {
@@ -21498,6 +21648,7 @@ var TraceBugModule = (() => {
   }
   function finalizeStop(_recording2) {
     _active2 = false;
+    disarmMaskWatch();
     _liveAt = 0;
     _stopping = false;
     _comments = [];
@@ -21569,11 +21720,12 @@ var TraceBugModule = (() => {
       return new Blob([], { type: mime });
     }
   }
-  var _active2, _startedAt, _mimeType, _mode, _comments, _capturesTaken, _lastRecording, _onStatus, WARN_BEFORE_S, FINAL_WARN_BEFORE_S, _warnTimer, _finalWarnTimer, _autoStopTimer, _recorder, _stream, _chunks, _stopping, _onAutoStop, _lastEndReason, _paused, _pausedAt, _pausedMs, VIDEO_ENABLED_IN_EXTENSION, _extMicIncluded, _extMicMuted, _liveAt, _onLive, LIVE_FALLBACK_MS, _startInFlight, _autoStopWired, _onStarted, _startedWired, _reloadGuardsInstalled;
+  var _active2, _startedAt, _mimeType, _mode, _comments, _capturesTaken, _lastRecording, _onStatus, WARN_BEFORE_S, FINAL_WARN_BEFORE_S, _warnTimer, _finalWarnTimer, _autoStopTimer, _maskSeen, _stopMaskWatch, _maskStopping, _recorder, _stream, _chunks, _stopping, _onAutoStop, _lastEndReason, _paused, _pausedAt, _pausedMs, VIDEO_ENABLED_IN_EXTENSION, _extMicIncluded, _extMicMuted, _liveAt, _onLive, LIVE_FALLBACK_MS, _startInFlight, _lastDomEvents, _autoStopWired, _onStarted, _startedWired, _reloadGuardsInstalled;
   var init_video_recorder = __esm({
     "src/video-recorder.ts"() {
       "use strict";
       init_rrweb_recorder();
+      init_mask_regions();
       init_ext_rpc();
       init_recording_end();
       init_pre_record();
@@ -21591,6 +21743,9 @@ var TraceBugModule = (() => {
       _warnTimer = null;
       _finalWarnTimer = null;
       _autoStopTimer = null;
+      _maskSeen = false;
+      _stopMaskWatch = null;
+      _maskStopping = false;
       _recorder = null;
       _stream = null;
       _chunks = [];
@@ -21607,6 +21762,7 @@ var TraceBugModule = (() => {
       _onLive = null;
       LIVE_FALLBACK_MS = 6e3;
       _startInFlight = null;
+      _lastDomEvents = [];
       _autoStopWired = false;
       _onStarted = null;
       _startedWired = false;
@@ -38903,7 +39059,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     <button class="tb-hud-btn" data-tb-hud="annotate" title="Draw on the page \u2014 pen, shapes, arrows, text" aria-label="Draw on the page" aria-pressed="false">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
     </button>
-    <button class="tb-hud-btn" data-tb-hud="blur" title="Blur sensitive elements \u2014 click to blur, click again to unblur (${eventsOnly ? "the element's text is masked in the DOM replay" : "captured in the recording"})" aria-label="Blur sensitive elements">
+    <button class="tb-hud-btn" data-tb-hud="blur" title="Blur sensitive elements \u2014 click to blur, click again to unblur (${eventsOnly ? "a box in screenshots, masked in the replay" : "a video can't hide it, so blurring stops the video and leaves it out"})" aria-label="Blur sensitive elements">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></svg>
     </button>
     <button class="tb-hud-btn" data-tb-hud="check" title="Add a check \u2014 pick an element and say what it should show. The Playwright test made from this ticket fails if it does not." aria-label="Add a check" aria-pressed="false">
@@ -81211,6 +81367,7 @@ First element: \`${exampleSnippet}\``,
   // src/index.ts
   init_video_recorder();
   init_recording_end();
+  init_mask_regions();
   init_dev_api();
   init_scanner();
   init_audit();
@@ -82136,9 +82293,9 @@ First element: \`${exampleSnippet}\``,
      */
     /**
      * Pre-capture flow: optionally let the user BLUR sensitive areas first
-     * (the blur is real backdrop blur — the redacted pixels are what the
-     * recording captures, and the element's text is masked in the DOM replay),
-     * then an optional 3-2-1 countdown, then capture.
+     * (a box in screenshots, masked in the DOM replay; with anything masked the
+     * capture runs without video, see below), then an optional 3-2-1
+     * countdown, then capture.
      *
      * `video` decides which capture runs. It defaults to FALSE (Phase 4): the
      * popup's Capture Bug no longer opens a screen-share picker unless the user
@@ -82150,6 +82307,13 @@ First element: \`${exampleSnippet}\``,
         const go = () => {
           if (!opts.video || !isVideoOffered()) {
             void this.startEventsCapture();
+            return;
+          }
+          if (hasMaskedRegions(document)) {
+            void this.startEventsCapture().then((ok) => {
+              const root = document.getElementById("tracebug-root");
+              if (ok && root) showToast(MASKED_VIDEO_TEXT, root);
+            });
             return;
           }
           void this.startVideoRecording({
@@ -82491,6 +82655,7 @@ First element: \`${exampleSnippet}\``,
         this._endActiveSession();
       } catch (e2) {
       }
+      const maskedReason = !recording2 && takeLastEndReason() === "masked";
       if ((_a2 = this.config) == null ? void 0 : _a2.enableDashboard) {
         const root = document.getElementById("tracebug-root");
         if (root) {
@@ -82500,6 +82665,7 @@ First element: \`${exampleSnippet}\``,
           } catch (err) {
             console.warn("[TraceBug] Failed to open ticket review after recording:", err);
           }
+          if (maskedReason) showToast(MASKED_VIDEO_TEXT, root);
         }
       }
       return recording2;

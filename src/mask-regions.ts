@@ -74,6 +74,53 @@ export function unmaskedText(el: Element | null | undefined): string {
   return (copy.textContent || "").replace(/[ \t]+/g, " ").trim();
 }
 
+/** Is anything on the page masked, in the document or an open shadow root? */
+export function hasMaskedRegions(doc: Document = document): boolean {
+  const scan = (root: Document | ShadowRoot, depth: number): boolean => {
+    try { if (root.querySelector(MASK_SELECTOR)) return true; } catch { return false; }
+    if (depth > 20) return false;
+    for (const el of Array.from(root.querySelectorAll("*"))) {
+      const sr = (el as Element).shadowRoot;
+      if (sr && scan(sr, depth + 1)) return true;
+    }
+    return false;
+  };
+  return scan(doc, 0);
+}
+
+/**
+ * Call `onFound` once, as soon as a masked region exists on the page: now, on
+ * any DOM change (a MutationObserver, before the next paint), and on a timer
+ * that also looks inside shadow roots (which the observer cannot see).
+ * Returns the stop function.
+ */
+export function watchMaskedRegions(onFound: () => void, doc: Document = document, intervalMs = 500): () => void {
+  let done = false;
+  let observer: MutationObserver | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const stop = () => {
+    done = true;
+    if (observer) { observer.disconnect(); observer = null; }
+    if (timer) { clearInterval(timer); timer = null; }
+  };
+  const found = () => {
+    if (done) return;
+    stop();
+    try { onFound(); } catch {}
+  };
+  if (hasMaskedRegions(doc)) { found(); return stop; }
+  try {
+    observer = new MutationObserver(() => {
+      try { if (doc.querySelector(MASK_SELECTOR)) found(); } catch {}
+    });
+    observer.observe(doc.documentElement, {
+      subtree: true, childList: true, attributes: true, attributeFilter: ["class", "data-tb-mask"],
+    });
+  } catch {}
+  timer = setInterval(() => { if (hasMaskedRegions(doc)) found(); }, intervalMs);
+  return stop;
+}
+
 /** Result of `installCaptureMask`. */
 export interface CaptureMask {
   /** Masked elements found (0: nothing was installed). */
