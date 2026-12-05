@@ -26,7 +26,7 @@ import {
   agentPrompt, firstShotAttachment, issueLink,
   type DetailTab, type ConsoleFilter, type NetworkFilter, type IssueAttachment,
 } from "./detail";
-import { renderTests, renderTest, saveAsTestButton } from "./tests";
+import { renderTests, renderTest, saveAsTestButton, linkedTestsSection } from "./tests";
 import { renderAudits, renderConnections, renderUsage, renderAccount, renderShare, renderHelp, renderChecklist, setChecklistFlag } from "./sections";
 import { openIssuePanel, panelCapable } from "./issue-panel";
 import { icon, mark } from "./icons";
@@ -674,6 +674,7 @@ function renderInfo(panel: HTMLElement, d: Detail): void {
       errorText ? h("pre", { class: "error-box", text: errorText }) : null));
   }
   panel.appendChild(descriptionSection(d));
+  if (meta.origin) panel.appendChild(linkedTestsSection(d.id, meta.origin));
   const steps = report?.steps || "";
   if (steps) panel.appendChild(section("Steps to reproduce", h("pre", { class: "steps-box", text: steps })));
 

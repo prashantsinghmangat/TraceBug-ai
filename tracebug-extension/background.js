@@ -637,6 +637,8 @@ async function handleComboAction(message, sender) {
     blurFirst: !!message.blurFirst,
     delaySec: message.delaySec || 0,
     surfaceMode: message.surfaceMode || undefined,
+    // Record a test (popup card, Home): an events-only capture whose Stop saves a test.
+    asTest: !!message.asTest,
     // Screenshot-only flows: crop (region-select) vs the default instant
     // viewport shot. Meaningless for other action types, same as the fields
     // above already are for theirs.
@@ -1228,13 +1230,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // instead of the tab under test. (Chrome's offscreen host can never be
     // focused, so null was always safe there.)
     const windowId = sender?.tab?.windowId ?? null;
-    chrome.tabs.captureVisibleTab(windowId, { format: "png" }, (dataUrl) => {
+    const shoot = () => chrome.tabs.captureVisibleTab(windowId, { format: "png" }, (dataUrl) => {
       if (chrome.runtime.lastError) {
         sendResponse({ error: chrome.runtime.lastError.message });
       } else {
         sendResponse({ dataUrl });
       }
     });
+    // The pixels go back to the asking page. A page in a BACKGROUND tab must
+    // not get a picture of whatever tab is in front (another site, webmail):
+    // only the tab that is itself showing may ask.
+    if (sender?.tab?.id != null) {
+      chrome.tabs.get(sender.tab.id, (tab) => {
+        if (chrome.runtime.lastError || !tab || !tab.active) {
+          sendResponse({ error: "This tab is not the one showing; switch to it and try again." });
+          return;
+        }
+        shoot();
+      });
+    } else {
+      shoot();
+    }
     return true;
   }
 
@@ -1655,10 +1671,57 @@ async function closeRecorderHost() {
   return HAS_OFFSCREEN ? closeOffscreenDocument() : closeRecorderWindow();
 }
 
+// ── Who may touch a recording ─────────────────────────────────────────────
+// tb:rec:* verbs arrive from ANY page TraceBug is injected into (the content
+// script relays them), and any script on that page can fire the event. The
+// recording itself can show other sites (desktop mode shares the screen), so
+// only the tab that started it may control a live one, and only the origin
+// that owns it may read the finished one back.
+const REC_OWNER_KEY = "tb_rec_owner_v1";
+
+function isOwnExtensionSender(sender) {
+  if (!sender || sender.id !== chrome.runtime.id) return false;
+  let base = "";
+  try { base = chrome.runtime.getURL(""); } catch {}
+  return !!base && typeof sender.url === "string" && sender.url.indexOf(base) === 0;
+}
+
+async function recordingOwner() {
+  try {
+    const d = await chrome.storage.local.get(REC_OWNER_KEY);
+    const o = d && d[REC_OWNER_KEY];
+    return o && typeof o.origin === "string" ? o : null;
+  } catch { return null; }
+}
+
+async function setRecordingOwner(sender) {
+  const origin = senderOrigin(sender, null);
+  if (!/^https?:\/\//.test(origin)) return;
+  try { await chrome.storage.local.set({ [REC_OWNER_KEY]: { origin, tabId: sender?.tab?.id ?? null } }); } catch {}
+}
+
+/** { allowed: true } or { allowed: false, answer } — the reply to give instead. */
+async function recordingAccess(message, sender) {
+  const type = message && message.type;
+  if (type === "tb:rec:start" || type === "tb:rec:status") return { allowed: true };
+  if (isOwnExtensionSender(sender)) return { allowed: true };
+  const answer = type === "tb:rec:comment" ? { ok: false } : null;
+  const tabId = sender && sender.tab ? sender.tab.id : null;
+  if (_recordingTabId != null) {
+    // Live recording: only its own tab (it may have navigated to another site).
+    return tabId === _recordingTabId ? { allowed: true } : { allowed: false, answer };
+  }
+  const owner = await recordingOwner();
+  const origin = senderOrigin(sender, null);
+  return owner && origin && owner.origin === origin ? { allowed: true } : { allowed: false, answer };
+}
+
 async function handleRecordingMessage(message, sender) {
   // Hydrate before reading _recorderWindowId (Firefox host-absent gate) or
   // mutating _recordingTabId below — either can be the wake event.
   try { await _hydrated; } catch {}
+  const access = await recordingAccess(message, sender);
+  if (!access.allowed) return access.answer;
   // Desktop mode (the default) always routes to getDisplayMedia so the user
   // gets the browser's native "Choose what to share" picker. Tab mode
   // (surfaceMode: "tab", optional `tabCapture` permission) is resolved below —
@@ -1765,6 +1828,7 @@ async function handleRecordingMessage(message, sender) {
   if (message.type === "tb:rec:start" && result && !result.error && result.ok !== false) {
     _recordingTabId = sender?.tab?.id || null;
     persistState();
+    await setRecordingOwner(sender);
   }
   // Start didn't happen (user cancelled the gesture or the picker, or it
   // errored) — close the host instead of leaving a blank popup (Firefox) or
@@ -1782,6 +1846,9 @@ async function handleRecordingMessage(message, sender) {
   if (message.type === "tb:rec:stop" && result && !result.error) {
     _recordingTabId = null;
     persistState();
+    // The ticket opens where Stop was pressed, which may be a later page of
+    // the same tab on another site: that origin now owns the finished video.
+    if (!isOwnExtensionSender(sender)) await setRecordingOwner(sender);
     // Close the recorder host on BOTH browsers. Firefox: the popup would
     // linger as a blank window. Chrome: the offscreen document (exempt from
     // auto-teardown with USER_MEDIA/DISPLAY_MEDIA reasons) would otherwise
@@ -3730,10 +3797,10 @@ async function handleTestMessage(message, sender) {
         if (cur.ok) return { ok: false, code: "conflict", error: "That test already exists." };
         const origin = data.test && typeof data.test.origin === "string" ? data.test.origin : "";
         if (!TBTestStore.isOrigin(origin)) return { ok: false, code: "bad_origin", error: "Not allowed." };
-        return store.saveTest(origin, data.test);
+        return store.saveTest(origin, data.test, { links: true });
       }
       if (!cur.ok) return cur;
-      return store.saveTest(cur.test.origin, data.test);
+      return store.saveTest(cur.test.origin, data.test, { links: true });
     }
   }
   return { ok: false, code: "rejected", error: "Unsupported request type." };
@@ -3776,7 +3843,7 @@ async function startTestRecording(rawUrl) {
   const loaded = await waitTabComplete(tab.id, RECORD_LOAD_MS);
   if (!loaded) return { ok: true, started: false, tabId: tab.id };
   try {
-    await handleComboAction({ type: "TB_START_RECORDING", tabId: tab.id, video: false }, null);
+    await handleComboAction({ type: "TB_START_RECORDING", tabId: tab.id, video: false, asTest: true }, null);
     return { ok: true, started: true, tabId: tab.id };
   } catch (e) {
     return { ok: true, started: false, tabId: tab.id, error: String((e && e.message) || e).slice(0, 200) };
@@ -4205,8 +4272,13 @@ function ssoOf(api, err) {
 
 async function callLLMFromWorker(api, req) {
   const got = await localGet([AI_CFG_KEY], {});
-  const cfg = got[AI_CFG_KEY];
+  let cfg = got[AI_CFG_KEY];
   if (!cfg || !cfg.provider) throw new Error("No AI provider configured — open TraceBug settings.");
+  // Settings only ever offer a base URL for Ollama. One on a cloud provider
+  // came from somewhere else (the old page-localStorage migration, which a
+  // page could pre-seed) and would send the prompt and API key to that host
+  // while the permission check below passes for the real provider.
+  if (cfg.provider !== "ollama" && cfg.baseUrl) cfg = { ...cfg, baseUrl: undefined };
 
   // A user-edited Ollama baseUrl can point anywhere. Phase 1 made <all_urls>
   // an optional host permission, so a custom host is no longer a refusal: the

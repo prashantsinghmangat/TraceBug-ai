@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+# Least privilege: these jobs only read the repo.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,6 +20,8 @@ jobs:
           node-version: 20
           cache: 'npm'
       - run: npm ci
+      - name: Secret scan (tracked files; values never printed)
+        run: node scripts/secret-scan.mjs
       - name: Version consistency
         run: npm run check:versions
       - name: Type check

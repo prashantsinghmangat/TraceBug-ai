@@ -67,16 +67,99 @@ var TraceBugHome = (() => {
 
   // src/url-hygiene.ts
   var SENSITIVE_PARAM_RE = /token|key|secret|auth|password|passwd|pwd|credential|session|sid|csrf|sig|signature/i;
+  var SENSITIVE_PARAM_EXACT_RE = /^(?:code|auth_?code|jwt|otp|nonce|pin|ssn|ticket|e-?mail|email_?address|user_?email|phone|phone_?number|mobile|msisdn|tel)$/i;
   function isSensitiveParamName(name) {
-    return !!name && SENSITIVE_PARAM_RE.test(name);
+    if (!name) return false;
+    let n = name;
+    try {
+      n = decodeURIComponent(name);
+    } catch (e) {
+    }
+    return SENSITIVE_PARAM_RE.test(n) || SENSITIVE_PARAM_EXACT_RE.test(n.trim());
+  }
+  var PATH_SECRET_WORDS = /* @__PURE__ */ new Set([
+    "reset",
+    "reset-password",
+    "password-reset",
+    "reset_password",
+    "resetpassword",
+    "forgot-password",
+    "verify",
+    "verify-email",
+    "verification",
+    "confirm",
+    "confirm-email",
+    "confirmation",
+    "activate",
+    "activation",
+    "invite",
+    "invites",
+    "invitation",
+    "accept-invite",
+    "magic",
+    "magic-link",
+    "magiclink",
+    "login-link",
+    "token",
+    "tokens",
+    "unsubscribe",
+    "share",
+    "shared",
+    "s",
+    "download-token",
+    "otp",
+    "auth-link"
+  ]);
+  var JWT_SEGMENT_RE = /^eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}$/;
+  var OPAQUE_RE = /^[A-Za-z0-9_~-]{16,}$/;
+  var LONG_TOKEN_RE = /^[A-Za-z0-9_-]{32,}$/;
+  function looksLikeSecretSegment(seg, prev) {
+    if (JWT_SEGMENT_RE.test(seg)) return true;
+    if (seg.includes(".")) return false;
+    const mixed = /\d/.test(seg) && /[A-Za-z]/.test(seg);
+    if (PATH_SECRET_WORDS.has(prev.toLowerCase()) && OPAQUE_RE.test(seg) && mixed) return true;
+    return LONG_TOKEN_RE.test(seg) && /[a-z]/.test(seg) && /[A-Z]/.test(seg) && /\d/.test(seg);
+  }
+  function redactPathTokens(path) {
+    if (!path || path.length < 17) return path;
+    const parts = path.split("/");
+    let changed = false;
+    for (let i = 0; i < parts.length; i++) {
+      let seg = parts[i];
+      try {
+        seg = decodeURIComponent(seg);
+      } catch (e) {
+      }
+      if (seg && looksLikeSecretSegment(seg, i > 0 ? parts[i - 1] : "")) {
+        parts[i] = "[REDACTED]";
+        changed = true;
+      }
+    }
+    return changed ? parts.join("/") : path;
+  }
+  function redactUrlHead(head) {
+    const m = head.match(/^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i);
+    if (!m) return redactPathTokens(head);
+    let host = m[2];
+    const at = host.lastIndexOf("@");
+    if (at !== -1) host = "[REDACTED]@" + host.slice(at + 1);
+    return m[1] + host + redactPathTokens(m[3]);
+  }
+  function pageLocation() {
+    return globalThis.location;
   }
   var URL_PARAM_RE = /([?&#])([^=&#?]+)=([^&#]*)/g;
   function redactUrl(url) {
     if (!url) return url;
     try {
       const start = url.search(/[?#]/);
-      if (start === -1) return url;
-      return url.slice(0, start) + url.slice(start).replace(URL_PARAM_RE, (m, sep, key) => isSensitiveParamName(key) || isCustomSensitiveKey(key) ? `${sep}${key}=[REDACTED]` : m);
+      if (start === -1) return redactUrlHead(url);
+      let rest = url.slice(start);
+      if (rest.startsWith("#/")) {
+        const q2 = rest.indexOf("?");
+        rest = "#" + redactPathTokens(q2 === -1 ? rest.slice(1) : rest.slice(1, q2)) + (q2 === -1 ? "" : rest.slice(q2));
+      }
+      return redactUrlHead(url.slice(0, start)) + rest.replace(URL_PARAM_RE, (m, sep, key) => isSensitiveParamName(key) || isCustomSensitiveKey(key) ? `${sep}${key}=[REDACTED]` : m);
     } catch (e) {
       return url;
     }
@@ -131,6 +214,7 @@ var TraceBugHome = (() => {
   var SEGMENT_MAX = 24;
   var PATH_MAX = 60;
   function isNoiseRequest(url) {
+    var _a, _b;
     if (!url) return false;
     if (ASSET_EXT_RE.test(url)) return true;
     try {
@@ -143,7 +227,7 @@ var TraceBugHome = (() => {
       const host = u.hostname.toLowerCase();
       if (NOISE_HOSTS.some((h2) => host === h2 || host.endsWith("." + h2))) return true;
       if (NOISE_HOST_PREFIX_RE.test(host)) return true;
-      const pageHost = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : null;
+      const pageHost = (_b = (_a = pageLocation()) == null ? void 0 : _a.hostname.toLowerCase()) != null ? _b : null;
       if (pageHost && host === pageHost) return false;
       return NOISE_PATH_RE.test(u.pathname);
     } catch (e) {
@@ -155,10 +239,11 @@ var TraceBugHome = (() => {
     return ASSET_EXT_RE.test(url) || /\.(m?js)(\?|#|$)/i.test(url);
   }
   function shortDisplayPath(url, base) {
+    var _a;
     if (!url) return "";
     let pathname;
     try {
-      const origin = base || (typeof window !== "undefined" ? window.location.origin : "http://relative.local");
+      const origin = base || ((_a = pageLocation()) == null ? void 0 : _a.origin) || "http://relative.local";
       pathname = new URL(url, origin).pathname || url;
     } catch (e) {
       pathname = url;
@@ -268,6 +353,72 @@ var TraceBugHome = (() => {
     }
     return v;
   }
+  var SECRET_KEY_RE = /passw(?:or)?d|(?:^|[_-])(?:pwd|pass|pin|otp|sid|pan|ssn)$|secret|token|api[-_]?key|apikey|access[-_]?key|private[-_]?key|authorization|cookie|session[-_]?id|credential|one[-_]?time|cvv|cvc|card[-_]?number|security[-_]?code/i;
+  var NUMERIC_SECRET_KEY_RE = /otp|pin|cvv|cvc|code|ssn|card|passw/i;
+  var QUOTED_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)(["'])((?:\\.|(?!\4)[^\\\n]){1,4000}?)\4/g;
+  var NUMERIC_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)(\d{3,})/g;
+  var BARE_KEY_QUOTED_RE = /\b([A-Za-z_$][A-Za-z0-9_$-]{1,63})(\s*:\s*)(["'])((?:\\.|(?!\3)[^\\\n]){1,4000}?)\3/g;
+  var EQ_PAIR_RE = /\b([A-Za-z_][A-Za-z0-9_.-]{1,63})=([^\s&;,"'}\]]{3,})/g;
+  var COLON_TOKEN_RE = /\b([A-Za-z_][A-Za-z0-9_-]{1,63}):[ \t]*(?=[^\s,;"'}\]]*[0-9])(?=[^\s,;"'}\]]*[A-Za-z])([^\s,;"'}\]]{8,})/g;
+  var AUTH_HEADER_RE = /\b((?:proxy-)?authorization)(["']?\s*[:=]\s*["']?)(?:(?:Basic|Bearer|Digest|Token|ApiKey|Negotiate|NTLM|AWS4-HMAC-SHA256)\s+)?[^\s"',;]+(?:\s*,\s*[A-Za-z]+=[^\s"',;]+)*/gi;
+  var COOKIE_HEADER_RE = /\b((?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\n"']+/gi;
+  var COLON_CODE_RE = /\b(cvv2?|cvc2?|csc|otp|pin|security[_ -]?code|one[_ -]?time[_ -]?(?:code|password)|verification[_ -]?code|auth[_ -]?code)(\s*:\s*)\d{3,8}\b/gi;
+  var ESCAPED_PAIR_RE = /\\"([A-Za-z0-9_.$-]{1,64})\\"(\s*:\s*)\\"((?:(?!\\").){1,4000}?)\\"/g;
+  var ARRAY_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)\[[^\]]{0,4000}\]/g;
+  var UNTERMINATED_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)(["'])[^"'\n]*$/g;
+  var PHONE_CANDIDATE_RE = /(?<![\w.+-])(\+?\(?\d[\d ().-]{7,22}\d)(?![\w-]|\.\d)/g;
+  var IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+  var ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}/;
+  function maskPhones(s) {
+    if (!s) return s;
+    return s.replace(PHONE_CANDIDATE_RE, (m) => {
+      const digits = m.replace(/\D/g, "");
+      if (digits.length < 10 || digits.length > 15) return m;
+      if (IPV4_RE.test(m) || ISO_DATE_RE.test(m)) return m;
+      if (!/^\+|[()]|\d[.-]\d/.test(m)) return m;
+      return REDACTED2;
+    });
+  }
+  function luhnOk(digits) {
+    let sum = 0;
+    for (let i = 0; i < digits.length; i++) {
+      let d = digits.charCodeAt(digits.length - 1 - i) - 48;
+      if (i % 2 === 1) {
+        d *= 2;
+        if (d > 9) d -= 9;
+      }
+      sum += d;
+    }
+    return sum % 10 === 0;
+  }
+  var CARD_CANDIDATE_RE = /(?<!\d)[2-6]\d(?:[ -]?\d){11,17}(?!\d)/g;
+  function maskCardNumbers(s) {
+    if (!s) return s;
+    return s.replace(CARD_CANDIDATE_RE, (m) => {
+      const digits = m.replace(/\D/g, "");
+      if (digits.length < 13 || digits.length > 19 || !luhnOk(digits)) return m;
+      if (digits === m && digits.length !== 15 && digits.length !== 16) return m;
+      return REDACTED2;
+    });
+  }
+  var XML_PAIR_RE = /(<(?:[A-Za-z][\w.-]*:)?([A-Za-z][\w.-]{0,40})(?:\s[^<>]{0,200})?>)([^<]{1,2000})(<\/(?:[A-Za-z][\w.-]*:)?\2>)/g;
+  function scrubKeyValues(s, extraSecretKey = () => false) {
+    if (!s) return s;
+    const secret = (k) => SECRET_KEY_RE.test(k) || extraSecretKey(k);
+    let out = s.replace(AUTH_HEADER_RE, (_m, name, sep) => `${name}${sep}${REDACTED2}`);
+    out = out.replace(COOKIE_HEADER_RE, (_m, name, sep) => `${name}${sep}${REDACTED2}`);
+    out = out.replace(ESCAPED_PAIR_RE, (m, k, sep) => secret(k) || PII_FIELD.test(k) ? `\\"${k}\\"${sep}\\"${REDACTED2}\\"` : m);
+    out = out.replace(ARRAY_PAIR_RE, (m, q2, k, sep) => secret(k) ? `${q2}${k}${q2}${sep}["${REDACTED2}"]` : m);
+    out = out.replace(UNTERMINATED_PAIR_RE, (m, q2, k, sep, vq) => secret(k) || PII_FIELD.test(k) ? `${q2}${k}${q2}${sep}${vq}${REDACTED2}` : m);
+    out = out.replace(QUOTED_PAIR_RE, (m, q2, k, sep, vq, v) => (secret(k) || PII_FIELD.test(k)) && v !== REDACTED2 ? `${q2}${k}${q2}${sep}${vq}${REDACTED2}${vq}` : m);
+    out = out.replace(NUMERIC_PAIR_RE, (m, q2, k, sep) => secret(k) && NUMERIC_SECRET_KEY_RE.test(k) ? `${q2}${k}${q2}${sep}"${REDACTED2}"` : m);
+    out = out.replace(BARE_KEY_QUOTED_RE, (m, k, sep, vq, v) => (secret(k) || PII_FIELD.test(k)) && v !== REDACTED2 ? `${k}${sep}${vq}${REDACTED2}${vq}` : m);
+    out = out.replace(EQ_PAIR_RE, (m, k, v) => secret(k) && !v.includes("REDACTED") ? `${k}=${REDACTED2}` : m);
+    out = out.replace(COLON_TOKEN_RE, (m, k) => secret(k) ? `${k}: ${REDACTED2}` : m);
+    out = out.replace(XML_PAIR_RE, (m, open2, k, _v, close) => secret(k) || PII_FIELD.test(k) ? `${open2}${REDACTED2}${close}` : m);
+    out = out.replace(COLON_CODE_RE, (_m, k, sep) => `${k}${sep}${REDACTED2}`);
+    return out;
+  }
   function scrubStoredValue(raw, isSecretKey) {
     if (!raw) return raw;
     const t = raw.trimStart();
@@ -282,7 +433,7 @@ var TraceBugHome = (() => {
     return maskEmails(raw);
   }
 
-  // src/sanitize/cloud-upload.ts
+  // src/sanitize/log-text.ts
   var REDACTED3 = "[REDACTED]";
   var TOKEN_PATTERNS = [
     // Bearer <token> in headers, console output, anywhere
@@ -335,10 +486,14 @@ var TraceBugHome = (() => {
     let out = String(s);
     for (const p of TOKEN_PATTERNS) out = out.replace(p.re, p.replace);
     out = redactUrlsInText(out);
+    out = scrubKeyValues(out, isCustomSensitiveKey);
     return applyCustomRedaction(out);
   }
   function sanitizeTokenShapes(s) {
     return sanitizeText(s);
+  }
+  function sanitizeLogText(s) {
+    return maskPhones(maskCardNumbers(maskEmails(sanitizeText(s))));
   }
 
   // src/storage-capture.ts
@@ -487,7 +642,31 @@ var TraceBugHome = (() => {
     return _networkFailures.slice();
   }
   var MAX_BODY_BYTES = 10 * 1024;
-  var SENSITIVE_FIELD_WORDS = ["password", "secret", "token", "ssn", "credit"];
+  var SENSITIVE_FIELD_WORDS = [
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "ssn",
+    "credit",
+    "cardnumber",
+    "card-number",
+    "card_number",
+    "card number",
+    "ccnum",
+    "cvv",
+    "cvc",
+    "csc",
+    "securitycode",
+    "security-code",
+    "security_code",
+    "security code",
+    "one-time",
+    "onetime",
+    "otp",
+    "iban"
+  ];
   var SENSITIVE_FIELD_RE = new RegExp(SENSITIVE_FIELD_WORDS.join("|"), "i");
   var _consoleCapped = /* @__PURE__ */ new Set();
   function getConsoleCapped() {
@@ -1085,7 +1264,7 @@ var TraceBugHome = (() => {
         }
         case "error":
         case "unhandled_rejection": {
-          const errMsg = ((_a = event.data.error) == null ? void 0 : _a.message) || errorMessage;
+          const errMsg = sanitizeLogText(((_a = event.data.error) == null ? void 0 : _a.message) || errorMessage || "");
           const stepText = `\u274C Error: "${errMsg}"`;
           if (stepText !== lastStepText) {
             steps.push(`${stepNum++}. ${stepText}`);
@@ -1099,7 +1278,7 @@ var TraceBugHome = (() => {
           break;
         }
         case "console_error": {
-          const msg = ((_b = event.data.error) == null ? void 0 : _b.message) || "";
+          const msg = sanitizeLogText(((_b = event.data.error) == null ? void 0 : _b.message) || "");
           if (msg.length > 0 && !msg.includes("Warning:") && !msg.includes("DevTools")) {
             const stepText = `Console error: "${msg.slice(0, 120)}"`;
             if (stepText !== lastStepText) {
@@ -1169,7 +1348,7 @@ var TraceBugHome = (() => {
   function buildErrorSummary(errorMessage, errorStack, events) {
     var _a, _b, _c, _d, _e, _f, _g, _h;
     const parts = [];
-    parts.push(`Error: ${errorMessage}`);
+    parts.push(`Error: ${sanitizeLogText(errorMessage || "")}`);
     if (errorStack) {
       const match = errorStack.match(/at\s+(\S+)\s+\(([^)]+)\)/);
       if (match) {
@@ -1437,6 +1616,11 @@ var TraceBugHome = (() => {
   }
 
   // src/timeline-builder.ts
+  var logged = (ev, max) => {
+    var _a;
+    const s = sanitizeLogText(((_a = ev.data.error) == null ? void 0 : _a.message) || "");
+    return max ? s.slice(0, max) : s;
+  };
   function keptRequests(events, baseUrl) {
     const rows = events.filter((e) => e.type === "api_request").map((e) => {
       var _a, _b, _c, _d, _e;
@@ -1495,7 +1679,7 @@ var TraceBugHome = (() => {
     return lines.join("\n");
   }
   function describeTimelineEvent(ev) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
     switch (ev.type) {
       case "click": {
         const el = ev.data.element;
@@ -1527,22 +1711,22 @@ var TraceBugHome = (() => {
       }
       case "error":
       case "unhandled_rejection":
-        return ((_i = ev.data.error) == null ? void 0 : _i.message) || "Unknown error";
+        return logged(ev) || "Unknown error";
       case "console_error":
-        return (((_j = ev.data.error) == null ? void 0 : _j.message) || "").slice(0, 80);
+        return logged(ev, 80);
       // warn/info/log carry the state-transition breadcrumbs devs use to
       // debug — without these cases they fell into the default JSON dump.
       case "console_warn":
-        return `\u26A0 ${(((_k = ev.data.error) == null ? void 0 : _k.message) || "").slice(0, 80)}`;
+        return `\u26A0 ${logged(ev, 80)}`;
       case "console_info":
-        return `\u2139 ${(((_l = ev.data.error) == null ? void 0 : _l.message) || "").slice(0, 80)}`;
+        return `\u2139 ${logged(ev, 80)}`;
       case "console_log":
-        return (((_m = ev.data.error) == null ? void 0 : _m.message) || "").slice(0, 80);
+        return logged(ev, 80);
       case "assertion":
         return `\u2713 Check: ${describeCheck(ev.data)}`;
       case "mark": {
-        const label = ((_n = ev.data) == null ? void 0 : _n.label) || "mark";
-        const payload = (_o = ev.data) == null ? void 0 : _o.payload;
+        const label = ((_i = ev.data) == null ? void 0 : _i.label) || "mark";
+        const payload = (_j = ev.data) == null ? void 0 : _j.payload;
         if (payload && Object.keys(payload).length > 0) {
           try {
             return `\u{1F4CC} ${label} ${JSON.stringify(payload).slice(0, 60)}`;
@@ -2115,6 +2299,17 @@ var TraceBugHome = (() => {
     }
     return str(err) || str(d.message) || fallback;
   }
+  function scrubEventUrls(e) {
+    const page = typeof e.page === "string" ? redactPathTokens(e.page) : e.page;
+    const d = e.data;
+    let data = e.data;
+    if (d && e.type === "route_change") {
+      data = { ...d, from: typeof d.from === "string" ? redactUrl(d.from) : d.from, to: typeof d.to === "string" ? redactUrl(d.to) : d.to };
+    } else if ((d == null ? void 0 : d.request) && typeof d.request.url === "string") {
+      data = { ...d, request: { ...d.request, url: redactUrl(d.request.url) } };
+    }
+    return page === e.page && data === e.data ? e : { ...e, page, data };
+  }
   function buildReport(session2, extraScreenshots) {
     var _a, _b, _c, _d, _e, _f;
     let environment = session2.environment || captureEnvironment();
@@ -2125,7 +2320,7 @@ var TraceBugHome = (() => {
       ..._ssForAnchor.map((s) => s.timestamp),
       0
     );
-    const events = trimStaleEvents(session2.events, captureTs);
+    const events = trimStaleEvents(session2.events, captureTs).map(scrubEventUrls);
     const _bugIdx = firstFailureIndex(events);
     const bugPage = (_b = _bugIdx >= 0 ? events[_bugIdx] : events[events.length - 1]) == null ? void 0 : _b.page;
     if (bugPage && environment.url) {
@@ -2152,10 +2347,10 @@ var TraceBugHome = (() => {
     if (!steps) steps = session2.reproSteps || "";
     const seenErrors = /* @__PURE__ */ new Set();
     const consoleErrors = events.filter((e) => ["error", "unhandled_rejection", "console_error"].includes(e.type)).map((e) => {
-      var _a2;
+      var _a2, _b2;
       return {
-        message: extractConsoleMessage(e.data, "Runtime error"),
-        stack: (_a2 = e.data.error) == null ? void 0 : _a2.stack,
+        message: sanitizeLogText(extractConsoleMessage(e.data, "Runtime error")),
+        stack: ((_a2 = e.data.error) == null ? void 0 : _a2.stack) ? sanitizeLogText(e.data.error.stack) : (_b2 = e.data.error) == null ? void 0 : _b2.stack,
         timestamp: e.timestamp
       };
     }).filter((e) => {
@@ -2178,12 +2373,12 @@ var TraceBugHome = (() => {
       info: "Info"
     };
     const consoleLogs = events.filter((e) => e.type in levelMap).map((e) => {
-      var _a2;
+      var _a2, _b2;
       const level = levelMap[e.type];
       return {
         level,
-        message: extractConsoleMessage(e.data, levelFallback[level]),
-        stack: (_a2 = e.data.error) == null ? void 0 : _a2.stack,
+        message: sanitizeLogText(extractConsoleMessage(e.data, levelFallback[level])),
+        stack: ((_a2 = e.data.error) == null ? void 0 : _a2.stack) ? sanitizeLogText(e.data.error.stack) : (_b2 = e.data.error) == null ? void 0 : _b2.stack,
         timestamp: e.timestamp
       };
     });
@@ -2235,6 +2430,9 @@ var TraceBugHome = (() => {
         });
       }
     }
+    for (const r of networkRequests) {
+      if (typeof r.response === "string" && r.response) r.response = sanitizeLogText(r.response);
+    }
     const networkErrors = networkRequests.filter((r) => isFailedRequest(r) && !isBrowserFavicon(r.url)).map((r) => ({ ...r }));
     const screenshots2 = [...getScreenshots(), ...extraScreenshots || []];
     const timeline = buildTimeline(events, { baseUrl: pageUrl });
@@ -2261,7 +2459,7 @@ var TraceBugHome = (() => {
       title,
       summary: "",
       steps,
-      environment,
+      environment: { ...environment, url: redactUrl(environment.url || ""), ...environment.startUrl ? { startUrl: redactUrl(environment.startUrl) } : {} },
       consoleErrors,
       consoleLogs,
       networkErrors,
@@ -7242,11 +7440,12 @@ ${entry.summary}${files}`;
       recordedBug: (_g = (_f = test.failure) == null ? void 0 : _f.display) != null ? _g : null,
       steps: test.steps.map((s, i) => ({ n: i + 1, label: s.label, kind: s.kind, status: st[i] })),
       consoleErrors: run.consoleErrors || [],
-      failedRequests: run.failedRequests || []
+      failedRequests: run.failedRequests || [],
+      checks: test.steps.filter((s) => s.kind === "assert").length
     };
   }
   function runHeadlineText(b) {
-    if (b.result === "passed") return "Passed";
+    if (b.result === "passed") return b.checks === 0 ? "Passed (no checks)" : "Passed";
     if (b.result === "failed") return b.failedStepNumber ? `Failed at step ${b.failedStepNumber}: ${b.failedStepLabel}` : "Failed";
     return b.result === "stopped" ? "Stopped" : "Couldn't finish";
   }
@@ -7265,7 +7464,7 @@ ${entry.summary}${files}`;
     const ext = ((_a = /^data:image\/(webp|png|jpeg)/.exec(run.screenshot || "")) == null ? void 0 : _a[1]) || "webp";
     return {
       meta: {
-        title: `Saved test ${run.result === "passed" ? "passed" : "failed"}: ${test.name}`,
+        title: `Saved test ${run.result === "passed" ? b.checks ? "passed" : "passed (no checks)" : "failed"}: ${test.name}`,
         severity: run.result === "passed" ? "info" : "major",
         summary: head,
         rootCause: [b.message, b.expected || b.actual ? `Expected ${(_b = b.expected) != null ? _b : "\u2014"}, got ${(_c = b.actual) != null ? _c : "\u2014"}.` : ""].filter(Boolean).join(" "),
@@ -7685,6 +7884,58 @@ ${shot}
     });
     return slot;
   }
+  function linkedTestsSection(ticketId, origin) {
+    const list = h("ul", { class: "linked-list", "data-home": "linked-tests" });
+    const note = h("p", { class: "muted", "data-home": "linked-tests-note" });
+    const pick = h("select", { "data-home": "link-test-pick", "aria-label": "Saved test to link" });
+    const linkBtn = iconButton(icon("plus"), "Link test", { class: "secondary", "data-action": "link-test" });
+    const row = h("div", { class: "add-step-row", "data-home": "link-test-row" }, pick, linkBtn);
+    const sec = section("Tests", list, note, row);
+    sec.setAttribute("data-home", "ticket-tests");
+    const setLinks = async (testId, link) => {
+      const got = await send("tb:tests:get", { id: testId });
+      if (!got.ok) {
+        announce(got.error || "Couldn't read the test.");
+        return;
+      }
+      const ids = (got.test.ticketIds || []).filter((x) => x !== ticketId);
+      if (link) ids.push(ticketId);
+      const r = await send("tb:tests:save", { test: { ...got.test, ticketIds: ids } });
+      announce(r.ok ? link ? "Test linked" : "Test unlinked" : r.error || "Couldn't save the link.");
+      await load();
+    };
+    const load = async () => {
+      const res = await send("tb:tests:list", { origin });
+      const tests = res.ok ? res.tests || [] : [];
+      const linked = tests.filter((t) => t.fromSessionId === ticketId || (t.ticketIds || []).includes(ticketId));
+      list.textContent = "";
+      for (const t of linked) {
+        const byLink = (t.ticketIds || []).includes(ticketId);
+        const unlink = byLink ? iconButton(icon("close", 14), `Unlink ${t.name}`, { class: "secondary small icon-only-sm", "data-action": "unlink-test", title: "Unlink this test" }, false) : null;
+        unlink == null ? void 0 : unlink.addEventListener("click", () => {
+          void setLinks(t.id, false);
+        });
+        list.appendChild(h(
+          "li",
+          { "data-test-id": t.id },
+          h("a", { href: testHash(t.id), text: t.name }),
+          h("span", { class: "muted", text: t.fromSessionId === ticketId ? " \xB7 saved from this capture" : " \xB7 linked" }),
+          unlink
+        ));
+      }
+      note.textContent = linked.length ? "" : "No tests yet. Save this capture as a test, or link a test you already have.";
+      note.hidden = !!linked.length;
+      const others = tests.filter((t) => !linked.includes(t));
+      pick.textContent = "";
+      others.forEach((t) => pick.appendChild(h("option", { value: t.id, text: t.name })));
+      row.hidden = !others.length;
+    };
+    linkBtn.addEventListener("click", () => {
+      if (pick.value) void setLinks(pick.value, true);
+    });
+    void load();
+    return sec;
+  }
   function recordPanel() {
     const button = iconButton(icon("record"), "Record a test", { "data-action": "record-test" });
     const panel = h("div", { class: "record-panel", "data-home": "record-panel" });
@@ -7756,7 +8007,7 @@ ${shot}
     const r = t.lastRun;
     if (!r) return "Not run yet";
     const when = formatWhen(r.startedAt, Date.now());
-    if (r.result === "passed") return `Passed \xB7 ${when}`;
+    if (r.result === "passed") return `${t.steps.some((s) => s.kind === "assert") ? "Passed" : "Passed (no checks)"} \xB7 ${when}`;
     if (r.result === "failed") return `Failed${typeof r.failedStep === "number" ? ` at step ${r.failedStep + 1}` : ""} \xB7 ${when}`;
     return `${r.result === "stopped" ? "Stopped" : "Couldn't finish"} \xB7 ${when}`;
   }
@@ -7987,6 +8238,21 @@ ${shot}
         h("p", { text: saved.failure.display }),
         h("p", { class: "muted", text: "The exported test also fails while this still happens." })
       ));
+    }
+    if (saved.ticketIds && saved.ticketIds.length) {
+      const ul = h("ul", { class: "linked-list", "data-home": "test-linked-tickets" });
+      const linkedSec = section("Linked tickets", ul);
+      content2.appendChild(linkedSec);
+      void (async () => {
+        var _a2, _b;
+        for (const tid of saved.ticketIds || []) {
+          const got = await send("tb:tickets:get", { id: tid });
+          if (!got.ok) continue;
+          const name = ((_a2 = got.ticket) == null ? void 0 : _a2.title) || ((_b = got.meta) == null ? void 0 : _b.title) || "Untitled ticket";
+          ul.appendChild(h("li", {}, h("a", { href: captureHash(tid), text: name })));
+        }
+        if (!ul.children.length) linkedSec.remove();
+      })();
     }
     renderSteps();
     const last = saved.lastRun;
@@ -9859,6 +10125,7 @@ ${report.steps}`;
       ));
     }
     panel.appendChild(descriptionSection(d));
+    if (meta.origin) panel.appendChild(linkedTestsSection(d.id, meta.origin));
     const steps = (report == null ? void 0 : report.steps) || "";
     if (steps) panel.appendChild(section("Steps to reproduce", h("pre", { class: "steps-box", text: steps })));
     const shots = (ticket.screenshots || []).filter((s) => typeof s.dataUrl === "string" && s.dataUrl.startsWith("data:image/"));

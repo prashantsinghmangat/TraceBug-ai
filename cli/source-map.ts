@@ -25,9 +25,15 @@ const V8_FRAME = /^\s*at\s+(?:(.*?)\s+\()?((?:https?|file|webpack):\/\/[^\s)]+|[
 const FF_FRAME = /^\s*(.*?)@((?:https?|file):\/\/[^\s]+|[^\s]+?):(\d+):(\d+)\s*$/;
 
 /** Parse a browser stack trace into frames. Unparseable lines are skipped. */
+// Clip lines and cap frames before matching: FF_FRAME backtracks
+// quadratically on a long line, and a crafted report could stall the server.
+const MAX_STACK_LINES = 200;
+const MAX_FRAME_LINE = 2000;
+
 export function parseStackFrames(stack: string): StackFrame[] {
   const frames: StackFrame[] = [];
-  for (const line of String(stack || "").split("\n")) {
+  for (const raw of String(stack || "").split("\n", MAX_STACK_LINES)) {
+    const line = raw.length > MAX_FRAME_LINE ? raw.slice(0, MAX_FRAME_LINE) : raw;
     const m = V8_FRAME.exec(line) || FF_FRAME.exec(line);
     if (!m) continue;
     frames.push({

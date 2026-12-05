@@ -97,7 +97,8 @@ in this browser, from every site, with its recording. Open one for Console, Netw
   moves those tickets to **Dev done** with the agent's note ([mcp.md](mcp.md)).
 - **Report a problem** sends TraceBug feedback as a GitHub issue or an email you send yourself, with scrubbed
   diagnostics shown first.
-- **Save as test** turns the ticket into a saved test; **Tests** lists them, and **Replay** runs one again in a new
+- **Record test** (popup) records a flow and saves it as a test on Stop; **Save as test** turns a ticket into one,
+  and a ticket's **Tests** section links tests to it; **Tests** lists them, and **Replay** runs one again in a new
   tab after a fix (Chrome and Edge). Guide: [saved-tests.md](saved-tests.md).
 - **Usage** backs up and restores every ticket; **Connections** manages trackers and the coding-agent setup lines.
 

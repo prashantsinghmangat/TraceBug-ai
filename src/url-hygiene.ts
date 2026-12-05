@@ -23,9 +23,74 @@ import { isCustomSensitiveKey } from "./sanitize/custom-redaction";
 const SENSITIVE_PARAM_RE =
   /token|key|secret|auth|password|passwd|pwd|credential|session|sid|csrf|sig|signature/i;
 
+// Whole-name matches: words too short or too common to match as substrings
+// (`code` would hit `country_code`, `mail` would hit `mailbox_count`). OAuth
+// codes, one-time codes, nonces, emails and phone numbers in links (audit PRIV-5).
+const SENSITIVE_PARAM_EXACT_RE =
+  /^(?:code|auth_?code|jwt|otp|nonce|pin|ssn|ticket|e-?mail|email_?address|user_?email|phone|phone_?number|mobile|msisdn|tel)$/i;
+
 /** True when a query-param name looks sensitive and its value must be masked. */
 export function isSensitiveParamName(name: string | undefined): boolean {
-  return !!name && SENSITIVE_PARAM_RE.test(name);
+  if (!name) return false;
+  let n = name;
+  try { n = decodeURIComponent(name); } catch { /* keep raw */ }
+  return SENSITIVE_PARAM_RE.test(n) || SENSITIVE_PARAM_EXACT_RE.test(n.trim());
+}
+
+// ── Secrets inside the URL path (audit PRIV-6) ────────────────────────────
+// Reset links, magic links, invites and share links carry the secret IN the
+// path: /reset-password/Q2hhbmdlTWUxMjM0NTY3ODkw. Three rules, all leaving
+// ordinary ids alone (numbers, UUIDs, hex hashes, slugs, file names):
+//  - a JWT segment;
+//  - an opaque segment (letters and digits, 16+ chars) right after a word
+//    that announces a secret (reset, verify, invite, magic, token, share…);
+//  - any 32+ char base64url segment mixing upper case, lower case and digits:
+//    random tokens look like that, ids and hashes don't.
+const PATH_SECRET_WORDS = new Set([
+  "reset", "reset-password", "password-reset", "reset_password", "resetpassword", "forgot-password",
+  "verify", "verify-email", "verification", "confirm", "confirm-email", "confirmation", "activate",
+  "activation", "invite", "invites", "invitation", "accept-invite", "magic", "magic-link", "magiclink",
+  "login-link", "token", "tokens", "unsubscribe", "share", "shared", "s", "download-token", "otp", "auth-link",
+]);
+const JWT_SEGMENT_RE = /^eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}$/;
+const OPAQUE_RE = /^[A-Za-z0-9_~-]{16,}$/;
+const LONG_TOKEN_RE = /^[A-Za-z0-9_-]{32,}$/;
+
+function looksLikeSecretSegment(seg: string, prev: string): boolean {
+  if (JWT_SEGMENT_RE.test(seg)) return true;
+  if (seg.includes(".")) return false; // file names, versions
+  const mixed = /\d/.test(seg) && /[A-Za-z]/.test(seg);
+  if (PATH_SECRET_WORDS.has(prev.toLowerCase()) && OPAQUE_RE.test(seg) && mixed) return true;
+  return LONG_TOKEN_RE.test(seg) && /[a-z]/.test(seg) && /[A-Z]/.test(seg) && /\d/.test(seg);
+}
+
+/** Mask token-like path segments. Takes a path (or anything before ? and #). */
+export function redactPathTokens(path: string): string {
+  if (!path || path.length < 17) return path;
+  const parts = path.split("/");
+  let changed = false;
+  for (let i = 0; i < parts.length; i++) {
+    let seg = parts[i];
+    try { seg = decodeURIComponent(seg); } catch { /* keep raw */ }
+    if (seg && looksLikeSecretSegment(seg, i > 0 ? parts[i - 1] : "")) { parts[i] = "[REDACTED]"; changed = true; }
+  }
+  return changed ? parts.join("/") : path;
+}
+
+/** `scheme://user:pass@host` → `scheme://[REDACTED]@host`, then path tokens. */
+function redactUrlHead(head: string): string {
+  const m = head.match(/^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i);
+  if (!m) return redactPathTokens(head);
+  let host = m[2];
+  const at = host.lastIndexOf("@");
+  if (at !== -1) host = "[REDACTED]@" + host.slice(at + 1);
+  return m[1] + host + redactPathTokens(m[3]);
+}
+
+/** The page's location in a browser; undefined in Node (MCP, reporters).
+ *  Read through globalThis so this module needs no DOM types. */
+function pageLocation(): { hostname: string; origin: string } | undefined {
+  return (globalThis as { location?: { hostname: string; origin: string } }).location;
 }
 
 // `name=value` pairs after `?`, `&` or `#` — the query, an OAuth-style
@@ -46,8 +111,14 @@ export function redactUrl(url: string): string {
   if (!url) return url;
   try {
     const start = url.search(/[?#]/);
-    if (start === -1) return url;
-    return url.slice(0, start) + url.slice(start).replace(URL_PARAM_RE, (m, sep: string, key: string) =>
+    if (start === -1) return redactUrlHead(url);
+    let rest = url.slice(start);
+    // A hash route carries a path of its own: #/reset/<token>?x=1.
+    if (rest.startsWith("#/")) {
+      const q = rest.indexOf("?");
+      rest = "#" + redactPathTokens(q === -1 ? rest.slice(1) : rest.slice(1, q)) + (q === -1 ? "" : rest.slice(q));
+    }
+    return redactUrlHead(url.slice(0, start)) + rest.replace(URL_PARAM_RE, (m, sep: string, key: string) =>
       isSensitiveParamName(key) || isCustomSensitiveKey(key) ? `${sep}${key}=[REDACTED]` : m);
   } catch {
     return url;
@@ -165,7 +236,7 @@ export function isNoiseRequest(url: string | undefined): boolean {
     // Beacon-shaped paths only count off the current page's origin (when we
     // can know it — in Node/MCP contexts absolute URLs get the full check).
     const pageHost =
-      typeof window !== "undefined" ? window.location.hostname.toLowerCase() : null;
+      pageLocation()?.hostname.toLowerCase() ?? null;
     if (pageHost && host === pageHost) return false;
     return NOISE_PATH_RE.test(u.pathname);
   } catch {
@@ -194,7 +265,7 @@ export function shortDisplayPath(url: string | undefined, base?: string): string
   let pathname: string;
   try {
     const origin =
-      base || (typeof window !== "undefined" ? window.location.origin : "http://relative.local");
+      base || pageLocation()?.origin || "http://relative.local";
     pathname = new URL(url, origin).pathname || url;
   } catch {
     pathname = url;

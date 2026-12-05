@@ -139,6 +139,12 @@
     };
     var from = str(t.fromSessionId, MAX_ID_LEN);
     if (from) out.fromSessionId = from;
+    // Tickets the tester linked this test to in Home (ticket ids, not the capture it came from).
+    if (Array.isArray(t.ticketIds)) {
+      var ids = [];
+      t.ticketIds.forEach(function (x) { var v = str(x, MAX_ID_LEN); if (v && ids.indexOf(v) < 0 && ids.length < MAX_LIST) ids.push(v); });
+      out.ticketIds = ids;
+    }
     // The bug the recording caught: a replay fails if it happens again.
     var f = t.failure;
     if (f && typeof f === "object" && (f.kind === "network" || f.kind === "console")) {
@@ -189,12 +195,17 @@
     function checkScope(scope) { return scope === null || isOrigin(scope); }
     function inScope(t, scope) { return !!t && (scope === null || t.origin === scope); }
 
-    async function saveTest(origin, test) {
+    // opts.links: the caller (Home) may set ticketIds. Anyone else keeps the stored links as they are.
+    async function saveTest(origin, test, opts) {
       if (!isOrigin(origin)) return fail("bad_origin", "This page can't save tests.");
       var c = cleanTest(test, origin);
       if (!c.ok) return c;
       var existing = await backend.getTest(c.test.id);
       if (existing && existing.origin !== origin) return fail("conflict", "A test with this id belongs to another site.");
+      if (!(opts && opts.links)) {
+        delete c.test.ticketIds;
+        if (existing && Array.isArray(existing.ticketIds) && existing.ticketIds.length) c.test.ticketIds = existing.ticketIds.slice();
+      }
       var at = clock();
       var row = Object.assign({}, c.test, {
         createdAt: existing ? existing.createdAt : at,

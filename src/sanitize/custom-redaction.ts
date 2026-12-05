@@ -10,7 +10,17 @@
 // types so every sanitizer (collectors, storage-capture, cloud-upload) can
 // depend on it without cycles.
 
-import type { RedactRules } from "../types";
+/** User-declared redaction (TraceBugConfig.redact, src/types.ts). Enforced by
+ *  this module at capture time. */
+export interface RedactRules {
+  /** Sensitive field names, matched case-insensitively as substrings against
+   *  form/input names, storage keys, URL query params, and JSON/urlencoded
+   *  keys inside captured text ("email" also covers "customer_email"). */
+  fields?: string[];
+  /** Custom regexes (string or RegExp) masked wherever they appear in
+   *  captured text. Strings compile case-insensitive; invalid ones are skipped. */
+  patterns?: (string | RegExp)[];
+}
 
 const REDACTED = "[REDACTED]";
 

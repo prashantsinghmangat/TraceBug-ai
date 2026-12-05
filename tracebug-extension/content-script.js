@@ -492,9 +492,11 @@ const REC_RPC_TYPES = new Set([
 // is for extension pages and is not relayable from here.
 // tb:audits:record (Phase 5): an audit's summary for Home's Site Audits log,
 // tagged with this page's origin by the worker; a page can only add to it.
+// tb:tests:list: the ticket finds the test saved from its capture ("Open test in
+// Home"); the worker lists only this page's site's tests.
 const TICKET_RPC_TYPES = new Set([
   "tb:tickets:save", "tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage",
-  "tb:audits:record", "tb:tickets:video-put", "tb:tests:save",
+  "tb:audits:record", "tb:tickets:video-put", "tb:tests:save", "tb:tests:list",
 ]);
 
 function relayTicketRequest(id, type, data) {
@@ -1411,6 +1413,7 @@ if (isExtAlive()) {
           blurFirst: !!message.blurFirst,
           delaySec: message.delaySec || 0,
           surfaceMode: message.surfaceMode || undefined,
+          asTest: !!message.asTest,
         });
         sendResponse({ ok: true });
         break;

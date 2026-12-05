@@ -283,7 +283,10 @@
       // calls getUserMedia({audio: true}) when withMic is truthy.
       case "record":
         var wantsVideo = !!(e.detail && e.detail.video);
-        if (window.__TraceBugExtension.prepareRecording) {
+        // Record a test: events only, and Stop saves the steps as a test.
+        if (e.detail && e.detail.asTest && window.__TraceBugExtension.startEventsCapture) {
+          window.__TraceBugExtension.startEventsCapture({ asTest: true });
+        } else if (window.__TraceBugExtension.prepareRecording) {
           // Pre-capture flow: optional blur-first pass + countdown, then go.
           window.__TraceBugExtension.prepareRecording({
             video: wantsVideo,

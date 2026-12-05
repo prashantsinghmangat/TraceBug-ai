@@ -27,8 +27,9 @@ import { dedupeNetworkRows } from "./network-dedupe";
 import { isFailedRequest } from "./request-status";
 import { summarizeEvidence } from "./evidence-summary";
 import { getNetworkFailures } from "./collectors";
+import { sanitizeLogText } from "./sanitize/cloud-upload";
 import { buildActionChips } from "./action-chips";
-import { isNoiseRequest, isBrowserFavicon, shortDisplayPath } from "./url-hygiene";
+import { isNoiseRequest, isBrowserFavicon, shortDisplayPath, redactPathTokens, redactUrl } from "./url-hygiene";
 import { getElementAnnotations } from "./annotation-store";
 import { getStashedDomReplay } from "./rrweb-recorder";
 import { runReportPlugins } from "./plugin-system";
@@ -141,6 +142,18 @@ export function extractConsoleMessage(data: TraceBugEvent["data"] | undefined, f
   return str(err) || str(d.message) || fallback;
 }
 
+function scrubEventUrls(e: TraceBugEvent): TraceBugEvent {
+  const page = typeof e.page === "string" ? redactPathTokens(e.page) : e.page;
+  const d = e.data as Record<string, any> | undefined;
+  let data = e.data;
+  if (d && e.type === "route_change") {
+    data = { ...d, from: typeof d.from === "string" ? redactUrl(d.from) : d.from, to: typeof d.to === "string" ? redactUrl(d.to) : d.to };
+  } else if (d?.request && typeof d.request.url === "string") {
+    data = { ...d, request: { ...d.request, url: redactUrl(d.request.url) } };
+  }
+  return page === e.page && data === e.data ? e : { ...e, page, data };
+}
+
 export function buildReport(
   session: StoredSession,
   extraScreenshots?: ScreenshotData[]
@@ -160,7 +173,12 @@ export function buildReport(
     ..._ssForAnchor.map((s) => s.timestamp),
     0,
   );
-  const events = trimStaleEvents(session.events, captureTs);
+  // Paths and URLs the events keep go through the URL rule once more (audit
+  // PRIV-5/6): a reset or magic-link token in the path, or a session stored by
+  // an older version. Every ticket, export, timeline and generated Playwright
+  // test reads these events. Copies only; the stored session is untouched (a
+  // saved test still needs the real path to replay).
+  const events = trimStaleEvents(session.events, captureTs).map(scrubEventUrls);
 
   // The page the bug happened on, not the one the capture started on: a bug
   // two navigations in was reported under the landing page's URL. The page of
@@ -194,9 +212,12 @@ export function buildReport(
   const seenErrors = new Set<string>();
   const consoleErrors = events
     .filter(e => ["error", "unhandled_rejection", "console_error"].includes(e.type))
+    // Second pass (audit PRIV-4): capture already scrubs, but a session saved
+    // by an older version, or text from a path that missed it, is cleaned
+    // here — every ticket, export, issue body and AI prompt reads this report.
     .map(e => ({
-      message: extractConsoleMessage(e.data, "Runtime error"),
-      stack: e.data.error?.stack,
+      message: sanitizeLogText(extractConsoleMessage(e.data, "Runtime error")),
+      stack: e.data.error?.stack ? sanitizeLogText(e.data.error.stack) : e.data.error?.stack,
       timestamp: e.timestamp,
     }))
     .filter(e => {
@@ -227,8 +248,8 @@ export function buildReport(
       const level = levelMap[e.type];
       return {
         level,
-        message: extractConsoleMessage(e.data, levelFallback[level]),
-        stack: e.data.error?.stack,
+        message: sanitizeLogText(extractConsoleMessage(e.data, levelFallback[level])),
+        stack: e.data.error?.stack ? sanitizeLogText(e.data.error.stack) : e.data.error?.stack,
         timestamp: e.timestamp,
       };
     });
@@ -306,6 +327,11 @@ export function buildReport(
     }
   }
 
+  // Response snippets: same second pass as console text.
+  for (const r of networkRequests) {
+    if (typeof r.response === "string" && r.response) r.response = sanitizeLogText(r.response);
+  }
+
   // Failure-only subset used by GitHub/Jira/markdown exports + root-cause logic.
   // The browser's own /favicon.ico request is not the app's: its 404 stays in
   // the Network tab but is never counted as one of the report's failures.
@@ -354,7 +380,7 @@ export function buildReport(
     title,
     summary: "",
     steps,
-    environment,
+    environment: { ...environment, url: redactUrl(environment.url || ""), ...(environment.startUrl ? { startUrl: redactUrl(environment.startUrl) } : {}) },
     consoleErrors,
     consoleLogs,
     networkErrors,

@@ -130,6 +130,277 @@ var TraceBugReplay = (() => {
     return null;
   }
 
+  // src/sanitize/custom-redaction.ts
+  var REDACTED = "[REDACTED]";
+  var _fieldRe = null;
+  var _fieldTextRes = [];
+  var _patterns = [];
+  var _patternsCombined = null;
+  function isCustomSensitiveKey(key) {
+    if (!key || !_fieldRe) return false;
+    return _fieldRe.test(key);
+  }
+  function applyCustomRedaction(s) {
+    if (!s || _fieldTextRes.length === 0 && _patterns.length === 0) return s;
+    let out = s;
+    for (const { re, replace } of _fieldTextRes) out = out.replace(re, replace);
+    if (_patternsCombined) out = out.replace(_patternsCombined, REDACTED);
+    else for (const re of _patterns) out = out.replace(re, REDACTED);
+    return out;
+  }
+
+  // src/url-hygiene.ts
+  var SENSITIVE_PARAM_RE = /token|key|secret|auth|password|passwd|pwd|credential|session|sid|csrf|sig|signature/i;
+  var SENSITIVE_PARAM_EXACT_RE = /^(?:code|auth_?code|jwt|otp|nonce|pin|ssn|ticket|e-?mail|email_?address|user_?email|phone|phone_?number|mobile|msisdn|tel)$/i;
+  function isSensitiveParamName(name) {
+    if (!name) return false;
+    let n = name;
+    try {
+      n = decodeURIComponent(name);
+    } catch (e) {
+    }
+    return SENSITIVE_PARAM_RE.test(n) || SENSITIVE_PARAM_EXACT_RE.test(n.trim());
+  }
+  var PATH_SECRET_WORDS = /* @__PURE__ */ new Set([
+    "reset",
+    "reset-password",
+    "password-reset",
+    "reset_password",
+    "resetpassword",
+    "forgot-password",
+    "verify",
+    "verify-email",
+    "verification",
+    "confirm",
+    "confirm-email",
+    "confirmation",
+    "activate",
+    "activation",
+    "invite",
+    "invites",
+    "invitation",
+    "accept-invite",
+    "magic",
+    "magic-link",
+    "magiclink",
+    "login-link",
+    "token",
+    "tokens",
+    "unsubscribe",
+    "share",
+    "shared",
+    "s",
+    "download-token",
+    "otp",
+    "auth-link"
+  ]);
+  var JWT_SEGMENT_RE = /^eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}$/;
+  var OPAQUE_RE = /^[A-Za-z0-9_~-]{16,}$/;
+  var LONG_TOKEN_RE = /^[A-Za-z0-9_-]{32,}$/;
+  function looksLikeSecretSegment(seg, prev) {
+    if (JWT_SEGMENT_RE.test(seg)) return true;
+    if (seg.includes(".")) return false;
+    const mixed = /\d/.test(seg) && /[A-Za-z]/.test(seg);
+    if (PATH_SECRET_WORDS.has(prev.toLowerCase()) && OPAQUE_RE.test(seg) && mixed) return true;
+    return LONG_TOKEN_RE.test(seg) && /[a-z]/.test(seg) && /[A-Z]/.test(seg) && /\d/.test(seg);
+  }
+  function redactPathTokens(path) {
+    if (!path || path.length < 17) return path;
+    const parts = path.split("/");
+    let changed = false;
+    for (let i = 0; i < parts.length; i++) {
+      let seg = parts[i];
+      try {
+        seg = decodeURIComponent(seg);
+      } catch (e) {
+      }
+      if (seg && looksLikeSecretSegment(seg, i > 0 ? parts[i - 1] : "")) {
+        parts[i] = "[REDACTED]";
+        changed = true;
+      }
+    }
+    return changed ? parts.join("/") : path;
+  }
+  function redactUrlHead(head) {
+    const m = head.match(/^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i);
+    if (!m) return redactPathTokens(head);
+    let host = m[2];
+    const at = host.lastIndexOf("@");
+    if (at !== -1) host = "[REDACTED]@" + host.slice(at + 1);
+    return m[1] + host + redactPathTokens(m[3]);
+  }
+  var URL_PARAM_RE = /([?&#])([^=&#?]+)=([^&#]*)/g;
+  function redactUrl(url) {
+    if (!url) return url;
+    try {
+      const start = url.search(/[?#]/);
+      if (start === -1) return redactUrlHead(url);
+      let rest = url.slice(start);
+      if (rest.startsWith("#/")) {
+        const q = rest.indexOf("?");
+        rest = "#" + redactPathTokens(q === -1 ? rest.slice(1) : rest.slice(1, q)) + (q === -1 ? "" : rest.slice(q));
+      }
+      return redactUrlHead(url.slice(0, start)) + rest.replace(URL_PARAM_RE, (m, sep, key) => isSensitiveParamName(key) || isCustomSensitiveKey(key) ? `${sep}${key}=[REDACTED]` : m);
+    } catch (e) {
+      return url;
+    }
+  }
+  var URL_IN_TEXT_RE = /\b(?:https?|wss?):\/\/[^\s"'`<>()[\]{}]+/g;
+  var LINE_COL_RE = /(:\d+){1,2}$/;
+  function redactUrlsInText(s) {
+    if (!s || s.indexOf("://") === -1) return s;
+    try {
+      return s.replace(URL_IN_TEXT_RE, (m) => {
+        var _a;
+        const tail = ((_a = m.match(LINE_COL_RE)) == null ? void 0 : _a[0]) || "";
+        return redactUrl(m.slice(0, m.length - tail.length)) + tail;
+      });
+    } catch (e) {
+      return s;
+    }
+  }
+
+  // src/sanitize/pii.ts
+  var REDACTED2 = "[REDACTED]";
+  var PII_FIELD = /^(?:.*[_-])?(?:e-?mail(?:_?address)?|phone(?:_?number)?|mobile|tel|telephone|first_?name|last_?name|full_?name|given_?name|family_?name|middle_?name|surname|display_?name|user_?name|birth_?date|date_?of_?birth|dob|ssn|national_?id|passport|address(?:_?line\d?)?|street|post_?code|postal_?code|zip(?:_?code)?)$/i;
+  var EMAIL_RE = /[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}\b/g;
+  function maskEmail(email) {
+    const at = email.indexOf("@");
+    const user = email.slice(0, at);
+    const domain = email.slice(at + 1);
+    const dot = domain.lastIndexOf(".");
+    return `${user.charAt(0)}***@${domain.charAt(0)}***${dot > 0 ? domain.slice(dot) : ""}`;
+  }
+  function maskEmails(s) {
+    return s.replace(EMAIL_RE, maskEmail);
+  }
+  var SECRET_KEY_RE = /passw(?:or)?d|(?:^|[_-])(?:pwd|pass|pin|otp|sid|pan|ssn)$|secret|token|api[-_]?key|apikey|access[-_]?key|private[-_]?key|authorization|cookie|session[-_]?id|credential|one[-_]?time|cvv|cvc|card[-_]?number|security[-_]?code/i;
+  var NUMERIC_SECRET_KEY_RE = /otp|pin|cvv|cvc|code|ssn|card|passw/i;
+  var QUOTED_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)(["'])((?:\\.|(?!\4)[^\\\n]){1,4000}?)\4/g;
+  var NUMERIC_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)(\d{3,})/g;
+  var BARE_KEY_QUOTED_RE = /\b([A-Za-z_$][A-Za-z0-9_$-]{1,63})(\s*:\s*)(["'])((?:\\.|(?!\3)[^\\\n]){1,4000}?)\3/g;
+  var EQ_PAIR_RE = /\b([A-Za-z_][A-Za-z0-9_.-]{1,63})=([^\s&;,"'}\]]{3,})/g;
+  var COLON_TOKEN_RE = /\b([A-Za-z_][A-Za-z0-9_-]{1,63}):[ \t]*(?=[^\s,;"'}\]]*[0-9])(?=[^\s,;"'}\]]*[A-Za-z])([^\s,;"'}\]]{8,})/g;
+  var AUTH_HEADER_RE = /\b((?:proxy-)?authorization)(["']?\s*[:=]\s*["']?)(?:(?:Basic|Bearer|Digest|Token|ApiKey|Negotiate|NTLM|AWS4-HMAC-SHA256)\s+)?[^\s"',;]+(?:\s*,\s*[A-Za-z]+=[^\s"',;]+)*/gi;
+  var COOKIE_HEADER_RE = /\b((?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\n"']+/gi;
+  var COLON_CODE_RE = /\b(cvv2?|cvc2?|csc|otp|pin|security[_ -]?code|one[_ -]?time[_ -]?(?:code|password)|verification[_ -]?code|auth[_ -]?code)(\s*:\s*)\d{3,8}\b/gi;
+  var ESCAPED_PAIR_RE = /\\"([A-Za-z0-9_.$-]{1,64})\\"(\s*:\s*)\\"((?:(?!\\").){1,4000}?)\\"/g;
+  var ARRAY_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)\[[^\]]{0,4000}\]/g;
+  var UNTERMINATED_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)(["'])[^"'\n]*$/g;
+  var PHONE_CANDIDATE_RE = /(?<![\w.+-])(\+?\(?\d[\d ().-]{7,22}\d)(?![\w-]|\.\d)/g;
+  var IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+  var ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}/;
+  function maskPhones(s) {
+    if (!s) return s;
+    return s.replace(PHONE_CANDIDATE_RE, (m) => {
+      const digits = m.replace(/\D/g, "");
+      if (digits.length < 10 || digits.length > 15) return m;
+      if (IPV4_RE.test(m) || ISO_DATE_RE.test(m)) return m;
+      if (!/^\+|[()]|\d[.-]\d/.test(m)) return m;
+      return REDACTED2;
+    });
+  }
+  function luhnOk(digits) {
+    let sum = 0;
+    for (let i = 0; i < digits.length; i++) {
+      let d = digits.charCodeAt(digits.length - 1 - i) - 48;
+      if (i % 2 === 1) {
+        d *= 2;
+        if (d > 9) d -= 9;
+      }
+      sum += d;
+    }
+    return sum % 10 === 0;
+  }
+  var CARD_CANDIDATE_RE = /(?<!\d)[2-6]\d(?:[ -]?\d){11,17}(?!\d)/g;
+  function maskCardNumbers(s) {
+    if (!s) return s;
+    return s.replace(CARD_CANDIDATE_RE, (m) => {
+      const digits = m.replace(/\D/g, "");
+      if (digits.length < 13 || digits.length > 19 || !luhnOk(digits)) return m;
+      if (digits === m && digits.length !== 15 && digits.length !== 16) return m;
+      return REDACTED2;
+    });
+  }
+  var XML_PAIR_RE = /(<(?:[A-Za-z][\w.-]*:)?([A-Za-z][\w.-]{0,40})(?:\s[^<>]{0,200})?>)([^<]{1,2000})(<\/(?:[A-Za-z][\w.-]*:)?\2>)/g;
+  function scrubKeyValues(s, extraSecretKey = () => false) {
+    if (!s) return s;
+    const secret = (k) => SECRET_KEY_RE.test(k) || extraSecretKey(k);
+    let out = s.replace(AUTH_HEADER_RE, (_m, name, sep) => `${name}${sep}${REDACTED2}`);
+    out = out.replace(COOKIE_HEADER_RE, (_m, name, sep) => `${name}${sep}${REDACTED2}`);
+    out = out.replace(ESCAPED_PAIR_RE, (m, k, sep) => secret(k) || PII_FIELD.test(k) ? `\\"${k}\\"${sep}\\"${REDACTED2}\\"` : m);
+    out = out.replace(ARRAY_PAIR_RE, (m, q, k, sep) => secret(k) ? `${q}${k}${q}${sep}["${REDACTED2}"]` : m);
+    out = out.replace(UNTERMINATED_PAIR_RE, (m, q, k, sep, vq) => secret(k) || PII_FIELD.test(k) ? `${q}${k}${q}${sep}${vq}${REDACTED2}` : m);
+    out = out.replace(QUOTED_PAIR_RE, (m, q, k, sep, vq, v) => (secret(k) || PII_FIELD.test(k)) && v !== REDACTED2 ? `${q}${k}${q}${sep}${vq}${REDACTED2}${vq}` : m);
+    out = out.replace(NUMERIC_PAIR_RE, (m, q, k, sep) => secret(k) && NUMERIC_SECRET_KEY_RE.test(k) ? `${q}${k}${q}${sep}"${REDACTED2}"` : m);
+    out = out.replace(BARE_KEY_QUOTED_RE, (m, k, sep, vq, v) => (secret(k) || PII_FIELD.test(k)) && v !== REDACTED2 ? `${k}${sep}${vq}${REDACTED2}${vq}` : m);
+    out = out.replace(EQ_PAIR_RE, (m, k, v) => secret(k) && !v.includes("REDACTED") ? `${k}=${REDACTED2}` : m);
+    out = out.replace(COLON_TOKEN_RE, (m, k) => secret(k) ? `${k}: ${REDACTED2}` : m);
+    out = out.replace(XML_PAIR_RE, (m, open, k, _v, close) => secret(k) || PII_FIELD.test(k) ? `${open}${REDACTED2}${close}` : m);
+    out = out.replace(COLON_CODE_RE, (_m, k, sep) => `${k}${sep}${REDACTED2}`);
+    return out;
+  }
+
+  // src/sanitize/log-text.ts
+  var REDACTED3 = "[REDACTED]";
+  var TOKEN_PATTERNS = [
+    // Bearer <token> in headers, console output, anywhere
+    { name: "bearer", re: /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, replace: () => "Bearer " + REDACTED3 },
+    // JWT (3 base64url segments separated by dots, leading with eyJ which is `{"` in base64)
+    { name: "jwt", re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, replace: mask },
+    // OpenAI / Stripe sk_*
+    { name: "sk_prefix", re: /\bsk-[A-Za-z0-9_-]{20,}\b/g, replace: mask },
+    // Stripe secret + publishable (live/test, secret + publishable + restricted)
+    { name: "stripe", re: /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g, replace: mask },
+    // GitHub PATs (classic + fine-grained + OAuth + server tokens)
+    { name: "github_pat", re: /\bghp_[A-Za-z0-9]{30,}\b/g, replace: mask },
+    { name: "github_fine", re: /\bgithub_pat_[A-Za-z0-9_]{60,}\b/g, replace: mask },
+    { name: "github_oauth", re: /\bgho_[A-Za-z0-9]{30,}\b/g, replace: mask },
+    { name: "github_server", re: /\bghs_[A-Za-z0-9]{30,}\b/g, replace: mask },
+    // GitHub App user-to-server tokens and their refresh tokens (ADR 010)
+    { name: "github_user", re: /\bgh[ur]_[A-Za-z0-9]{30,}\b/g, replace: mask },
+    // AWS access keys (begins with AKIA, ASIA, AGPA, AIDA, etc.) + secret key (40-char base64)
+    { name: "aws_access", re: /\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA)[A-Z0-9]{16}\b/g, replace: mask },
+    { name: "aws_secret", re: /\b(?:aws.{0,20})?[A-Za-z0-9/+]{40}\b(?=.*aws|.*secret|.*key)/gi, replace: mask },
+    // Slack — broader than before (xoxa-z covers all known prefixes)
+    { name: "slack", re: /\bxox[abeprs]-[A-Za-z0-9-]{10,}\b/g, replace: mask },
+    // Google API keys
+    { name: "google_api", re: /\bAIza[A-Za-z0-9_-]{35}\b/g, replace: mask },
+    // Twilio — Account SID + Auth tokens
+    { name: "twilio_sid", re: /\b(?:AC|SK)[a-f0-9]{32}\b/g, replace: mask },
+    // SendGrid
+    { name: "sendgrid", re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, replace: mask },
+    // Mailgun
+    { name: "mailgun", re: /\bkey-[a-f0-9]{32}\b/g, replace: mask },
+    // Postmark
+    { name: "postmark", re: /\b[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\b(?=.{0,30}(postmark|server-token|api-token))/gi, replace: mask },
+    // Linear / Vercel / Cloudflare / Discord
+    { name: "linear", re: /\blin_api_[A-Za-z0-9]{40,}\b/g, replace: mask },
+    // Linear OAuth access tokens (ADR 010)
+    { name: "linear_oauth", re: /\blin_oauth_[A-Za-z0-9]{32,}\b/g, replace: mask },
+    { name: "discord_bot", re: /\b[MN][A-Za-z\d]{23}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,}\b/g, replace: mask },
+    // Generic high-entropy hex (≥32 chars). Catches webhook signing secrets,
+    // session IDs, etc. that don't carry a recognizable prefix. Conservative:
+    // only triggers when preceded by a common secret-y keyword to avoid
+    // mangling legitimate hex like git SHAs.
+    { name: "labeled_hex", re: /\b(?:secret|token|key|password|api[_-]?key|auth)["':\s=]{1,5}([a-fA-F0-9]{32,})\b/gi, replace: (s) => s.replace(/[a-fA-F0-9]{32,}/, REDACTED3) }
+  ];
+  function mask(s) {
+    if (s.length <= 12) return REDACTED3;
+    return `${s.slice(0, 4)}\u2026${REDACTED3}\u2026${s.slice(-4)}`;
+  }
+  function sanitizeText(s) {
+    if (s == null) return s;
+    let out = String(s);
+    for (const p of TOKEN_PATTERNS) out = out.replace(p.re, p.replace);
+    out = redactUrlsInText(out);
+    out = scrubKeyValues(out, isCustomSensitiveKey);
+    return applyCustomRedaction(out);
+  }
+  function sanitizeLogText(s) {
+    return maskPhones(maskCardNumbers(maskEmails(sanitizeText(s))));
+  }
+
   // src/replay/page-fns.ts
   function probe(resolve, loc, structural, at) {
     const el = resolve(loc, document, structural);
@@ -274,6 +545,16 @@ var TraceBugReplay = (() => {
   function pageCall(fn, ...args) {
     return `(${fn.toString()})(${resolveTarget.toString()}, ${args.map((a) => JSON.stringify(a === void 0 ? null : a)).join(", ")})`;
   }
+  function frameOrigin(frame) {
+    const raw = (frame == null ? void 0 : frame.url) || "";
+    try {
+      const o = new URL(raw).origin;
+      if (/^https?:/.test(o)) return o;
+    } catch (e) {
+    }
+    const so = (frame == null ? void 0 : frame.securityOrigin) || "";
+    return /^https?:\/\//.test(so) ? so : "";
+  }
   async function runTest(test, cdp, opts) {
     var _a, _b, _c, _d, _e, _f;
     const sleep = opts.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -289,8 +570,9 @@ var TraceBugReplay = (() => {
     let lastNetAt = now();
     let mainFrame = "";
     let loading = false;
+    let mainOrigin = "";
     const push = (list, s) => {
-      if (list.length < MAX_LIST && s) list.push(s.slice(0, 500));
+      if (list.length < MAX_LIST && s) list.push(sanitizeLogText(redactUrlsInText(s.slice(0, 2e3))).slice(0, 500));
     };
     const off = cdp.onEvent((method, p) => {
       var _a2, _b2, _c2, _d2, _e2, _f2;
@@ -303,7 +585,7 @@ var TraceBugReplay = (() => {
           lastNetAt = now();
           break;
         case "Network.responseReceived":
-          if (((_c2 = p.response) == null ? void 0 : _c2.status) >= 400) push(failedRequests, `${methods.get(p.requestId) || "GET"} ${p.response.url} \u2192 ${p.response.status}`);
+          if (((_c2 = p.response) == null ? void 0 : _c2.status) >= 400) push(failedRequests, `${methods.get(p.requestId) || "GET"} ${redactUrl(p.response.url || "")} \u2192 ${p.response.status}`);
           break;
         case "Network.loadingFinished":
           inflight.delete(p.requestId);
@@ -312,7 +594,7 @@ var TraceBugReplay = (() => {
         case "Network.loadingFailed":
           inflight.delete(p.requestId);
           lastNetAt = now();
-          if (!p.canceled) push(failedRequests, `${methods.get(p.requestId) || "GET"} ${urls.get(p.requestId) || ""} \u2192 ${p.errorText || "FAILED"}`);
+          if (!p.canceled) push(failedRequests, `${methods.get(p.requestId) || "GET"} ${redactUrl(urls.get(p.requestId) || "")} \u2192 ${p.errorText || "FAILED"}`);
           break;
         case "Runtime.exceptionThrown": {
           const d = p.exceptionDetails || {};
@@ -334,6 +616,7 @@ var TraceBugReplay = (() => {
           if (!((_f2 = p.frame) == null ? void 0 : _f2.parentId)) {
             mainFrame = p.frame.id;
             inflight.clear();
+            mainOrigin = frameOrigin(p.frame);
           }
           break;
         case "Page.loadEventFired":
@@ -368,7 +651,15 @@ var TraceBugReplay = (() => {
         await sleep(100);
       }
     };
+    const guardInput = async () => {
+      if (loading) await settle();
+      if (mainOrigin && mainOrigin !== test.origin) {
+        throw new StepFailure(`The page left ${test.origin}.`, test.origin, mainOrigin);
+      }
+      await checkOrigin();
+    };
     const click = async (x, y) => {
+      await guardInput();
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
@@ -422,7 +713,10 @@ var TraceBugReplay = (() => {
           const p = await waitFor(step, false);
           if (p.checked === want) return;
           if (p.hit) await click(p.x, p.y);
-          else await evaluate(pageCall(toggleBox, step.target));
+          else {
+            await guardInput();
+            await evaluate(pageCall(toggleBox, step.target));
+          }
           await settle();
           const after = await evaluate(pageCall(probe, step.target, false));
           if ((after == null ? void 0 : after.checked) !== void 0 && after.checked !== want) {
@@ -434,13 +728,18 @@ var TraceBugReplay = (() => {
           const value = step.askAtRun ? opts.values[i] : (_a2 = step.value) != null ? _a2 : "";
           if (value === void 0) throw new StepFailure("No value was given for this step.", "a value", "none");
           await waitFor(step, false);
+          await guardInput();
           const f = await evaluate(pageCall(focusField, step.target));
           if (!(f == null ? void 0 : f.ok)) throw new StepFailure("The field wasn't found on the page.", "the field is on the page", "not found");
+          await guardInput();
           if (f.hadText) {
             await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
             await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
           }
-          if (value) await cdp.send("Input.insertText", { text: value });
+          if (value) {
+            await guardInput();
+            await cdp.send("Input.insertText", { text: value });
+          }
           await settle();
           const got = await evaluate(pageCall(fieldValue, step.target));
           if (value && got === "") throw new StepFailure("The typed text didn't stay in the field.", step.askAtRun ? "(asked value)" : value, "");
@@ -450,8 +749,9 @@ var TraceBugReplay = (() => {
           const value = step.askAtRun ? opts.values[i] : (_b2 = step.value) != null ? _b2 : "";
           if (value === void 0) throw new StepFailure("No value was given for this step.", "a value", "none");
           await waitFor(step, false);
+          await guardInput();
           const r = await evaluate(pageCall(chooseOption, step.target, value));
-          if (!(r == null ? void 0 : r.ok)) throw new StepFailure("That option isn't in the list.", value, ((r == null ? void 0 : r.options) || []).join(", ") || "no options");
+          if (!(r == null ? void 0 : r.ok)) throw new StepFailure("That option isn't in the list.", step.askAtRun ? "(asked value)" : value, ((r == null ? void 0 : r.options) || []).join(", ") || "no options");
           await settle();
           return;
         }

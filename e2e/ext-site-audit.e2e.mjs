@@ -89,9 +89,10 @@ try {
   if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 15000 });
   await sleep(1200);
 
-  // No new permission: the audit rides on activeTab + scripting.
+  // No new permission: the audit rides on activeTab + scripting. `debugger` is
+  // Replay's, required in the Chrome build since 2.0.0 (ADR 013, owner-approved).
   const perms = JSON.parse(readFileSync(join(DIST, "manifest.json"), "utf8")).permissions;
-  check("manifest permissions unchanged", JSON.stringify(perms) === JSON.stringify(["activeTab", "storage", "unlimitedStorage", "scripting", "alarms", "offscreen", "tabCapture"]), short(perms));
+  check("manifest permissions unchanged", JSON.stringify(perms) === JSON.stringify(["activeTab", "storage", "unlimitedStorage", "scripting", "alarms", "offscreen", "tabCapture", "debugger"]), short(perms));
 
   // This suite runs many audits; the 3-free gate has its own suite (ext-audit-gate). Start signed in.
   await sw.evaluate(() => chrome.storage.local.set({ tb_audit_gate_v1: { audits: 0, account: { email: "e2e@example.com", userId: "e2e", verifiedAt: Date.now() } } }));

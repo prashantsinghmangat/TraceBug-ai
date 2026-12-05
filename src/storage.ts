@@ -14,6 +14,8 @@ const ACTIVE_CAPTURE_MODE_KEY = "tracebug_active_capture_mode";
 // Start time of a HUD-driven events-only capture — see
 // getEventsCaptureStartedAt() for why this is a timestamp and not a boolean.
 const EVENTS_CAPTURE_START_KEY = "tracebug_events_capture_started";
+/** Set while a "Record test" capture runs, so a page load keeps it a test recording. */
+const EVENTS_CAPTURE_AS_TEST_KEY = "tracebug_events_capture_as_test";
 // The session the toolbar's ■ track button started — see getTrackedSessionId().
 const TRACKED_SESSION_KEY = "tracebug_tracked_session";
 export type ActiveCaptureMode = "events" | "video";
@@ -96,6 +98,16 @@ export function setEventsCaptureStartedAt(ts: number): void {
 
 export function clearEventsCaptureStartedAt(): void {
   try { localStorage.removeItem(EVENTS_CAPTURE_START_KEY); } catch {}
+  try { localStorage.removeItem(EVENTS_CAPTURE_AS_TEST_KEY); } catch {}
+}
+
+/** Is the running events capture a "Record test" one (Stop saves a test)? */
+export function getEventsCaptureAsTest(): boolean {
+  try { return localStorage.getItem(EVENTS_CAPTURE_AS_TEST_KEY) === "1"; } catch { return false; }
+}
+
+export function setEventsCaptureAsTest(on: boolean): void {
+  try { if (on) localStorage.setItem(EVENTS_CAPTURE_AS_TEST_KEY, "1"); else localStorage.removeItem(EVENTS_CAPTURE_AS_TEST_KEY); } catch {}
 }
 
 /** How the active session was armed. Defaults to "events" when a session is

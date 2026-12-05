@@ -135,15 +135,10 @@ export interface TraceBugConfig {
  * User-declared redaction rules — see `TraceBugConfig.redact`.
  * Enforced by sanitize/custom-redaction.ts at capture time.
  */
-export interface RedactRules {
-  /** Sensitive field names, matched case-insensitively as substrings against
-   *  form/input names, storage keys, URL query params, and JSON/urlencoded
-   *  keys inside captured text ("email" also covers "customer_email"). */
-  fields?: string[];
-  /** Custom regexes (string or RegExp) masked wherever they appear in
-   *  captured text. Strings compile case-insensitive; invalid ones are skipped. */
-  patterns?: (string | RegExp)[];
-}
+// Defined next to the code that enforces it, so that module needs nothing
+// from here (it is shared with the Node-side MCP server and reporters).
+import type { RedactRules } from "./sanitize/custom-redaction";
+export type { RedactRules };
 
 // ── Event types ───────────────────────────────────────────────────────────
 

@@ -6,7 +6,7 @@ TraceBug ships a local [Model Context Protocol](https://modelcontextprotocol.io)
 claude mcp add -s user tracebug -- npx -y tracebug mcp
 ```
 
-No `--dir` needed: the server finds reports in your project and in your **Downloads** and **Desktop** folders, where the extension's exports land. Passing `--dir` limits it to that one folder (see [Where it looks](#where-it-looks-for-reports)).
+No `--dir` needed: the server finds reports in your project and in your **Downloads** and **Desktop** folders, where the extension's exports land. Passing `--dir` limits the *listing* to that one folder; a report you name is still looked up in Downloads and Desktop too (see [Where it looks](#where-it-looks-for-reports)).
 
 `-y` skips the install prompt but does not pin a version — npx resolves whatever's newest on the npm registry when it runs. If you want a known, audited build instead, pin it: `npx tracebug@1.12.0 mcp`, and bump the version string yourself when you choose to upgrade.
 
@@ -134,7 +134,7 @@ Reports are listed newest first. `--dir <path>` restricts the listing to that on
 | `get_repro_steps` | Plain-English reproduction steps, structured user actions (including rage-click / dead-click frustration signals), and the full session timeline. |
 | `get_screenshot` | A screenshot as real image content the agent can see. Screenshots are auto-named from the triggering action (`01_click_save.png`). |
 | `get_playwright_test` | The **generated failing test** — a runnable Playwright spec that replays the captured session and asserts the failure is gone. Red while the bug exists, green after the fix. (Exports from SDK 1.9+.) |
-| `resolve_stack` | Maps the report's minified stack frames to **original source files/lines** using `.map` files found in the current repo — run the server from the project that built the app. `searchDir` points it at a custom build-output folder. |
+| `resolve_stack` | Maps the report's minified stack frames to **original source files/lines** using `.map` files found in the current repo — run the server from the project that built the app. `searchDir` points it at a custom build-output folder inside `--dir` or the working directory. |
 | `get_fix_context` | One-call fix starter: the failing request (with response snippet), the user action that triggered it, the first error with source-map-resolved top frames, and whether a generated failing test is available. |
 | `get_audit` | The Site Audit in an audit export (`kind: "audit"` in `list_bug_reports`): which categories ran — accessibility, layout, phone width, performance, SEO, runtime — with their limitations and page metrics, the 0–100 scores (overall and per category, with the formula), the findings (id, category, rule, severity), and `needsReview`: results the automated checks couldn't decide, for a person to check (not scored). A category with `ran: false` was **not checked**; it is never a pass. |
 | `get_finding` | One audit finding in full: bounded HTML and visible-text evidence, metrics, the WCAG criteria it maps to, a suggested fix (for contrast, the nearest passing colour), help link, the category's limitation and hints to search your codebase for. TraceBug never guesses a source file — pass `searchDir` for a literal search. |
@@ -194,9 +194,13 @@ The Inspector opens a browser UI where you can call each tool against [`demo-bug
 
 ## Privacy
 
-- The server binds to **stdio only** — it opens no network ports and makes no network requests.
-- It reads only TraceBug export files: from your project directory and your Downloads and Desktop folders (or only from `--dir`, if you pass it).
-- What the agent sees is exactly what's in the export — which already went through TraceBug's capture-time redaction (sensitive storage keys, URL params, and token shapes are scrubbed before the report is built; see [Privacy in the README](../README.md#privacy)).
+- The server binds to **stdio only** — it opens no network ports and makes no network requests. Network paths (`\\host\share`, `//host/share`) are refused before any read, so a crafted path cannot open an SMB connection.
+- **What it reads, and from where:**
+  - TraceBug exports (`.html`/`.json` with the embedded report; anything else is ignored), only from `--dir` (or the project folder you run it in), your working directory, and your **Downloads** and **Desktop** folders. A path outside them, including through `..` or a symlink, is refused with an error that names the fix (`--dir`).
+  - `resolve_stack` and `get_fix_context` read `.map` files, and `get_finding` with `searchDir` reads source files, only under `--dir` and the working directory.
+  - Files over 200 MB, devices and pipes are never read.
+- **What it writes:** only `tracebug-fixes.json` next to the report, through `mark_fixed`. It refuses to write through a link or over a file that is not a fixes file.
+- What the agent sees is what's in the export, which already went through TraceBug's capture-time redaction (sensitive storage keys, URL params and path tokens, secrets in console and response text, token shapes; see [Privacy in the README](../README.md#privacy)). Console, network and URL text is scrubbed once more when the server returns it, so an export made by an older version is covered too.
 
 ## Troubleshooting
 

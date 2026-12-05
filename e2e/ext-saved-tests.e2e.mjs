@@ -292,7 +292,66 @@ try {
   check("…and starts recording there", recMsg.startsWith("Recording in the new tab"), recMsg);
   const capsAfter = await sw.evaluate(() => captureTabs.size).catch((e) => String(e));
   check("the worker has a new capture for that tab", capsBefore >= 0 && capsAfter === capsBefore + 1, `${capsBefore} → ${capsAfter}`);
-  if (rec) await rec.close();
+  // The recording bar says it's a test; Stop saves it without opening the ticket.
+  if (rec) {
+    await rec.waitForSelector('[data-tb-hud="label"]', { timeout: 8000 }).catch(() => {});
+    check("the bar says Recording test", ((await rec.textContent('[data-tb-hud="label"]').catch(() => "")) || "").trim() === "Recording test");
+    await rec.fill("#email", "rec@example.com");
+    await rec.click("#go");
+    await sleep(800);
+    await rec.click('[data-tb-hud="stop"]');
+    await rec.waitForSelector('[data-tracebug="toast"]', { timeout: 10000 }).catch(() => {});
+    const toastText = (await rec.textContent('[data-tracebug="toast"]').catch(() => "")) || "";
+    check("Stop saves the test and says so", /Saved as test/.test(toastText) && /Save as ticket/.test(toastText), toastText);
+    check("…without opening the ticket", !(await rec.isVisible(MODAL).catch(() => false)));
+    const recTests = await home.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tests:list", data: {} }));
+    const recorded = (recTests?.tests || []).find((t) => t.steps.some((s) => s.label === 'Click "Continue"') && t.steps.some((s) => /rec@example\.com/.test(s.label)));
+    check("the recorded test is in the store", !!recorded, JSON.stringify((recTests?.tests || []).map((t) => t.name)));
+    await rec.click('[data-tracebug="toast"] [data-tb-action="secondary"]').catch(() => {});
+    await rec.waitForSelector(MODAL, { timeout: 8000 }).catch(() => {});
+    check("Save as ticket opens the ticket for the same capture", await rec.isVisible(MODAL).catch(() => false));
+    await rec.waitForFunction((sel) => /Open test in Home/.test(document.querySelector(sel)?.textContent || ""), `${MODAL} [data-tb-test-footer]`, { timeout: 8000 }).catch(() => {});
+    const footer = (await rec.textContent(`${MODAL} [data-tb-test-footer]`).catch(() => "")) || "";
+    check("…which already knows its test", /Open test in Home/.test(footer), footer);
+
+    // Link another test to this capture's ticket in Home: save the ticket first.
+    if (recorded) {
+      const ticketId = recorded.fromSessionId;
+      await home.evaluate(async ({ id, site }) => {
+        // A saved ticket for the capture, as the ticket's Save would make (the worker's own message).
+        return chrome.runtime.sendMessage({ type: "tb:tickets:import", data: { origin: site, ticket: { sessionId: id, title: "Ticket 1121", updatedAt: Date.now(), createdAt: Date.now(), events: [] } } });
+      }, { id: ticketId, site: SITE });
+      const other = await home.evaluate((site) => chrome.runtime.sendMessage({ type: "tb:tests:save", data: { create: true, test: {
+        id: "tst_e2e_link", name: "Checkout test", origin: site, startUrl: site + "/", steps: [{ kind: "click", label: 'Click "Continue"', target: { id: "go" } }] } } }), SITE);
+      check("a second test exists to link", !!other?.ok, JSON.stringify(other).slice(0, 160));
+      await home.goto(`chrome-extension://${extId}/home.html#capture/${encodeURIComponent(ticketId)}`);
+      await home.waitForSelector('[data-home="linked-tests"] li', { timeout: 8000 }).catch(() => {});
+      const linkedNow = await home.$$eval('[data-home="linked-tests"] li', (l) => l.map((x) => x.textContent || ""));
+      check("the ticket lists the test saved from its capture", linkedNow.some((x) => /saved from this capture/.test(x)), JSON.stringify(linkedNow));
+      await home.selectOption('[data-home="link-test-pick"]', "tst_e2e_link").catch(() => {});
+      await home.click('[data-action="link-test"]').catch(() => {});
+      await home.waitForFunction(() => [...document.querySelectorAll('[data-home="linked-tests"] li')].some((li) => /Checkout test/.test(li.textContent || "")), null, { timeout: 8000 }).catch(() => {});
+      const stored2 = await home.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tests:get", data: { id: "tst_e2e_link" } }));
+      check("Link test links it to the ticket, stored on the test", (stored2?.test?.ticketIds || []).includes(ticketId), JSON.stringify(stored2?.test?.ticketIds));
+      await home.goto(`chrome-extension://${extId}/home.html#test/tst_e2e_link`);
+      await home.waitForSelector('[data-home="test-linked-tickets"] li', { timeout: 8000 }).catch(() => {});
+      check("the test page lists the linked ticket", /Ticket 1121/.test((await home.textContent('[data-home="test-linked-tickets"]').catch(() => "")) || ""));
+      await home.goto(`chrome-extension://${extId}/home.html#capture/${encodeURIComponent(ticketId)}`);
+      await home.waitForSelector('[data-action="unlink-test"]', { timeout: 8000 }).catch(() => {});
+      await home.click('[data-action="unlink-test"]').catch(() => {});
+      await home.waitForFunction(() => ![...document.querySelectorAll('[data-home="linked-tests"] li')].some((li) => /Checkout test/.test(li.textContent || "")), null, { timeout: 8000 }).catch(() => {});
+      const stored3 = await home.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tests:get", data: { id: "tst_e2e_link" } }));
+      check("Unlink removes the link", !(stored3?.test?.ticketIds || []).includes(ticketId), JSON.stringify(stored3?.test?.ticketIds));
+    }
+    await rec.close();
+  }
+
+  // The popup has a Record test card and a way to the saved tests.
+  const pop = await ctx.newPage();
+  await pop.goto(`chrome-extension://${extId}/popup.html`, { waitUntil: "load" });
+  check("the popup offers Record test", await pop.isVisible("#btnRecordTest").catch(() => false) && /Record test/.test((await pop.textContent("#btnRecordTest").catch(() => "")) || ""));
+  check("…and opens the saved tests", await pop.isVisible("#btnOpenTests").catch(() => false));
+  await pop.close();
 
   check("no page errors", pageErrors.length === 0, pageErrors.join(" | "));
 } catch (e) {

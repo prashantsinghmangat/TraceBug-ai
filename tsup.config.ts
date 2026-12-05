@@ -1,4 +1,23 @@
 import { defineConfig } from "tsup";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, sep } from "node:path";
+
+/** The published maps must not name the build machine's folders: esbuild's CJS
+ *  maps list their own bundle by absolute path (audit ART-1). Rewrite any
+ *  absolute `sources` entry relative to the map, and an absolute `file` to its
+ *  bare name. */
+function relativizeMaps(dir: string): void {
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".map")) continue;
+    const file = join(dir, name);
+    const map = JSON.parse(readFileSync(file, "utf8")) as { sources?: string[]; file?: string };
+    const absFile = !!map.file && isAbsolute(map.file);
+    if (!absFile && !map.sources?.some((s) => isAbsolute(s))) continue;
+    if (map.sources) map.sources = map.sources.map((s) => (isAbsolute(s) ? relative(dir, s).split(sep).join("/") : s));
+    if (absFile) map.file = map.file!.split(/[\\/]/).pop();
+    writeFileSync(file, JSON.stringify(map));
+  }
+}
 
 // Replace html2canvas with an empty stub in the Chrome-extension (IIFE) bundle.
 // The extension captures screenshots via chrome.tabs.captureVisibleTab (full
@@ -90,6 +109,7 @@ export default defineConfig([
     splitting: true,
     sourcemap: true,
     outDir: "dist",
+    onSuccess: async () => relativizeMaps("dist"),
   },
   // ── Playwright reporter (Node-side, subpath export ./playwright) ──────
   {

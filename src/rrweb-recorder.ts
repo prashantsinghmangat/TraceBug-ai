@@ -111,18 +111,44 @@ type SnapNode = { type?: number; id?: number; tagName?: string; attributes?: Rec
 
 let _hiddenIds = new Set<number>();
 
+// URLs in the snapshot's attributes get the same masking as every other URL in
+// a report (audit PRIV-8): a reset link's token or `?code=` in an <a href>, an
+// <img src> or a <form action> otherwise rode into the replay. Inline data is
+// not a URL to mask (and a base64 image must stay intact).
+const URL_ATTRS = ["href", "src", "action", "formaction", "poster", "data", "xlink:href"];
+const NOT_A_URL_RE = /^\s*(?:data|blob|javascript|about):/i;
+// <meta name="csrf-token" content="…"> and similar never render; drop the value.
+const SECRET_META_RE = /csrf|xsrf|token|nonce|secret|api[-_]?key|session|auth/i;
+
+function scrubUrlAttrs(attrs: Record<string, unknown>): void {
+  for (const k of URL_ATTRS) {
+    const v = attrs[k];
+    if (typeof v !== "string" || !v || NOT_A_URL_RE.test(v)) continue;
+    const r = redactUrl(v);
+    if (r !== v) attrs[k] = r;
+  }
+}
+
 function scrubNode(node: SnapNode | undefined, hidden: Set<number>): void {
   if (!node) return;
   const attrs = node.attributes;
-  if (node.type === 2 && String(node.tagName).toLowerCase() === "input" && attrs &&
-      String(attrs.type || "").toLowerCase() === "hidden") {
-    if ("value" in attrs) attrs.value = "";
-    if (typeof node.id === "number") hidden.add(node.id);
+  if (node.type === 2 && attrs) {
+    const tag = String(node.tagName).toLowerCase();
+    if (tag === "input" && String(attrs.type || "").toLowerCase() === "hidden") {
+      if ("value" in attrs) attrs.value = "";
+      if (typeof node.id === "number") hidden.add(node.id);
+    }
+    if (tag === "meta" && "content" in attrs &&
+        SECRET_META_RE.test(String(attrs.name || "") + " " + String(attrs.property || "") + " " + String(attrs["http-equiv"] || ""))) {
+      attrs.content = "";
+    }
+    scrubUrlAttrs(attrs);
   }
   for (const c of node.childNodes || []) scrubNode(c, hidden);
 }
 
-/** Strip hidden inputs' values from one rrweb event (mutates it). Exported for tests. */
+/** Strip hidden inputs' values, secret <meta> content and sensitive URL parts
+ *  of attributes from one rrweb event (mutates it). Exported for tests. */
 export function scrubHiddenInputs(event: RrwebEvent, hidden: Set<number>): void {
   try {
     const data = event.data as {
@@ -139,6 +165,7 @@ export function scrubHiddenInputs(event: RrwebEvent, hidden: Set<number>): void 
         if (!at) continue;
         if (typeof ch.id === "number" && String(at.type || "").toLowerCase() === "hidden") hidden.add(ch.id);
         if (typeof ch.id === "number" && hidden.has(ch.id) && "value" in at) at.value = "";
+        scrubUrlAttrs(at);
       }
     }
   } catch { /* best effort — never break recording */ }

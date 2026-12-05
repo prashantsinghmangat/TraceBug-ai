@@ -102,6 +102,24 @@ var TraceBugModule = (() => {
       localStorage.removeItem(EVENTS_CAPTURE_START_KEY);
     } catch (e2) {
     }
+    try {
+      localStorage.removeItem(EVENTS_CAPTURE_AS_TEST_KEY);
+    } catch (e2) {
+    }
+  }
+  function getEventsCaptureAsTest() {
+    try {
+      return localStorage.getItem(EVENTS_CAPTURE_AS_TEST_KEY) === "1";
+    } catch (e2) {
+      return false;
+    }
+  }
+  function setEventsCaptureAsTest(on2) {
+    try {
+      if (on2) localStorage.setItem(EVENTS_CAPTURE_AS_TEST_KEY, "1");
+      else localStorage.removeItem(EVENTS_CAPTURE_AS_TEST_KEY);
+    } catch (e2) {
+    }
   }
   function getActiveCaptureMode() {
     try {
@@ -477,7 +495,7 @@ var TraceBugModule = (() => {
     } catch (e2) {
     }
   }
-  var SESSIONS_KEY, ACTIVE_SESSION_KEY, ACTIVE_CAPTURE_MODE_KEY, EVENTS_CAPTURE_START_KEY, TRACKED_SESSION_KEY, WARNING_THROTTLE_MS, _lastWarnAt, STATS_KEY, QUOTA_ESTIMATE_BYTES, REFUSAL_BACKOFF_MS, _refusedUntil, _nearFullWarned, _cachedSessions, _pendingFlush, _dirty, FLUSH_INTERVAL_MS;
+  var SESSIONS_KEY, ACTIVE_SESSION_KEY, ACTIVE_CAPTURE_MODE_KEY, EVENTS_CAPTURE_START_KEY, EVENTS_CAPTURE_AS_TEST_KEY, TRACKED_SESSION_KEY, WARNING_THROTTLE_MS, _lastWarnAt, STATS_KEY, QUOTA_ESTIMATE_BYTES, REFUSAL_BACKOFF_MS, _refusedUntil, _nearFullWarned, _cachedSessions, _pendingFlush, _dirty, FLUSH_INTERVAL_MS;
   var init_storage = __esm({
     "src/storage.ts"() {
       "use strict";
@@ -485,6 +503,7 @@ var TraceBugModule = (() => {
       ACTIVE_SESSION_KEY = "tracebug_active_session";
       ACTIVE_CAPTURE_MODE_KEY = "tracebug_active_capture_mode";
       EVENTS_CAPTURE_START_KEY = "tracebug_events_capture_started";
+      EVENTS_CAPTURE_AS_TEST_KEY = "tracebug_events_capture_as_test";
       TRACKED_SESSION_KEY = "tracebug_tracked_session";
       WARNING_THROTTLE_MS = 3e4;
       _lastWarnAt = {};
@@ -612,6 +631,54 @@ var TraceBugModule = (() => {
     }
     return v2;
   }
+  function maskPhones(s2) {
+    if (!s2) return s2;
+    return s2.replace(PHONE_CANDIDATE_RE, (m) => {
+      const digits = m.replace(/\D/g, "");
+      if (digits.length < 10 || digits.length > 15) return m;
+      if (IPV4_RE.test(m) || ISO_DATE_RE.test(m)) return m;
+      if (!/^\+|[()]|\d[.-]\d/.test(m)) return m;
+      return REDACTED2;
+    });
+  }
+  function luhnOk(digits) {
+    let sum = 0;
+    for (let i2 = 0; i2 < digits.length; i2++) {
+      let d = digits.charCodeAt(digits.length - 1 - i2) - 48;
+      if (i2 % 2 === 1) {
+        d *= 2;
+        if (d > 9) d -= 9;
+      }
+      sum += d;
+    }
+    return sum % 10 === 0;
+  }
+  function maskCardNumbers(s2) {
+    if (!s2) return s2;
+    return s2.replace(CARD_CANDIDATE_RE, (m) => {
+      const digits = m.replace(/\D/g, "");
+      if (digits.length < 13 || digits.length > 19 || !luhnOk(digits)) return m;
+      if (digits === m && digits.length !== 15 && digits.length !== 16) return m;
+      return REDACTED2;
+    });
+  }
+  function scrubKeyValues(s2, extraSecretKey = () => false) {
+    if (!s2) return s2;
+    const secret = (k) => SECRET_KEY_RE.test(k) || extraSecretKey(k);
+    let out = s2.replace(AUTH_HEADER_RE, (_m, name, sep) => `${name}${sep}${REDACTED2}`);
+    out = out.replace(COOKIE_HEADER_RE, (_m, name, sep) => `${name}${sep}${REDACTED2}`);
+    out = out.replace(ESCAPED_PAIR_RE, (m, k, sep) => secret(k) || PII_FIELD.test(k) ? `\\"${k}\\"${sep}\\"${REDACTED2}\\"` : m);
+    out = out.replace(ARRAY_PAIR_RE, (m, q2, k, sep) => secret(k) ? `${q2}${k}${q2}${sep}["${REDACTED2}"]` : m);
+    out = out.replace(UNTERMINATED_PAIR_RE, (m, q2, k, sep, vq) => secret(k) || PII_FIELD.test(k) ? `${q2}${k}${q2}${sep}${vq}${REDACTED2}` : m);
+    out = out.replace(QUOTED_PAIR_RE, (m, q2, k, sep, vq, v2) => (secret(k) || PII_FIELD.test(k)) && v2 !== REDACTED2 ? `${q2}${k}${q2}${sep}${vq}${REDACTED2}${vq}` : m);
+    out = out.replace(NUMERIC_PAIR_RE, (m, q2, k, sep) => secret(k) && NUMERIC_SECRET_KEY_RE.test(k) ? `${q2}${k}${q2}${sep}"${REDACTED2}"` : m);
+    out = out.replace(BARE_KEY_QUOTED_RE, (m, k, sep, vq, v2) => (secret(k) || PII_FIELD.test(k)) && v2 !== REDACTED2 ? `${k}${sep}${vq}${REDACTED2}${vq}` : m);
+    out = out.replace(EQ_PAIR_RE, (m, k, v2) => secret(k) && !v2.includes("REDACTED") ? `${k}=${REDACTED2}` : m);
+    out = out.replace(COLON_TOKEN_RE, (m, k) => secret(k) ? `${k}: ${REDACTED2}` : m);
+    out = out.replace(XML_PAIR_RE, (m, open, k, _v, close) => secret(k) || PII_FIELD.test(k) ? `${open}${REDACTED2}${close}` : m);
+    out = out.replace(COLON_CODE_RE, (_m, k, sep) => `${k}${sep}${REDACTED2}`);
+    return out;
+  }
   function scrubStoredValue(raw, isSecretKey) {
     if (!raw) return raw;
     const t2 = raw.trimStart();
@@ -625,26 +692,90 @@ var TraceBugModule = (() => {
     }
     return maskEmails(raw);
   }
-  var REDACTED2, PII_FIELD, EMAIL_RE;
+  var REDACTED2, PII_FIELD, EMAIL_RE, SECRET_KEY_RE, NUMERIC_SECRET_KEY_RE, QUOTED_PAIR_RE, NUMERIC_PAIR_RE, BARE_KEY_QUOTED_RE, EQ_PAIR_RE, COLON_TOKEN_RE, AUTH_HEADER_RE, COOKIE_HEADER_RE, COLON_CODE_RE, ESCAPED_PAIR_RE, ARRAY_PAIR_RE, UNTERMINATED_PAIR_RE, PHONE_CANDIDATE_RE, IPV4_RE, ISO_DATE_RE, CARD_CANDIDATE_RE, XML_PAIR_RE;
   var init_pii = __esm({
     "src/sanitize/pii.ts"() {
       "use strict";
       REDACTED2 = "[REDACTED]";
       PII_FIELD = /^(?:.*[_-])?(?:e-?mail(?:_?address)?|phone(?:_?number)?|mobile|tel|telephone|first_?name|last_?name|full_?name|given_?name|family_?name|middle_?name|surname|display_?name|user_?name|birth_?date|date_?of_?birth|dob|ssn|national_?id|passport|address(?:_?line\d?)?|street|post_?code|postal_?code|zip(?:_?code)?)$/i;
       EMAIL_RE = /[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,24}\b/g;
+      SECRET_KEY_RE = /passw(?:or)?d|(?:^|[_-])(?:pwd|pass|pin|otp|sid|pan|ssn)$|secret|token|api[-_]?key|apikey|access[-_]?key|private[-_]?key|authorization|cookie|session[-_]?id|credential|one[-_]?time|cvv|cvc|card[-_]?number|security[-_]?code/i;
+      NUMERIC_SECRET_KEY_RE = /otp|pin|cvv|cvc|code|ssn|card|passw/i;
+      QUOTED_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)(["'])((?:\\.|(?!\4)[^\\\n]){1,4000}?)\4/g;
+      NUMERIC_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)(\d{3,})/g;
+      BARE_KEY_QUOTED_RE = /\b([A-Za-z_$][A-Za-z0-9_$-]{1,63})(\s*:\s*)(["'])((?:\\.|(?!\3)[^\\\n]){1,4000}?)\3/g;
+      EQ_PAIR_RE = /\b([A-Za-z_][A-Za-z0-9_.-]{1,63})=([^\s&;,"'}\]]{3,})/g;
+      COLON_TOKEN_RE = /\b([A-Za-z_][A-Za-z0-9_-]{1,63}):[ \t]*(?=[^\s,;"'}\]]*[0-9])(?=[^\s,;"'}\]]*[A-Za-z])([^\s,;"'}\]]{8,})/g;
+      AUTH_HEADER_RE = /\b((?:proxy-)?authorization)(["']?\s*[:=]\s*["']?)(?:(?:Basic|Bearer|Digest|Token|ApiKey|Negotiate|NTLM|AWS4-HMAC-SHA256)\s+)?[^\s"',;]+(?:\s*,\s*[A-Za-z]+=[^\s"',;]+)*/gi;
+      COOKIE_HEADER_RE = /\b((?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\n"']+/gi;
+      COLON_CODE_RE = /\b(cvv2?|cvc2?|csc|otp|pin|security[_ -]?code|one[_ -]?time[_ -]?(?:code|password)|verification[_ -]?code|auth[_ -]?code)(\s*:\s*)\d{3,8}\b/gi;
+      ESCAPED_PAIR_RE = /\\"([A-Za-z0-9_.$-]{1,64})\\"(\s*:\s*)\\"((?:(?!\\").){1,4000}?)\\"/g;
+      ARRAY_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)\[[^\]]{0,4000}\]/g;
+      UNTERMINATED_PAIR_RE = /(["'])([A-Za-z0-9_.$-]{1,64})\1(\s*:\s*)(["'])[^"'\n]*$/g;
+      PHONE_CANDIDATE_RE = /(?<![\w.+-])(\+?\(?\d[\d ().-]{7,22}\d)(?![\w-]|\.\d)/g;
+      IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+      ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}/;
+      CARD_CANDIDATE_RE = /(?<!\d)[2-6]\d(?:[ -]?\d){11,17}(?!\d)/g;
+      XML_PAIR_RE = /(<(?:[A-Za-z][\w.-]*:)?([A-Za-z][\w.-]{0,40})(?:\s[^<>]{0,200})?>)([^<]{1,2000})(<\/(?:[A-Za-z][\w.-]*:)?\2>)/g;
     }
   });
 
   // src/url-hygiene.ts
   function isSensitiveParamName(name) {
-    return !!name && SENSITIVE_PARAM_RE.test(name);
+    if (!name) return false;
+    let n2 = name;
+    try {
+      n2 = decodeURIComponent(name);
+    } catch (e2) {
+    }
+    return SENSITIVE_PARAM_RE.test(n2) || SENSITIVE_PARAM_EXACT_RE.test(n2.trim());
+  }
+  function looksLikeSecretSegment(seg, prev) {
+    if (JWT_SEGMENT_RE.test(seg)) return true;
+    if (seg.includes(".")) return false;
+    const mixed = /\d/.test(seg) && /[A-Za-z]/.test(seg);
+    if (PATH_SECRET_WORDS.has(prev.toLowerCase()) && OPAQUE_RE.test(seg) && mixed) return true;
+    return LONG_TOKEN_RE.test(seg) && /[a-z]/.test(seg) && /[A-Z]/.test(seg) && /\d/.test(seg);
+  }
+  function redactPathTokens(path) {
+    if (!path || path.length < 17) return path;
+    const parts = path.split("/");
+    let changed = false;
+    for (let i2 = 0; i2 < parts.length; i2++) {
+      let seg = parts[i2];
+      try {
+        seg = decodeURIComponent(seg);
+      } catch (e2) {
+      }
+      if (seg && looksLikeSecretSegment(seg, i2 > 0 ? parts[i2 - 1] : "")) {
+        parts[i2] = "[REDACTED]";
+        changed = true;
+      }
+    }
+    return changed ? parts.join("/") : path;
+  }
+  function redactUrlHead(head) {
+    const m = head.match(/^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i);
+    if (!m) return redactPathTokens(head);
+    let host2 = m[2];
+    const at = host2.lastIndexOf("@");
+    if (at !== -1) host2 = "[REDACTED]@" + host2.slice(at + 1);
+    return m[1] + host2 + redactPathTokens(m[3]);
+  }
+  function pageLocation() {
+    return globalThis.location;
   }
   function redactUrl(url) {
     if (!url) return url;
     try {
       const start = url.search(/[?#]/);
-      if (start === -1) return url;
-      return url.slice(0, start) + url.slice(start).replace(URL_PARAM_RE, (m, sep, key) => isSensitiveParamName(key) || isCustomSensitiveKey(key) ? `${sep}${key}=[REDACTED]` : m);
+      if (start === -1) return redactUrlHead(url);
+      let rest = url.slice(start);
+      if (rest.startsWith("#/")) {
+        const q2 = rest.indexOf("?");
+        rest = "#" + redactPathTokens(q2 === -1 ? rest.slice(1) : rest.slice(1, q2)) + (q2 === -1 ? "" : rest.slice(q2));
+      }
+      return redactUrlHead(url.slice(0, start)) + rest.replace(URL_PARAM_RE, (m, sep, key) => isSensitiveParamName(key) || isCustomSensitiveKey(key) ? `${sep}${key}=[REDACTED]` : m);
     } catch (e2) {
       return url;
     }
@@ -674,6 +805,7 @@ var TraceBugModule = (() => {
     return !/[-_]/.test(seg) || digits / seg.length >= 0.3;
   }
   function isNoiseRequest(url) {
+    var _a2, _b;
     if (!url) return false;
     if (ASSET_EXT_RE.test(url)) return true;
     try {
@@ -686,7 +818,7 @@ var TraceBugModule = (() => {
       const host2 = u2.hostname.toLowerCase();
       if (NOISE_HOSTS.some((h) => host2 === h || host2.endsWith("." + h))) return true;
       if (NOISE_HOST_PREFIX_RE.test(host2)) return true;
-      const pageHost = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : null;
+      const pageHost = (_b = (_a2 = pageLocation()) == null ? void 0 : _a2.hostname.toLowerCase()) != null ? _b : null;
       if (pageHost && host2 === pageHost) return false;
       return NOISE_PATH_RE.test(u2.pathname);
     } catch (e2) {
@@ -698,10 +830,11 @@ var TraceBugModule = (() => {
     return ASSET_EXT_RE.test(url) || /\.(m?js)(\?|#|$)/i.test(url);
   }
   function shortDisplayPath(url, base) {
+    var _a2;
     if (!url) return "";
     let pathname;
     try {
-      const origin = base || (typeof window !== "undefined" ? window.location.origin : "http://relative.local");
+      const origin = base || ((_a2 = pageLocation()) == null ? void 0 : _a2.origin) || "http://relative.local";
       pathname = new URL(url, origin).pathname || url;
     } catch (e2) {
       pathname = url;
@@ -713,12 +846,49 @@ var TraceBugModule = (() => {
     if (out.length > PATH_MAX) out = out.slice(0, PATH_MAX - 1) + "\u2026";
     return out;
   }
-  var SENSITIVE_PARAM_RE, URL_PARAM_RE, URL_IN_TEXT_RE, LINE_COL_RE, ASSET_EXT_RE, NOISE_HOSTS, NOISE_HOST_PREFIX_RE, NOISE_PATH_RE, SDK_TELEMETRY_PATH_RE, SEGMENT_MAX, PATH_MAX;
+  var SENSITIVE_PARAM_RE, SENSITIVE_PARAM_EXACT_RE, PATH_SECRET_WORDS, JWT_SEGMENT_RE, OPAQUE_RE, LONG_TOKEN_RE, URL_PARAM_RE, URL_IN_TEXT_RE, LINE_COL_RE, ASSET_EXT_RE, NOISE_HOSTS, NOISE_HOST_PREFIX_RE, NOISE_PATH_RE, SDK_TELEMETRY_PATH_RE, SEGMENT_MAX, PATH_MAX;
   var init_url_hygiene = __esm({
     "src/url-hygiene.ts"() {
       "use strict";
       init_custom_redaction();
       SENSITIVE_PARAM_RE = /token|key|secret|auth|password|passwd|pwd|credential|session|sid|csrf|sig|signature/i;
+      SENSITIVE_PARAM_EXACT_RE = /^(?:code|auth_?code|jwt|otp|nonce|pin|ssn|ticket|e-?mail|email_?address|user_?email|phone|phone_?number|mobile|msisdn|tel)$/i;
+      PATH_SECRET_WORDS = /* @__PURE__ */ new Set([
+        "reset",
+        "reset-password",
+        "password-reset",
+        "reset_password",
+        "resetpassword",
+        "forgot-password",
+        "verify",
+        "verify-email",
+        "verification",
+        "confirm",
+        "confirm-email",
+        "confirmation",
+        "activate",
+        "activation",
+        "invite",
+        "invites",
+        "invitation",
+        "accept-invite",
+        "magic",
+        "magic-link",
+        "magiclink",
+        "login-link",
+        "token",
+        "tokens",
+        "unsubscribe",
+        "share",
+        "shared",
+        "s",
+        "download-token",
+        "otp",
+        "auth-link"
+      ]);
+      JWT_SEGMENT_RE = /^eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}$/;
+      OPAQUE_RE = /^[A-Za-z0-9_~-]{16,}$/;
+      LONG_TOKEN_RE = /^[A-Za-z0-9_-]{32,}$/;
       URL_PARAM_RE = /([?&#])([^=&#?]+)=([^&#]*)/g;
       URL_IN_TEXT_RE = /\b(?:https?|wss?):\/\/[^\s"'`<>()[\]{}]+/g;
       LINE_COL_RE = /(:\d+){1,2}$/;
@@ -748,11 +918,79 @@ var TraceBugModule = (() => {
     }
   });
 
-  // src/sanitize/cloud-upload.ts
+  // src/sanitize/log-text.ts
   function mask(s2) {
     if (s2.length <= 12) return REDACTED3;
     return `${s2.slice(0, 4)}\u2026${REDACTED3}\u2026${s2.slice(-4)}`;
   }
+  function sanitizeText(s2) {
+    if (s2 == null) return s2;
+    let out = String(s2);
+    for (const p of TOKEN_PATTERNS) out = out.replace(p.re, p.replace);
+    out = redactUrlsInText(out);
+    out = scrubKeyValues(out, isCustomSensitiveKey);
+    return applyCustomRedaction(out);
+  }
+  function sanitizeTokenShapes(s2) {
+    return sanitizeText(s2);
+  }
+  function sanitizeLogText(s2) {
+    return maskPhones(maskCardNumbers(maskEmails(sanitizeText(s2))));
+  }
+  var REDACTED3, TOKEN_PATTERNS;
+  var init_log_text = __esm({
+    "src/sanitize/log-text.ts"() {
+      "use strict";
+      init_custom_redaction();
+      init_url_hygiene();
+      init_pii();
+      REDACTED3 = "[REDACTED]";
+      TOKEN_PATTERNS = [
+        // Bearer <token> in headers, console output, anywhere
+        { name: "bearer", re: /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, replace: () => "Bearer " + REDACTED3 },
+        // JWT (3 base64url segments separated by dots, leading with eyJ which is `{"` in base64)
+        { name: "jwt", re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, replace: mask },
+        // OpenAI / Stripe sk_*
+        { name: "sk_prefix", re: /\bsk-[A-Za-z0-9_-]{20,}\b/g, replace: mask },
+        // Stripe secret + publishable (live/test, secret + publishable + restricted)
+        { name: "stripe", re: /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g, replace: mask },
+        // GitHub PATs (classic + fine-grained + OAuth + server tokens)
+        { name: "github_pat", re: /\bghp_[A-Za-z0-9]{30,}\b/g, replace: mask },
+        { name: "github_fine", re: /\bgithub_pat_[A-Za-z0-9_]{60,}\b/g, replace: mask },
+        { name: "github_oauth", re: /\bgho_[A-Za-z0-9]{30,}\b/g, replace: mask },
+        { name: "github_server", re: /\bghs_[A-Za-z0-9]{30,}\b/g, replace: mask },
+        // GitHub App user-to-server tokens and their refresh tokens (ADR 010)
+        { name: "github_user", re: /\bgh[ur]_[A-Za-z0-9]{30,}\b/g, replace: mask },
+        // AWS access keys (begins with AKIA, ASIA, AGPA, AIDA, etc.) + secret key (40-char base64)
+        { name: "aws_access", re: /\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA)[A-Z0-9]{16}\b/g, replace: mask },
+        { name: "aws_secret", re: /\b(?:aws.{0,20})?[A-Za-z0-9/+]{40}\b(?=.*aws|.*secret|.*key)/gi, replace: mask },
+        // Slack — broader than before (xoxa-z covers all known prefixes)
+        { name: "slack", re: /\bxox[abeprs]-[A-Za-z0-9-]{10,}\b/g, replace: mask },
+        // Google API keys
+        { name: "google_api", re: /\bAIza[A-Za-z0-9_-]{35}\b/g, replace: mask },
+        // Twilio — Account SID + Auth tokens
+        { name: "twilio_sid", re: /\b(?:AC|SK)[a-f0-9]{32}\b/g, replace: mask },
+        // SendGrid
+        { name: "sendgrid", re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, replace: mask },
+        // Mailgun
+        { name: "mailgun", re: /\bkey-[a-f0-9]{32}\b/g, replace: mask },
+        // Postmark
+        { name: "postmark", re: /\b[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\b(?=.{0,30}(postmark|server-token|api-token))/gi, replace: mask },
+        // Linear / Vercel / Cloudflare / Discord
+        { name: "linear", re: /\blin_api_[A-Za-z0-9]{40,}\b/g, replace: mask },
+        // Linear OAuth access tokens (ADR 010)
+        { name: "linear_oauth", re: /\blin_oauth_[A-Za-z0-9]{32,}\b/g, replace: mask },
+        { name: "discord_bot", re: /\b[MN][A-Za-z\d]{23}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,}\b/g, replace: mask },
+        // Generic high-entropy hex (≥32 chars). Catches webhook signing secrets,
+        // session IDs, etc. that don't carry a recognizable prefix. Conservative:
+        // only triggers when preceded by a common secret-y keyword to avoid
+        // mangling legitimate hex like git SHAs.
+        { name: "labeled_hex", re: /\b(?:secret|token|key|password|api[_-]?key|auth)["':\s=]{1,5}([a-fA-F0-9]{32,})\b/gi, replace: (s2) => s2.replace(/[a-fA-F0-9]{32,}/, REDACTED3) }
+      ];
+    }
+  });
+
+  // src/sanitize/cloud-upload.ts
   function sanitizeUrl(url) {
     if (typeof url !== "string" || url.length === 0) return url;
     try {
@@ -771,16 +1009,6 @@ var TraceBugModule = (() => {
     } catch (e2) {
       return sanitizeText(url);
     }
-  }
-  function sanitizeText(s2) {
-    if (s2 == null) return s2;
-    let out = String(s2);
-    for (const p of TOKEN_PATTERNS) out = out.replace(p.re, p.replace);
-    out = redactUrlsInText(out);
-    return applyCustomRedaction(out);
-  }
-  function sanitizeTokenShapes(s2) {
-    return sanitizeText(s2);
   }
   function sanitizeReportForUpload(report) {
     var _a2;
@@ -855,55 +1083,13 @@ var TraceBugModule = (() => {
     }
     return out;
   }
-  var REDACTED3, TOKEN_PATTERNS;
   var init_cloud_upload = __esm({
     "src/sanitize/cloud-upload.ts"() {
       "use strict";
       init_custom_redaction();
       init_url_hygiene();
-      REDACTED3 = "[REDACTED]";
-      TOKEN_PATTERNS = [
-        // Bearer <token> in headers, console output, anywhere
-        { name: "bearer", re: /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, replace: () => "Bearer " + REDACTED3 },
-        // JWT (3 base64url segments separated by dots, leading with eyJ which is `{"` in base64)
-        { name: "jwt", re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, replace: mask },
-        // OpenAI / Stripe sk_*
-        { name: "sk_prefix", re: /\bsk-[A-Za-z0-9_-]{20,}\b/g, replace: mask },
-        // Stripe secret + publishable (live/test, secret + publishable + restricted)
-        { name: "stripe", re: /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g, replace: mask },
-        // GitHub PATs (classic + fine-grained + OAuth + server tokens)
-        { name: "github_pat", re: /\bghp_[A-Za-z0-9]{30,}\b/g, replace: mask },
-        { name: "github_fine", re: /\bgithub_pat_[A-Za-z0-9_]{60,}\b/g, replace: mask },
-        { name: "github_oauth", re: /\bgho_[A-Za-z0-9]{30,}\b/g, replace: mask },
-        { name: "github_server", re: /\bghs_[A-Za-z0-9]{30,}\b/g, replace: mask },
-        // GitHub App user-to-server tokens and their refresh tokens (ADR 010)
-        { name: "github_user", re: /\bgh[ur]_[A-Za-z0-9]{30,}\b/g, replace: mask },
-        // AWS access keys (begins with AKIA, ASIA, AGPA, AIDA, etc.) + secret key (40-char base64)
-        { name: "aws_access", re: /\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA)[A-Z0-9]{16}\b/g, replace: mask },
-        { name: "aws_secret", re: /\b(?:aws.{0,20})?[A-Za-z0-9/+]{40}\b(?=.*aws|.*secret|.*key)/gi, replace: mask },
-        // Slack — broader than before (xoxa-z covers all known prefixes)
-        { name: "slack", re: /\bxox[abeprs]-[A-Za-z0-9-]{10,}\b/g, replace: mask },
-        // Google API keys
-        { name: "google_api", re: /\bAIza[A-Za-z0-9_-]{35}\b/g, replace: mask },
-        // Twilio — Account SID + Auth tokens
-        { name: "twilio_sid", re: /\b(?:AC|SK)[a-f0-9]{32}\b/g, replace: mask },
-        // SendGrid
-        { name: "sendgrid", re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b/g, replace: mask },
-        // Mailgun
-        { name: "mailgun", re: /\bkey-[a-f0-9]{32}\b/g, replace: mask },
-        // Postmark
-        { name: "postmark", re: /\b[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\b(?=.{0,30}(postmark|server-token|api-token))/gi, replace: mask },
-        // Linear / Vercel / Cloudflare / Discord
-        { name: "linear", re: /\blin_api_[A-Za-z0-9]{40,}\b/g, replace: mask },
-        // Linear OAuth access tokens (ADR 010)
-        { name: "linear_oauth", re: /\blin_oauth_[A-Za-z0-9]{32,}\b/g, replace: mask },
-        { name: "discord_bot", re: /\b[MN][A-Za-z\d]{23}\.[A-Za-z\d_-]{6}\.[A-Za-z\d_-]{27,}\b/g, replace: mask },
-        // Generic high-entropy hex (≥32 chars). Catches webhook signing secrets,
-        // session IDs, etc. that don't carry a recognizable prefix. Conservative:
-        // only triggers when preceded by a common secret-y keyword to avoid
-        // mangling legitimate hex like git SHAs.
-        { name: "labeled_hex", re: /\b(?:secret|token|key|password|api[_-]?key|auth)["':\s=]{1,5}([a-fA-F0-9]{32,})\b/gi, replace: (s2) => s2.replace(/[a-fA-F0-9]{32,}/, REDACTED3) }
-      ];
+      init_log_text();
+      init_log_text();
     }
   });
 
@@ -1068,7 +1254,7 @@ var TraceBugModule = (() => {
   }
   function pushNetworkFailure(failure) {
     try {
-      if (failure.response) failure.response = sanitizeTokenShapes(failure.response).slice(0, RESPONSE_SNIPPET_CHARS);
+      if (failure.response) failure.response = sanitizeLogText(failure.response).slice(0, RESPONSE_SNIPPET_CHARS);
       _networkFailures.push(failure);
       if (_failureListener) try {
         _failureListener({ ...failure });
@@ -1093,7 +1279,7 @@ var TraceBugModule = (() => {
       if (!response.body || typeof response.body.getReader !== "function") {
         try {
           const text = await response.text();
-          return typeof text === "string" ? text.slice(0, RESPONSE_SNIPPET_CHARS) : "";
+          return typeof text === "string" ? text.slice(0, SCRUB_WINDOW_CHARS) : "";
         } catch (e2) {
           return "";
         }
@@ -1102,7 +1288,7 @@ var TraceBugModule = (() => {
       const decoder = new TextDecoder("utf-8", { fatal: false });
       let collected = "";
       let bytesRead = 0;
-      while (bytesRead < MAX_BODY_BYTES && collected.length < RESPONSE_SNIPPET_CHARS) {
+      while (bytesRead < MAX_BODY_BYTES && collected.length < SCRUB_WINDOW_CHARS) {
         const { value, done } = await reader.read();
         if (done) break;
         if (value) {
@@ -1114,7 +1300,7 @@ var TraceBugModule = (() => {
         await reader.cancel();
       } catch (e2) {
       }
-      return collected.slice(0, RESPONSE_SNIPPET_CHARS);
+      return collected.slice(0, SCRUB_WINDOW_CHARS);
     } catch (e2) {
       return "";
     }
@@ -1263,6 +1449,21 @@ var TraceBugModule = (() => {
   function isSensitiveField(name, inputType = "") {
     return ["password", "credit-card", "ssn"].includes(inputType) || SENSITIVE_FIELD_RE.test(name || "") || isCustomSensitiveKey(name);
   }
+  function isSensitiveElement(el, inputType = "") {
+    if (!el || typeof el.getAttribute !== "function") return false;
+    const type = (inputType || el.getAttribute("type") || "").toLowerCase();
+    if (isSensitiveField("", type)) return true;
+    if (SENSITIVE_AUTOCOMPLETE_RE.test(el.getAttribute("autocomplete") || "")) return true;
+    const named = el;
+    const labels = [typeof named.name === "string" ? named.name : "", el.id || ""];
+    for (const attr of FIELD_LABEL_ATTRS) labels.push(el.getAttribute(attr) || "");
+    if (labels.some((l2) => l2 && isSensitiveField(l2))) return true;
+    try {
+      if (typeof el.closest === "function" && el.closest(".tb-mask, .tb-block, [data-tb-mask]")) return true;
+    } catch (e2) {
+    }
+    return false;
+  }
   function clickContextFields(target) {
     const actionable = target.closest(
       'button, [role="button"], input[type="submit"], input[type="button"], a'
@@ -1287,7 +1488,7 @@ var TraceBugModule = (() => {
       if (CLICK_CONTEXT_SKIP_TYPES.has(type)) continue;
       if (CLICK_CONTEXT_SKIP_AUTOCOMPLETE.test(f2.getAttribute("autocomplete") || "")) continue;
       const name = fieldLabel(f2);
-      if (!name || isSensitiveField(name, type)) continue;
+      if (!name || isSensitiveField(name, type) || isSensitiveElement(f2, type)) continue;
       const value = (f2.value || "").trim();
       if (!value) continue;
       const field = {
@@ -1352,7 +1553,7 @@ var TraceBugModule = (() => {
             const inputType = editable ? "contenteditable" : t2.type || "";
             const name = editable ? fieldLabel(editable) : t2.name || t2.id || "";
             const rawValue = editable ? editableText(editable) : t2.value || "";
-            const isSensitive = isSensitiveField(name, inputType);
+            const isSensitive = isSensitiveField(name, inputType) || isSensitiveElement(editable || t2, editable ? "" : inputType);
             const element = {
               tag,
               name,
@@ -1371,7 +1572,7 @@ var TraceBugModule = (() => {
               element.checked = t2.checked;
               element.value = t2.checked ? "checked" : "unchecked";
             }
-            if (!editable && (inputType === "number" || inputType === "range")) {
+            if (!editable && !isSensitive && (inputType === "number" || inputType === "range")) {
               element.value = t2.value;
             }
             emit("input", data);
@@ -1407,12 +1608,13 @@ var TraceBugModule = (() => {
           selector = buildSelector(t2);
         } catch (e3) {
         }
+        const hidden = isSensitiveElement(t2);
         emit("select_change", {
           element: {
             tag: "select",
             name: t2.name || t2.id || "",
-            value: t2.value,
-            selectedText: selectedOption ? selectedOption.text : "",
+            value: hidden ? "[REDACTED]" : t2.value,
+            selectedText: hidden ? "[REDACTED]" : selectedOption ? selectedOption.text : "",
             selectedIndex: t2.selectedIndex,
             optionCount: t2.options.length,
             allOptions: Array.from(t2.options).map((o2) => o2.text).slice(0, 20),
@@ -1442,7 +1644,7 @@ var TraceBugModule = (() => {
             hiddenSkipped++;
             continue;
           }
-          formData[el.name] = isSensitiveField(el.name, el.type) ? "[REDACTED]" : sanitizeTokenShapes((el.value || "").slice(0, INPUT_VALUE_MAX));
+          formData[el.name] = isSensitiveField(el.name, el.type) || isSensitiveElement(el) ? "[REDACTED]" : sanitizeTokenShapes((el.value || "").slice(0, INPUT_VALUE_MAX));
         }
         emit("form_submit", {
           form: {
@@ -1570,7 +1772,7 @@ var TraceBugModule = (() => {
             url: safeUrl,
             method: method.toUpperCase(),
             status: 0,
-            response: ((_a2 = err == null ? void 0 : err.message) == null ? void 0 : _a2.slice(0, RESPONSE_SNIPPET_CHARS)) || "",
+            response: ((_a2 = err == null ? void 0 : err.message) == null ? void 0 : _a2.slice(0, SCRUB_WINDOW_CHARS)) || "",
             timestamp: Date.now()
           });
         } catch (e2) {
@@ -1634,7 +1836,8 @@ var TraceBugModule = (() => {
                 url: safeUrl,
                 method: method.toUpperCase(),
                 status: xhr.status,
-                response: body2.slice(0, RESPONSE_SNIPPET_CHARS),
+                // Scrubbed, then cut to the snippet, in pushNetworkFailure.
+                response: body2.slice(0, SCRUB_WINDOW_CHARS),
                 timestamp: Date.now()
               });
             }
@@ -1773,8 +1976,8 @@ var TraceBugModule = (() => {
       try {
         emit("error", {
           error: {
-            message: sanitizeTokenShapes(capMessage(typeof msg === "string" ? msg : "Unknown error")),
-            stack: (error == null ? void 0 : error.stack) && sanitizeTokenShapes(capMessage(error.stack)),
+            message: sanitizeLogText(capMessage(typeof msg === "string" ? msg : "Unknown error")),
+            stack: (error == null ? void 0 : error.stack) && sanitizeLogText(capMessage(error.stack)),
             source: typeof source === "string" ? redactUrl(source) : source,
             line,
             column: col
@@ -1794,8 +1997,8 @@ var TraceBugModule = (() => {
       try {
         emit("unhandled_rejection", {
           error: {
-            message: sanitizeTokenShapes(capMessage(((_a2 = e2.reason) == null ? void 0 : _a2.message) || String(e2.reason))),
-            stack: ((_b = e2.reason) == null ? void 0 : _b.stack) && sanitizeTokenShapes(capMessage(e2.reason.stack))
+            message: sanitizeLogText(capMessage(((_a2 = e2.reason) == null ? void 0 : _a2.message) || String(e2.reason))),
+            stack: ((_b = e2.reason) == null ? void 0 : _b.stack) && sanitizeLogText(capMessage(e2.reason.stack))
           }
         });
       } catch (e3) {
@@ -1857,8 +2060,8 @@ var TraceBugModule = (() => {
           // never reach the offline .html export unmasked (the cloud sanitizer
           // only covers the upload path). formatConsoleArgs caps + is circular-safe.
           error: {
-            message: sanitizeTokenShapes(formatConsoleArgs(args)),
-            stack: (err == null ? void 0 : err.stack) ? sanitizeTokenShapes(capMessage(err.stack)) : void 0
+            message: sanitizeLogText(formatConsoleArgs(args)),
+            stack: (err == null ? void 0 : err.stack) ? sanitizeLogText(capMessage(err.stack)) : void 0
           }
         });
       } catch (e2) {
@@ -1886,7 +2089,7 @@ var TraceBugModule = (() => {
         emit(type, {
           // Same capture-time token scrub as console_error — the offline
           // export path never runs the cloud sanitizer. Capped + circular-safe.
-          error: { message: sanitizeTokenShapes(formatConsoleArgs(args)) }
+          error: { message: sanitizeLogText(formatConsoleArgs(args)) }
         });
       } catch (e2) {
       } finally {
@@ -1903,7 +2106,7 @@ var TraceBugModule = (() => {
   function collectConsoleLogs(emit) {
     return wrapConsoleLevel("log", "console_log", emit);
   }
-  var ROOT_ID, PANEL_ID, BTN_ID, NETWORK_FAILURE_LIMIT, RESPONSE_SNIPPET_CHARS, _networkFailures, _failureListener, MAX_BODY_BYTES, BINARY_CONTENT_TYPE_RE, INTERNAL_URL_PATTERNS, _rootCache, INPUT_VALUE_MAX, SENSITIVE_FIELD_WORDS, SENSITIVE_FIELD_RE, FIELD_LABEL_ATTRS, CLICK_CONTEXT_MAX_FIELDS, CLICK_CONTEXT_SKIP_TYPES, CLICK_CONTEXT_SKIP_AUTOCOMPLETE, EDITABLE_SELECTOR, _perfSeen, GET_ONLY_INITIATORS, PAGE_LOAD_SLOW_MS, WRAPPED_INITIATORS, CONSOLE_MSG_MAX, CONSOLE_LEVEL_CAP, _consoleCapped;
+  var ROOT_ID, PANEL_ID, BTN_ID, NETWORK_FAILURE_LIMIT, RESPONSE_SNIPPET_CHARS, SCRUB_WINDOW_CHARS, _networkFailures, _failureListener, MAX_BODY_BYTES, BINARY_CONTENT_TYPE_RE, INTERNAL_URL_PATTERNS, _rootCache, INPUT_VALUE_MAX, SENSITIVE_FIELD_WORDS, SENSITIVE_FIELD_RE, SENSITIVE_AUTOCOMPLETE_RE, FIELD_LABEL_ATTRS, CLICK_CONTEXT_MAX_FIELDS, CLICK_CONTEXT_SKIP_TYPES, CLICK_CONTEXT_SKIP_AUTOCOMPLETE, EDITABLE_SELECTOR, _perfSeen, GET_ONLY_INITIATORS, PAGE_LOAD_SLOW_MS, WRAPPED_INITIATORS, CONSOLE_MSG_MAX, CONSOLE_LEVEL_CAP, _consoleCapped;
   var init_collectors = __esm({
     "src/collectors.ts"() {
       "use strict";
@@ -1916,6 +2119,7 @@ var TraceBugModule = (() => {
       BTN_ID = "tracebug-dashboard-btn";
       NETWORK_FAILURE_LIMIT = 10;
       RESPONSE_SNIPPET_CHARS = 200;
+      SCRUB_WINDOW_CHARS = 4e3;
       _networkFailures = [];
       _failureListener = null;
       MAX_BODY_BYTES = 10 * 1024;
@@ -1934,8 +2138,33 @@ var TraceBugModule = (() => {
         /\/@react-refresh/
       ];
       INPUT_VALUE_MAX = 200;
-      SENSITIVE_FIELD_WORDS = ["password", "secret", "token", "ssn", "credit"];
+      SENSITIVE_FIELD_WORDS = [
+        "password",
+        "passwd",
+        "pwd",
+        "secret",
+        "token",
+        "ssn",
+        "credit",
+        "cardnumber",
+        "card-number",
+        "card_number",
+        "card number",
+        "ccnum",
+        "cvv",
+        "cvc",
+        "csc",
+        "securitycode",
+        "security-code",
+        "security_code",
+        "security code",
+        "one-time",
+        "onetime",
+        "otp",
+        "iban"
+      ];
       SENSITIVE_FIELD_RE = new RegExp(SENSITIVE_FIELD_WORDS.join("|"), "i");
+      SENSITIVE_AUTOCOMPLETE_RE = /\bcc-|password|one-time-code/i;
       FIELD_LABEL_ATTRS = ["name", "id", "aria-label", "data-placeholder", "placeholder", "data-testid"];
       CLICK_CONTEXT_MAX_FIELDS = 5;
       CLICK_CONTEXT_SKIP_TYPES = /* @__PURE__ */ new Set([
@@ -1996,7 +2225,7 @@ var TraceBugModule = (() => {
     if (!isFieldElement(el)) return false;
     const name = el.getAttribute("name") || el.id || el.getAttribute("aria-label") || el.getAttribute("autocomplete") || "";
     const type = (el.getAttribute("type") || "").toLowerCase();
-    return isSensitiveField(name, type) || /cc-|password|one-time-code/i.test(el.getAttribute("autocomplete") || "");
+    return isSensitiveField(name, type) || isSensitiveElement(el, type);
   }
   function describeCheckTarget(el) {
     var _a2;
@@ -2221,7 +2450,7 @@ var TraceBugModule = (() => {
         }
         case "error":
         case "unhandled_rejection": {
-          const errMsg = ((_a2 = event.data.error) == null ? void 0 : _a2.message) || errorMessage;
+          const errMsg = sanitizeLogText(((_a2 = event.data.error) == null ? void 0 : _a2.message) || errorMessage || "");
           const stepText = `\u274C Error: "${errMsg}"`;
           if (stepText !== lastStepText) {
             steps.push(`${stepNum++}. ${stepText}`);
@@ -2235,7 +2464,7 @@ var TraceBugModule = (() => {
           break;
         }
         case "console_error": {
-          const msg = ((_b = event.data.error) == null ? void 0 : _b.message) || "";
+          const msg = sanitizeLogText(((_b = event.data.error) == null ? void 0 : _b.message) || "");
           if (msg.length > 0 && !msg.includes("Warning:") && !msg.includes("DevTools")) {
             const stepText = `Console error: "${msg.slice(0, 120)}"`;
             if (stepText !== lastStepText) {
@@ -2305,7 +2534,7 @@ var TraceBugModule = (() => {
   function buildErrorSummary(errorMessage, errorStack, events) {
     var _a2, _b, _c, _d, _e, _f, _g, _h;
     const parts = [];
-    parts.push(`Error: ${errorMessage}`);
+    parts.push(`Error: ${sanitizeLogText(errorMessage || "")}`);
     if (errorStack) {
       const match = errorStack.match(/at\s+(\S+)\s+\(([^)]+)\)/);
       if (match) {
@@ -2349,6 +2578,7 @@ var TraceBugModule = (() => {
       init_checks();
       init_url_hygiene();
       init_request_status();
+      init_cloud_upload();
       USER_ACTION_TYPES = /* @__PURE__ */ new Set(["click", "input", "select_change", "form_submit", "route_change", "assertion"]);
       TYPING_BOUNDARY = /* @__PURE__ */ new Set([
         "click",
@@ -21697,12 +21927,27 @@ var TraceBugModule = (() => {
     }
     return _loadPromise;
   }
+  function scrubUrlAttrs(attrs) {
+    for (const k of URL_ATTRS) {
+      const v2 = attrs[k];
+      if (typeof v2 !== "string" || !v2 || NOT_A_URL_RE.test(v2)) continue;
+      const r2 = redactUrl(v2);
+      if (r2 !== v2) attrs[k] = r2;
+    }
+  }
   function scrubNode(node2, hidden) {
     if (!node2) return;
     const attrs = node2.attributes;
-    if (node2.type === 2 && String(node2.tagName).toLowerCase() === "input" && attrs && String(attrs.type || "").toLowerCase() === "hidden") {
-      if ("value" in attrs) attrs.value = "";
-      if (typeof node2.id === "number") hidden.add(node2.id);
+    if (node2.type === 2 && attrs) {
+      const tag = String(node2.tagName).toLowerCase();
+      if (tag === "input" && String(attrs.type || "").toLowerCase() === "hidden") {
+        if ("value" in attrs) attrs.value = "";
+        if (typeof node2.id === "number") hidden.add(node2.id);
+      }
+      if (tag === "meta" && "content" in attrs && SECRET_META_RE.test(String(attrs.name || "") + " " + String(attrs.property || "") + " " + String(attrs["http-equiv"] || ""))) {
+        attrs.content = "";
+      }
+      scrubUrlAttrs(attrs);
     }
     for (const c2 of node2.childNodes || []) scrubNode(c2, hidden);
   }
@@ -21722,6 +21967,7 @@ var TraceBugModule = (() => {
           if (!at) continue;
           if (typeof ch.id === "number" && String(at.type || "").toLowerCase() === "hidden") hidden.add(ch.id);
           if (typeof ch.id === "number" && hidden.has(ch.id) && "value" in at) at.value = "";
+          scrubUrlAttrs(at);
         }
       }
     } catch (e2) {
@@ -21821,7 +22067,7 @@ var TraceBugModule = (() => {
   function clearStashedDomReplay() {
     _stashed = null;
   }
-  var _recordFn, _loadPromise, _events, _stopFn, _recording, FULL_SNAPSHOT, CHECKOUT_EVERY_MS, SOFT_MAX, HARD_MAX, _hiddenIds, _stashed;
+  var _recordFn, _loadPromise, _events, _stopFn, _recording, FULL_SNAPSHOT, CHECKOUT_EVERY_MS, SOFT_MAX, HARD_MAX, _hiddenIds, URL_ATTRS, NOT_A_URL_RE, SECRET_META_RE, _stashed;
   var init_rrweb_recorder = __esm({
     "src/rrweb-recorder.ts"() {
       "use strict";
@@ -21836,6 +22082,9 @@ var TraceBugModule = (() => {
       SOFT_MAX = 3e4;
       HARD_MAX = 6e4;
       _hiddenIds = /* @__PURE__ */ new Set();
+      URL_ATTRS = ["href", "src", "action", "formaction", "poster", "data", "xlink:href"];
+      NOT_A_URL_RE = /^\s*(?:data|blob|javascript|about):/i;
+      SECRET_META_RE = /csrf|xsrf|token|nonce|secret|api[-_]?key|session|auth/i;
       _stashed = null;
     }
   });
@@ -22416,6 +22665,7 @@ var TraceBugModule = (() => {
     document.head.appendChild(style);
   }
   function showActionToast(message, actionLabel, onAction, root2, options) {
+    var _a2;
     const existing = root2.querySelector(".bt-toast");
     if (existing) existing.remove();
     _ensureToastStyles();
@@ -22426,6 +22676,7 @@ var TraceBugModule = (() => {
     setInnerHTML(toast, `
     <span class="bt-toast-msg">${message.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</span>
     <button data-tb-action="capture" class="bt-toast-action-btn">${actionLabel.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</button>
+    ${(options == null ? void 0 : options.secondary) ? `<button data-tb-action="secondary" class="bt-toast-action-btn">${options.secondary.label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</button>` : ""}
     <button data-tb-action="dismiss" aria-label="Dismiss" class="bt-toast-dismiss-btn">\u2715</button>
   `);
     root2.appendChild(toast);
@@ -22442,6 +22693,11 @@ var TraceBugModule = (() => {
     toast.querySelector('[data-tb-action="capture"]').addEventListener("click", () => {
       dismiss();
       onAction();
+    });
+    (_a2 = toast.querySelector('[data-tb-action="secondary"]')) == null ? void 0 : _a2.addEventListener("click", () => {
+      var _a3;
+      dismiss();
+      (_a3 = options == null ? void 0 : options.secondary) == null ? void 0 : _a3.onClick();
     });
     toast.querySelector('[data-tb-action="dismiss"]').addEventListener("click", dismiss);
     const dwell = (options == null ? void 0 : options.autoDismissMs) === void 0 ? 8e3 : options.autoDismissMs;
@@ -24081,7 +24337,7 @@ var TraceBugModule = (() => {
     return lines.join("\n");
   }
   function describeTimelineEvent(ev) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j;
     switch (ev.type) {
       case "click": {
         const el = ev.data.element;
@@ -24113,22 +24369,22 @@ var TraceBugModule = (() => {
       }
       case "error":
       case "unhandled_rejection":
-        return ((_i = ev.data.error) == null ? void 0 : _i.message) || "Unknown error";
+        return logged(ev) || "Unknown error";
       case "console_error":
-        return (((_j = ev.data.error) == null ? void 0 : _j.message) || "").slice(0, 80);
+        return logged(ev, 80);
       // warn/info/log carry the state-transition breadcrumbs devs use to
       // debug — without these cases they fell into the default JSON dump.
       case "console_warn":
-        return `\u26A0 ${(((_k = ev.data.error) == null ? void 0 : _k.message) || "").slice(0, 80)}`;
+        return `\u26A0 ${logged(ev, 80)}`;
       case "console_info":
-        return `\u2139 ${(((_l = ev.data.error) == null ? void 0 : _l.message) || "").slice(0, 80)}`;
+        return `\u2139 ${logged(ev, 80)}`;
       case "console_log":
-        return (((_m = ev.data.error) == null ? void 0 : _m.message) || "").slice(0, 80);
+        return logged(ev, 80);
       case "assertion":
         return `\u2713 Check: ${describeCheck(ev.data)}`;
       case "mark": {
-        const label = ((_n = ev.data) == null ? void 0 : _n.label) || "mark";
-        const payload = (_o = ev.data) == null ? void 0 : _o.payload;
+        const label = ((_i = ev.data) == null ? void 0 : _i.label) || "mark";
+        const payload = (_j = ev.data) == null ? void 0 : _j.payload;
         if (payload && Object.keys(payload).length > 0) {
           try {
             return `\u{1F4CC} ${label} ${JSON.stringify(payload).slice(0, 60)}`;
@@ -24156,6 +24412,7 @@ var TraceBugModule = (() => {
       return (url || "").slice(0, 40);
     }
   }
+  var logged;
   var init_timeline_builder = __esm({
     "src/timeline-builder.ts"() {
       "use strict";
@@ -24163,6 +24420,12 @@ var TraceBugModule = (() => {
       init_url_hygiene();
       init_network_dedupe();
       init_request_status();
+      init_cloud_upload();
+      logged = (ev, max) => {
+        var _a2;
+        const s2 = sanitizeLogText(((_a2 = ev.data.error) == null ? void 0 : _a2.message) || "");
+        return max ? s2.slice(0, max) : s2;
+      };
     }
   });
 
@@ -24888,6 +25151,17 @@ var TraceBugModule = (() => {
     }
     return str(err) || str(d.message) || fallback;
   }
+  function scrubEventUrls(e2) {
+    const page = typeof e2.page === "string" ? redactPathTokens(e2.page) : e2.page;
+    const d = e2.data;
+    let data = e2.data;
+    if (d && e2.type === "route_change") {
+      data = { ...d, from: typeof d.from === "string" ? redactUrl(d.from) : d.from, to: typeof d.to === "string" ? redactUrl(d.to) : d.to };
+    } else if ((d == null ? void 0 : d.request) && typeof d.request.url === "string") {
+      data = { ...d, request: { ...d.request, url: redactUrl(d.request.url) } };
+    }
+    return page === e2.page && data === e2.data ? e2 : { ...e2, page, data };
+  }
   function buildReport(session, extraScreenshots) {
     var _a2, _b, _c, _d, _e, _f;
     let environment = session.environment || captureEnvironment();
@@ -24898,7 +25172,7 @@ var TraceBugModule = (() => {
       ..._ssForAnchor.map((s2) => s2.timestamp),
       0
     );
-    const events = trimStaleEvents(session.events, captureTs);
+    const events = trimStaleEvents(session.events, captureTs).map(scrubEventUrls);
     const _bugIdx = firstFailureIndex(events);
     const bugPage = (_b = _bugIdx >= 0 ? events[_bugIdx] : events[events.length - 1]) == null ? void 0 : _b.page;
     if (bugPage && environment.url) {
@@ -24925,10 +25199,10 @@ var TraceBugModule = (() => {
     if (!steps) steps = session.reproSteps || "";
     const seenErrors = /* @__PURE__ */ new Set();
     const consoleErrors = events.filter((e2) => ["error", "unhandled_rejection", "console_error"].includes(e2.type)).map((e2) => {
-      var _a3;
+      var _a3, _b2;
       return {
-        message: extractConsoleMessage(e2.data, "Runtime error"),
-        stack: (_a3 = e2.data.error) == null ? void 0 : _a3.stack,
+        message: sanitizeLogText(extractConsoleMessage(e2.data, "Runtime error")),
+        stack: ((_a3 = e2.data.error) == null ? void 0 : _a3.stack) ? sanitizeLogText(e2.data.error.stack) : (_b2 = e2.data.error) == null ? void 0 : _b2.stack,
         timestamp: e2.timestamp
       };
     }).filter((e2) => {
@@ -24951,12 +25225,12 @@ var TraceBugModule = (() => {
       info: "Info"
     };
     const consoleLogs = events.filter((e2) => e2.type in levelMap).map((e2) => {
-      var _a3;
+      var _a3, _b2;
       const level = levelMap[e2.type];
       return {
         level,
-        message: extractConsoleMessage(e2.data, levelFallback[level]),
-        stack: (_a3 = e2.data.error) == null ? void 0 : _a3.stack,
+        message: sanitizeLogText(extractConsoleMessage(e2.data, levelFallback[level])),
+        stack: ((_a3 = e2.data.error) == null ? void 0 : _a3.stack) ? sanitizeLogText(e2.data.error.stack) : (_b2 = e2.data.error) == null ? void 0 : _b2.stack,
         timestamp: e2.timestamp
       };
     });
@@ -25008,6 +25282,9 @@ var TraceBugModule = (() => {
         });
       }
     }
+    for (const r2 of networkRequests) {
+      if (typeof r2.response === "string" && r2.response) r2.response = sanitizeLogText(r2.response);
+    }
     const networkErrors = networkRequests.filter((r2) => isFailedRequest(r2) && !isBrowserFavicon(r2.url)).map((r2) => ({ ...r2 }));
     const screenshots2 = [...getScreenshots(), ...extraScreenshots || []];
     const timeline = buildTimeline(events, { baseUrl: pageUrl });
@@ -25034,7 +25311,7 @@ var TraceBugModule = (() => {
       title,
       summary: "",
       steps,
-      environment,
+      environment: { ...environment, url: redactUrl(environment.url || ""), ...environment.startUrl ? { startUrl: redactUrl(environment.startUrl) } : {} },
       consoleErrors,
       consoleLogs,
       networkErrors,
@@ -25342,6 +25619,7 @@ var TraceBugModule = (() => {
       init_request_status();
       init_evidence_summary();
       init_collectors();
+      init_cloud_upload();
       init_action_chips();
       init_url_hygiene();
       init_annotation_store();
@@ -40393,6 +40671,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     if (_hud) return;
     const eventsOnly = options.mode === "events";
     if (!eventsOnly && !isVideoRecording()) return;
+    const asTest = eventsOnly && !!options.asTest;
     _root = root2;
     _onStopRequested = options.onStop;
     _getCounts = eventsOnly ? (_a2 = options.getCounts) != null ? _a2 : null : null;
@@ -40483,7 +40762,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     <span data-tb-hud="grip" title="Drag to move" aria-label="Drag to move">
       <svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><circle cx="2" cy="3" r="1.2"/><circle cx="6" cy="3" r="1.2"/><circle cx="2" cy="7" r="1.2"/><circle cx="6" cy="7" r="1.2"/><circle cx="2" cy="11" r="1.2"/><circle cx="6" cy="11" r="1.2"/></svg>
     </span>
-    <button class="tb-hud-stop" data-tb-hud="stop" title="${eventsOnly ? "Stop capturing & file a ticket" : "Stop recording"}" aria-label="${eventsOnly ? "Stop capturing" : "Stop recording"}">
+    <button class="tb-hud-stop" data-tb-hud="stop" title="${asTest ? "Stop and save the test" : eventsOnly ? "Stop capturing & file a ticket" : "Stop recording"}" aria-label="${asTest ? "Stop and save the test" : eventsOnly ? "Stop capturing" : "Stop recording"}">
       <span style="width:10px;height:10px;background:#fff;border-radius:2px;display:inline-block"></span>
     </button>
     ${pauseAvailable ? `
@@ -40492,7 +40771,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     </button>` : ""}
     <span class="tb-hud-timer" data-tb-hud="timer">${eventsOnly || isVideoLive() ? "00:00" : STARTING_TEXT}</span>
     ${eventsOnly ? `
-    <span class="tb-hud-label" data-tb-hud="label" title="Console, network, clicks and an interactive DOM replay are being captured. No screen recording \u2014 nothing is being shared with your browser's screen-share.">Capturing</span>
+    <span class="tb-hud-label" data-tb-hud="label" title="Console, network, clicks and an interactive DOM replay are being captured. No screen recording \u2014 nothing is being shared with your browser's screen-share.">${asTest ? "Recording test" : "Capturing"}</span>
     <span class="tb-hud-kind" data-tb-hud="kind" title="This capture records the page's DOM, console and network and replays them. It is not a screen recording \u2014 your browser is not sharing your screen.">Replay, not video</span>
     <span class="tb-hud-count" data-tb-hud="count" title="What this capture has recorded so far. If these stay at zero, the page is not producing anything TraceBug can see \u2014 content inside embedded frames is the usual reason.">0 events</span>` : `
     <button class="tb-hud-btn" data-tb-hud="mic"
@@ -81365,6 +81644,71 @@ First element: \`${exampleSnippet}\``,
     }
   });
 
+  // src/ui/test-recording.ts
+  var test_recording_exports = {};
+  __export(test_recording_exports, {
+    saveRecordedTest: () => saveRecordedTest
+  });
+  function openTicket(root2, sessionId) {
+    void Promise.resolve().then(() => (init_quick_bug(), quick_bug_exports)).then((m) => {
+      if (!m.isQuickBugOpen()) return m.showQuickBugCapture(root2, sessionId ? { sessionId } : void 0);
+    }).catch(() => {
+    });
+  }
+  async function saveRecordedTest(root2) {
+    const session = getCachedSessions().slice().sort((a2, b) => b.updatedAt - a2.updatedAt)[0] || null;
+    if (!session || !usesTestStore()) {
+      openTicket(root2, session == null ? void 0 : session.sessionId);
+      return;
+    }
+    let failure;
+    try {
+      failure = pickPrimaryFailure(buildReport(session));
+    } catch (e2) {
+      failure = void 0;
+    }
+    const test = testFromSession(session, Date.now(), failure);
+    if (!test) {
+      showActionToast(
+        "Nothing to save as a test: no clicks or typing were recorded.",
+        "Open ticket",
+        () => openTicket(root2, session.sessionId),
+        root2,
+        { autoDismissMs: 12e3 }
+      );
+      return;
+    }
+    const res = await saveTestToStore(test);
+    if (!res.ok) {
+      showActionToast(
+        `The test couldn't be saved: ${res.error}`,
+        "Open ticket",
+        () => openTicket(root2, session.sessionId),
+        root2,
+        { autoDismissMs: null }
+      );
+      return;
+    }
+    const id = res.test.id;
+    showActionToast(`Saved as test: ${res.test.name}`, "Open in Home", () => {
+      try {
+        window.dispatchEvent(new CustomEvent("tracebug-open-home", { detail: "#test/" + encodeURIComponent(id) }));
+      } catch (e2) {
+      }
+    }, root2, { autoDismissMs: 15e3, secondary: { label: "Save as ticket", onClick: () => openTicket(root2, session.sessionId) } });
+  }
+  var init_test_recording = __esm({
+    "src/ui/test-recording.ts"() {
+      "use strict";
+      init_storage();
+      init_report_builder();
+      init_playwright_test();
+      init_test_steps();
+      init_test_store_client();
+      init_toast();
+    }
+  });
+
   // src/ui/live-bug-card.ts
   var live_bug_card_exports = {};
   __export(live_bug_card_exports, {
@@ -82144,9 +82488,9 @@ First element: \`${exampleSnippet}\``,
     for (const e2 of entries) {
       if (!e2 || !TYPES.has(e2.type) || typeof e2.message !== "string") continue;
       const error = {
-        message: sanitizeTokenShapes(capMessage(e2.message))
+        message: sanitizeLogText(capMessage(e2.message))
       };
-      if (typeof e2.stack === "string" && e2.stack) error.stack = sanitizeTokenShapes(capMessage(e2.stack));
+      if (typeof e2.stack === "string" && e2.stack) error.stack = sanitizeLogText(capMessage(e2.stack));
       if (e2.type === "error") {
         if (typeof e2.source === "string") error.source = redactUrl(e2.source);
         if (typeof e2.line === "number") error.line = e2.line;
@@ -83784,7 +84128,8 @@ First element: \`${exampleSnippet}\``,
             this.stopEventsCapture().catch(() => {
             });
           },
-          getCounts: () => this._captureCounts()
+          getCounts: () => this._captureCounts(),
+          asTest: getEventsCaptureAsTest()
         });
         try {
           syncTrackButton(true);
@@ -83836,7 +84181,7 @@ First element: \`${exampleSnippet}\``,
      * Returns false only when there is no dashboard root to mount the HUD into —
      * without a Stop control the user would have no way to end the capture.
      */
-    async startEventsCapture() {
+    async startEventsCapture(opts) {
       const root2 = document.getElementById("tracebug-root");
       if (!root2) {
         console.warn("[TraceBug] Events capture needs the dashboard mounted (no #tracebug-root)");
@@ -83859,6 +84204,10 @@ First element: \`${exampleSnippet}\``,
         setEventsCaptureStartedAt(this._eventsCaptureStartedAt);
       } catch (e2) {
       }
+      try {
+        setEventsCaptureAsTest(!!(opts == null ? void 0 : opts.asTest));
+      } catch (e2) {
+      }
       void announceCaptureStarted(this._eventsCaptureStartedAt);
       void startDomRecording();
       this._attachConsoleCollectors();
@@ -83869,7 +84218,8 @@ First element: \`${exampleSnippet}\``,
           this.stopEventsCapture().catch(() => {
           });
         },
-        getCounts: () => this._captureCounts()
+        getCounts: () => this._captureCounts(),
+        asTest: !!(opts == null ? void 0 : opts.asTest)
       });
       try {
         syncTrackButton(true);
@@ -83895,6 +84245,7 @@ First element: \`${exampleSnippet}\``,
     async stopEventsCapture() {
       var _a2, _b;
       const startedAt = (_a2 = getEventsCaptureStartedAt()) != null ? _a2 : this._eventsCaptureStartedAt;
+      const asTest = getEventsCaptureAsTest();
       this._eventsCaptureStartedAt = null;
       try {
         clearEventsCaptureStartedAt();
@@ -83919,6 +84270,15 @@ First element: \`${exampleSnippet}\``,
       if (!((_b = this.config) == null ? void 0 : _b.enableDashboard)) return;
       const root2 = document.getElementById("tracebug-root");
       if (!root2) return;
+      if (asTest) {
+        try {
+          const t2 = await Promise.resolve().then(() => (init_test_recording(), test_recording_exports));
+          await t2.saveRecordedTest(root2);
+        } catch (err) {
+          console.warn("[TraceBug] Failed to save the recorded test:", err);
+        }
+        return;
+      }
       try {
         const m = await Promise.resolve().then(() => (init_quick_bug(), quick_bug_exports));
         if (!m.isQuickBugOpen()) await m.showQuickBugCapture(root2);

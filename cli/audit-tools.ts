@@ -9,6 +9,7 @@
 // `untrusted` key. Only TraceBug's own values (ids, rule ids, severities,
 // counts, category limitations) are outside it.
 
+import { confineSearchDir, sourceRoots } from "./path-scope";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AuditCategory, AuditEvidence, AuditFindingKeys, AuditRunOf } from "../src/audit/types";
@@ -183,7 +184,11 @@ export function searchHints(hints: string[], searchDir: string): Array<{ hint: s
   return results;
 }
 
-export function toolGetFinding(load: Loader, args: { file: string; findingId?: string; id?: string; searchDir?: string }) {
+export function toolGetFinding(
+  load: Loader,
+  args: { file: string; findingId?: string; id?: string; searchDir?: string },
+  roots: readonly string[] = sourceRoots(process.cwd()),
+) {
   const { run } = requireAudit(load, args.file);
   const wanted = args.findingId ?? args.id;
   if (!wanted) throw new Error("get_finding needs `findingId`: one of the `id` values get_audit lists.");
@@ -194,7 +199,8 @@ export function toolGetFinding(load: Loader, args: { file: string; findingId?: s
   const ev = f.evidence ?? {};
   const hints = [...(ev.hints ?? [])];
   if (ev.text && !hints.includes(ev.text)) hints.push(ev.text);
-  const searchDir = args.searchDir ? path.resolve(process.cwd(), args.searchDir) : null;
+  // Confined to --dir and the working directory (audit MCP-5).
+  const searchDir = args.searchDir ? confineSearchDir(args.searchDir, roots) : null;
   const category = run.categories.find((c) => c.name === f.category);
   return {
     note: UNTRUSTED_NOTE,

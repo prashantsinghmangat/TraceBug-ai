@@ -47,6 +47,55 @@ export function saveAsTestButton(ticket: StoredSession, report: BugReport | null
   return slot;
 }
 
+// ── Tests linked to a ticket (the ticket's Info tab in Home) ────────────────
+// The test made from this capture, and any test the tester linked to it
+// ("ticket 1121 has test Checkout"). Links are kept on the test (ticketIds) and
+// only Home can change them. Tests of the ticket's own site only.
+export function linkedTestsSection(ticketId: string, origin: string): HTMLElement {
+  const list = h("ul", { class: "linked-list", "data-home": "linked-tests" });
+  const note = h("p", { class: "muted", "data-home": "linked-tests-note" });
+  const pick = h("select", { "data-home": "link-test-pick", "aria-label": "Saved test to link" }) as HTMLSelectElement;
+  const linkBtn = iconButton(icon("plus"), "Link test", { class: "secondary", "data-action": "link-test" });
+  const row = h("div", { class: "add-step-row", "data-home": "link-test-row" }, pick, linkBtn);
+  const sec = section("Tests", list, note, row);
+  sec.setAttribute("data-home", "ticket-tests");
+
+  const setLinks = async (testId: string, link: boolean) => {
+    const got = await send<{ test: SavedTest }>("tb:tests:get", { id: testId });
+    if (!got.ok) { announce(got.error || "Couldn't read the test."); return; }
+    const ids = (got.test.ticketIds || []).filter((x) => x !== ticketId);
+    if (link) ids.push(ticketId);
+    const r = await send("tb:tests:save", { test: { ...got.test, ticketIds: ids } });
+    announce(r.ok ? (link ? "Test linked" : "Test unlinked") : (r.error || "Couldn't save the link."));
+    await load();
+  };
+
+  const load = async () => {
+    const res = await send<{ tests: SavedTest[] }>("tb:tests:list", { origin });
+    const tests = res.ok ? res.tests || [] : [];
+    const linked = tests.filter((t) => t.fromSessionId === ticketId || (t.ticketIds || []).includes(ticketId));
+    list.textContent = "";
+    for (const t of linked) {
+      const byLink = (t.ticketIds || []).includes(ticketId);
+      const unlink = byLink ? iconButton(icon("close", 14), `Unlink ${t.name}`, { class: "secondary small icon-only-sm", "data-action": "unlink-test", title: "Unlink this test" }, false) : null;
+      unlink?.addEventListener("click", () => { void setLinks(t.id, false); });
+      list.appendChild(h("li", { "data-test-id": t.id },
+        h("a", { href: testHash(t.id), text: t.name }),
+        h("span", { class: "muted", text: t.fromSessionId === ticketId ? " · saved from this capture" : " · linked" }),
+        unlink));
+    }
+    note.textContent = linked.length ? "" : "No tests yet. Save this capture as a test, or link a test you already have.";
+    note.hidden = !!linked.length;
+    const others = tests.filter((t) => !linked.includes(t));
+    pick.textContent = "";
+    others.forEach((t) => pick.appendChild(h("option", { value: t.id, text: t.name })));
+    row.hidden = !others.length;
+  };
+  linkBtn.addEventListener("click", () => { if (pick.value) void setLinks(pick.value, true); });
+  void load();
+  return sec;
+}
+
 // ── Record a test ───────────────────────────────────────────────────────────
 // Opens the start page in a new tab and starts an events-only capture there
 // (worker: startTestRecording). Home has no activeTab grant on that tab, so
@@ -103,7 +152,7 @@ function lastRunText(t: SavedTest): string {
   const r = t.lastRun;
   if (!r) return "Not run yet";
   const when = formatWhen(r.startedAt, Date.now());
-  if (r.result === "passed") return `Passed · ${when}`;
+  if (r.result === "passed") return `${t.steps.some((s) => s.kind === "assert") ? "Passed" : "Passed (no checks)"} · ${when}`;
   if (r.result === "failed") return `Failed${typeof r.failedStep === "number" ? ` at step ${r.failedStep + 1}` : ""} · ${when}`;
   return `${r.result === "stopped" ? "Stopped" : "Couldn't finish"} · ${when}`;
 }
@@ -297,6 +346,21 @@ export async function renderTest(content: HTMLElement, id: string, isCurrent: ()
     content.appendChild(section("Bug it was recorded on",
       h("p", { text: saved.failure.display }),
       h("p", { class: "muted", text: "The exported test also fails while this still happens." })));
+  }
+  // Tickets this test is linked to (linked from the ticket's page in Home). Gone tickets are left out.
+  if (saved.ticketIds && saved.ticketIds.length) {
+    const ul = h("ul", { class: "linked-list", "data-home": "test-linked-tickets" });
+    const linkedSec = section("Linked tickets", ul);
+    content.appendChild(linkedSec);
+    void (async () => {
+      for (const tid of saved.ticketIds || []) {
+        const got = await send<{ meta: { title?: string; displayTitle?: string } ; ticket: { title?: string } }>("tb:tickets:get", { id: tid });
+        if (!got.ok) continue;
+        const name = got.ticket?.title || got.meta?.title || "Untitled ticket";
+        ul.appendChild(h("li", {}, h("a", { href: captureHash(tid), text: name })));
+      }
+      if (!ul.children.length) linkedSec.remove();
+    })();
   }
   renderSteps();
   // Steps of the latest run: done ones ticked, the failed one marked.

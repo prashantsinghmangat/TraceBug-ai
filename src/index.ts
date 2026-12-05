@@ -32,6 +32,8 @@ import {
   getEventsCaptureStartedAt,
   setEventsCaptureStartedAt,
   clearEventsCaptureStartedAt,
+  getEventsCaptureAsTest,
+  setEventsCaptureAsTest,
   generateSessionId,
   appendEvent,
   updateSessionError,
@@ -1229,6 +1231,7 @@ class TraceBugSDK {
         startedAt: eventsStartedAt,
         onStop: () => { this.stopEventsCapture().catch(() => {}); },
         getCounts: () => this._captureCounts(),
+        asTest: getEventsCaptureAsTest(),
       });
       try { syncTrackButton(true); } catch {}
     }
@@ -1272,7 +1275,7 @@ class TraceBugSDK {
    * Returns false only when there is no dashboard root to mount the HUD into —
    * without a Stop control the user would have no way to end the capture.
    */
-  async startEventsCapture(): Promise<boolean> {
+  async startEventsCapture(opts?: { asTest?: boolean }): Promise<boolean> {
     const root = document.getElementById("tracebug-root");
     if (!root) {
       console.warn("[TraceBug] Events capture needs the dashboard mounted (no #tracebug-root)");
@@ -1289,6 +1292,8 @@ class TraceBugSDK {
     // Persisted so a navigation mid-capture re-mounts the HUD (and only for a
     // HUD-driven capture — the toolbar's track button owns its own stop).
     try { setEventsCaptureStartedAt(this._eventsCaptureStartedAt); } catch {}
+    // Record a test (popup card, Home): Stop saves the steps as a test instead of opening the ticket.
+    try { setEventsCaptureAsTest(!!opts?.asTest); } catch {}
     // Tell the worker this tab is capturing, and on which origin. From here
     // the WORKER decides whether a capture is running — page storage is
     // per-origin and cannot answer that after a cross-site move.
@@ -1303,6 +1308,7 @@ class TraceBugSDK {
       startedAt: this._eventsCaptureStartedAt,
       onStop: () => { this.stopEventsCapture().catch(() => {}); },
       getCounts: () => this._captureCounts(),
+      asTest: !!opts?.asTest,
     });
     try { syncTrackButton(true); } catch {}
     // Say what this capture cannot show, NOW, while the user can still do
@@ -1334,6 +1340,7 @@ class TraceBugSDK {
     // Prefer the persisted start: a capture that crossed a navigation has a
     // real start time there and only a per-page one in memory.
     const startedAt = getEventsCaptureStartedAt() ?? this._eventsCaptureStartedAt;
+    const asTest = getEventsCaptureAsTest(); // read before the flags are cleared below
     this._eventsCaptureStartedAt = null;
     // Clear before _endActiveSession so an exception in the stash below can't
     // leave the flag behind and re-mount a HUD for a session that has ended.
@@ -1351,6 +1358,15 @@ class TraceBugSDK {
     if (!this.config?.enableDashboard) return;
     const root = document.getElementById("tracebug-root");
     if (!root) return;
+    if (asTest) {
+      try {
+        const t = await import("./ui/test-recording");
+        await t.saveRecordedTest(root);
+      } catch (err) {
+        console.warn("[TraceBug] Failed to save the recorded test:", err);
+      }
+      return;
+    }
     try {
       const m = await import("./ui/quick-bug");
       if (!m.isQuickBugOpen()) await m.showQuickBugCapture(root);

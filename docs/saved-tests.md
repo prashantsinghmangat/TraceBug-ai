@@ -43,10 +43,16 @@ What a test keeps:
 - **Never** a masked value. Passwords, tokens and other fields TraceBug masked at capture become steps marked
   **asked at run**: Replay asks you for a value each time and doesn't save it.
 
-**Record a test from Home.** Home → Tests → **Record a test** → type the start page → **Start recording**.
-TraceBug asks once for access to that site, opens it in a new tab and starts an events-only capture there. Click
-through the flow, add checks, Stop, then **Save as test**. If you don't allow the site, the page still opens: start
-the capture from the TraceBug icon instead.
+**Record a test.** Open the page and choose **Record test** in the TraceBug popup (or Home → Tests → **Record a
+test** → type the start page → **Start recording**; Home asks once for access to that site and opens it in a new
+tab). The recording bar reads **Recording test**. Click through the flow, add checks with **Check**, then press
+Stop: the steps are saved as a test right away, with no review. The toast offers **Open in Home** (to rename or edit
+it) and **Save as ticket**, which opens the ticket for the same capture if you also want to file it; that ticket
+then shows **Open test in Home**. The list button next to **Record test** in the popup opens your saved tests.
+
+**Tests and tickets.** A ticket's page in Home has a **Tests** section: the test saved from that capture, and any
+other test you link to it with **Link test** (for example, ticket 1121 and the "Checkout" test). **✕** unlinks. A
+test's page lists the tickets it is linked to. Links are only made in Home; the website can't change them.
 
 Tests live in the extension's own storage (IndexedDB `tracebug-tests`), separate from tickets. The website you
 test can't read them, and nothing is uploaded. Home → Usage → **Back up tickets and tests** saves them in the backup
@@ -128,6 +134,7 @@ button. Save as test, the Tests section and **Export Playwright test** work the 
 
 - One replay at a time. At most 300 steps per test.
 - Replay drives one tab of the site the test was recorded on. It doesn't follow pop-ups or other sites, upload
-  files, or handle sign-in through another site.
+  files, or handle sign-in through another site. If the page goes to another site during a run, the run fails
+  at that step and nothing more is clicked or typed there.
 - A value TraceBug masked at capture can't be replayed from the recording: mark it asked at run and type it each
   time.

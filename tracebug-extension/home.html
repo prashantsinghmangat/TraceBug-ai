@@ -231,6 +231,9 @@
     .add-step { margin: 8px 0 4px; }
     .add-step-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2, transparent); }
     .add-step-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .linked-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+    .linked-list li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .linked-list li .btn, .linked-list li button { margin-left: auto; }
     .add-step-row .test-step-value { flex: 1 1 220px; }
     .add-step-row select { height: 36px; padding: 0 8px; border: 1px solid var(--field-line); border-radius: var(--radius); background: var(--field); color: var(--text); font: inherit; }
     .test-step[data-run="passed"]::after { content: "✓"; color: var(--ok-text); font-weight: 700; }

@@ -10,7 +10,7 @@
 // live collectors apply here (token shapes, URL redaction, length caps).
 
 import type { EventType } from "./types";
-import { sanitizeTokenShapes } from "./sanitize/cloud-upload";
+import { sanitizeLogText } from "./sanitize/cloud-upload";
 import { redactUrl } from "./url-hygiene";
 import { capMessage } from "./collectors";
 
@@ -56,9 +56,9 @@ export function drainEarlyCapture(emit: Emit, win: Window = window): number {
   for (const e of entries) {
     if (!e || !TYPES.has(e.type) || typeof e.message !== "string") continue;
     const error: Record<string, unknown> = {
-      message: sanitizeTokenShapes(capMessage(e.message)),
+      message: sanitizeLogText(capMessage(e.message)),
     };
-    if (typeof e.stack === "string" && e.stack) error.stack = sanitizeTokenShapes(capMessage(e.stack));
+    if (typeof e.stack === "string" && e.stack) error.stack = sanitizeLogText(capMessage(e.stack));
     if (e.type === "error") {
       if (typeof e.source === "string") error.source = redactUrl(e.source);
       if (typeof e.line === "number") error.line = e.line;

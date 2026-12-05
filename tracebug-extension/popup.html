@@ -317,6 +317,21 @@
           <span class="audit-tx"><b>Performance &amp; SEO</b><span>This page load's timings and files; page tags, robots.txt</span></span></button>
       </div>
 
+      <!-- Record test (2.0, ADR 013): an events-only capture whose Stop saves the
+           steps as a test. The side button opens Home's Tests list. -->
+      <div class="action-card">
+        <button type="button" class="action-card-main" id="btnRecordTest" title="Click through a flow on this page. Stop saves it as a test you can replay after a fix; you can still save it as a ticket.">
+          <span class="action-card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg></span>
+          <span class="action-card-text">
+            <span class="action-card-title">Record test</span>
+            <span class="action-card-sub">Saves on Stop</span>
+          </span>
+        </button>
+        <button type="button" class="action-card-chev" id="btnOpenTests" title="Your saved tests, in Home" aria-label="Open saved tests in Home">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+        </button>
+      </div>
+
       <!-- Tools dock — Tickets / Inspect. Screenshot moved into its own card
            above (2026-10-27); Audit is the third card (2026-11-16). -->
       <div class="dock dock-2">

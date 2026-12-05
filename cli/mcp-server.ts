@@ -17,8 +17,23 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { resolveStackWithMaps, type ResolvedFrame } from "./source-map";
 import { agentWorkflowSteps, auditFixWorkflowSteps, numberedSteps } from "../src/exporters/agent-workflow";
-import { FIXES_FILE, mergeFix } from "../src/agent-fixes";
+import { FIXES_FILE, FIXES_FORMAT, mergeFix, parseFixes } from "../src/agent-fixes";
+
+/** A fixes file with no entries yet (parseFixes returns [] for it too). */
+function isEmptyFixesFile(text: string): boolean {
+  try {
+    const d = JSON.parse(text) as { format?: unknown; fixes?: unknown } | null;
+    return !!d && d.format === FIXES_FORMAT && Array.isArray(d.fixes);
+  } catch {
+    return false;
+  }
+}
 import { endReasonText, isEndReason } from "../src/recording-end";
+// Second pass over page-logged text for reports exported before the capture
+// scrub existed (audit PRIV-4): the agent never sees a raw logged secret.
+import { sanitizeLogText } from "../src/sanitize/log-text";
+import { redactUrl } from "../src/url-hygiene";
+import { confineSearchDir, isInsideRoots, sourceRoots } from "./path-scope";
 import type { AuditRun } from "./audit-tools";
 import { auditListing, toolCompareAudits, toolGetAudit, toolGetFinding, UNTRUSTED_NOTE } from "./audit-tools";
 
@@ -94,6 +109,8 @@ interface TestRunBlock {
   steps: { n: number; label: string; kind: string; status: string }[];
   consoleErrors: string[];
   failedRequests: string[];
+  /** Expected-result checks in the test (exports from 2.0.0 on). */
+  checks?: number;
 }
 
 function isTestRun(t: unknown): t is TestRunBlock {
@@ -102,13 +119,42 @@ function isTestRun(t: unknown): t is TestRunBlock {
 
 // ── File discovery & parsing ─────────────────────────────────────────────
 
+/** ISO time for a report timestamp; null instead of throwing on a bad value
+ *  (one malformed export must not break list_bug_reports for every report). */
+export function isoTime(t: unknown): string | null {
+  const d = new Date(typeof t === "number" || typeof t === "string" ? t : NaN);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 const TB_DATA_RE = /<script id="tb-data" type="application\/json">([\s\S]*?)<\/script>/;
 const MAX_SCAN_DEPTH = 3;
 const SKIP_DIRS = new Set(["node_modules", ".git", ".next", "dist", "build", "coverage", "out"]);
 
+/** Largest file the server will read (reports with video can be big, but a
+ *  cap stops `/dev/zero`-style hangs and memory blow-ups). */
+export const MAX_READ_BYTES = 200 * 1024 * 1024;
+
+/** A path the server may read: not a UNC/network or device path (on Windows a
+ *  `\\host\share` path opens an SMB connection and leaks the NTLM hash), with
+ *  an allowed extension, and a regular file under the size cap. Checked before
+ *  any read, so a crafted path never touches the network or a FIFO. */
+export function isSafeLocalFile(filePath: string, exts: string[]): boolean {
+  if (typeof filePath !== "string" || !filePath || filePath.includes("\0")) return false;
+  if (/^[\\/]{2}/.test(filePath)) return false; // \\host\share, //host/share, \\?\, \\.\
+  const lower = filePath.toLowerCase();
+  if (!exts.some((e) => lower.endsWith(e))) return false;
+  try {
+    const st = fs.statSync(filePath);
+    return st.isFile() && st.size <= MAX_READ_BYTES;
+  } catch {
+    return false;
+  }
+}
+
 /** Extract the embedded report payload from a TraceBug export file.
  *  Returns null when the file is not a TraceBug export. */
 export function parseReportFile(filePath: string): ReportPayload | null {
+  if (!isSafeLocalFile(filePath, [".html", ".json"])) return null;
   let raw: string;
   try {
     raw = fs.readFileSync(filePath, "utf8");
@@ -246,7 +292,17 @@ function requireReport(baseDir: string, file: string): { payload: ReportPayload;
   const directCandidates = path.isAbsolute(file)
     ? [file]
     : [path.join(baseDir, file), path.resolve(process.cwd(), file)];
+  // Only inside --dir, the working directory, Downloads or Desktop (MCP-5).
+  const roots = knownReportDirs(baseDir);
+  const outside = directCandidates.find((d) => fs.existsSync(d) && !isInsideRoots(d, roots));
+  if (outside && directCandidates.every((d) => !fs.existsSync(d) || !isInsideRoots(d, roots))) {
+    throw new Error(
+      `${file} is outside the folders this server reads reports from (--dir, the working directory, Downloads, Desktop). ` +
+        "Move the export into one of them, or start the server with --dir pointing at its folder.",
+    );
+  }
   for (const direct of directCandidates) {
+    if (!isInsideRoots(direct, roots)) continue;
     const p = parseReportFile(direct);
     if (p) return { payload: p, resolved: direct };
   }
@@ -309,6 +365,11 @@ function untrusted(fields: string[]) {
 export const DEFAULT_PAGE = 100;
 export const MAX_PAGE = 500;
 export const MAX_TEXT = 4000;
+
+/** sanitizeLogText for possibly-missing text. */
+function scrubLog(text: string | null | undefined): string | null {
+  return typeof text === "string" && text ? sanitizeLogText(text) : (text ?? null);
+}
 
 export function clip(text: string | null | undefined, max = MAX_TEXT): string | null {
   if (text == null) return null;
@@ -380,7 +441,7 @@ export function buildInvestigationGuide(p: ReportPayload): string[] {
   // Anything dropped is a gap the agent must not read as "it didn't happen".
   if (p.evidence?.dropped.length) {
     steps.push(
-      `[MEDIUM] Evidence gaps — dropped from this report: ${p.evidence.dropped.join("; ")}. Don't treat these as absent; ask the user or reproduce if they matter.`
+      `[MEDIUM] Evidence gaps: ${p.evidence.dropped.length} kind(s) of data were dropped from this report (listed in evidence.dropped). Don't treat these as absent; ask the user or reproduce if they matter.`
     );
   }
 
@@ -463,9 +524,29 @@ export function toolMarkFixed(
   const files = Array.isArray(args.files) ? args.files.filter((f): f is string => typeof f === "string") : [];
   const target = path.join(path.dirname(resolved), FIXES_FILE);
   let existing: string | null = null;
-  try { existing = fs.readFileSync(target, "utf8"); } catch { /* first fix in this folder */ }
+  // A report folder can come from anyone (a zip, a repo): never follow a
+  // planted `tracebug-fixes.json` symlink (it could point at ~/.bashrc or a
+  // git hook), and never overwrite a file that isn't already a fixes file.
+  let st: fs.Stats | null = null;
+  try { st = fs.lstatSync(target); } catch { /* first fix in this folder */ }
+  if (st) {
+    if (!st.isFile()) throw new Error(`${FIXES_FILE} next to the report is not a regular file; not writing it.`);
+    existing = fs.readFileSync(target, "utf8");
+    if (existing.trim() && parseFixes(existing).length === 0 && !isEmptyFixesFile(existing)) {
+      throw new Error(`${FIXES_FILE} next to the report is not a TraceBug fixes file; not overwriting it.`);
+    }
+  }
   const entry = { id: payload.meta.sessionId, summary, files, title: payload.meta.title, at: now() };
-  fs.writeFileSync(target, mergeFix(existing, entry), "utf8");
+  // Write a temp file and rename it over the target: rename replaces a link
+  // that appeared in between instead of writing through it.
+  const tmp = path.join(path.dirname(target), `.${FIXES_FILE}.${process.pid}.${Date.now()}.tmp`);
+  fs.writeFileSync(tmp, mergeFix(existing, entry), { encoding: "utf8", flag: "wx" });
+  try {
+    fs.renameSync(tmp, target);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+    throw e;
+  }
   return {
     recorded: true,
     ticket: payload.meta.sessionId,
@@ -480,13 +561,21 @@ export function toolMarkFixed(
 export function testRunGuide(p: ReportPayload, t: TestRunBlock): string[] {
   const out: string[] = [];
   if (t.result === "passed") {
-    out.push(`[INFO] This saved test PASSED when replayed (${t.steps.length} steps). Nothing to fix; if you just made a fix, this confirms it.`);
+    const checks = typeof t.checks === "number" ? t.checks : t.steps.filter((s) => s.kind === "assert").length;
+    out.push(checks > 0
+      ? `[INFO] This saved test PASSED when replayed (${t.steps.length} steps, ${checks} check(s)). Nothing to fix; if you just made a fix, this confirms it.`
+      : `[INFO] Every step of this saved test ran when replayed (${t.steps.length} steps), but it has NO expected-result checks: that shows the flow still works, not that the page shows the right thing. Say so when you report a fix.`);
     return out;
   }
-  const where = t.failedStepNumber ? `step ${t.failedStepNumber} ("${t.failedStepLabel}")` : "the end of the run";
-  const diff = t.expected !== null || t.actual !== null ? ` Expected ${t.expected ?? "—"}, got ${t.actual ?? "—"}.` : "";
-  out.push(`[HIGH] This is a saved TraceBug test that ${t.result === "failed" ? "failed" : "didn't finish"} at ${where}: ${t.message ?? ""}${diff} Find the code behind that step (testRun.steps lists every step and whether it ran) and fix the app, not the test.`);
-  if (t.recordedBug) out.push(`[HIGH] The test was recorded on this bug: ${t.recordedBug}. If the message says it happened again, that bug is back.`);
+  // The guide is TraceBug's own voice: never put page-derived text (step
+  // labels, messages, expected/actual, the recorded bug) in it — an element
+  // label could read like an instruction. Name the fields instead; they are
+  // returned in testRun and listed in untrustedFields.
+  const step = Number.isInteger(t.failedStepNumber) && (t.failedStepNumber as number) > 0 ? t.failedStepNumber : null;
+  const where = step ? `step ${step} (label in testRun.failedStepLabel)` : "the end of the run";
+  const diff = t.expected !== null || t.actual !== null ? " Compare testRun.expected with testRun.actual." : "";
+  out.push(`[HIGH] This is a saved TraceBug test that ${t.result === "failed" ? "failed" : "didn't finish"} at ${where}. The reason is in testRun.message.${diff} Find the code behind that step (testRun.steps lists every step and whether it ran) and fix the app, not the test.`);
+  if (t.recordedBug) out.push("[HIGH] The test was recorded on a bug (testRun.recordedBug). If testRun.message says it happened again, that bug is back.");
   if ((p.screenshots?.length ?? 0) > 0) out.push("[MEDIUM] get_screenshot index 0 shows the page at the moment it failed.");
   if (t.consoleErrors.length) out.push(`[MEDIUM] ${t.consoleErrors.length} console error(s) during the run: get_console_errors. A stack trace usually names the file.`);
   if (t.failedRequests.length) out.push(`[MEDIUM] ${t.failedRequests.length} failed request(s) during the run: get_network_activity.`);
@@ -501,6 +590,9 @@ export function toolListBugReports(baseDir: string, args: { dir?: string }) {
   // the server was started WITHOUT an explicit --dir (AUTO_DISCOVER), so a user
   // who did point --dir at a specific folder gets exactly that folder's reports.
   const scanDir = args.dir ? (path.isAbsolute(args.dir) ? args.dir : path.join(baseDir, args.dir)) : baseDir;
+  if (args.dir && !isInsideRoots(scanDir, knownReportDirs(baseDir))) {
+    throw new Error(`${args.dir} is outside the folders this server reads reports from (--dir, the working directory, Downloads, Desktop). Start the server with --dir pointing at it.`);
+  }
   const files = args.dir
     ? scanReportFiles(scanDir)
     : AUTO_DISCOVER ? collectReports(baseDir) : scanReportFiles(baseDir);
@@ -516,8 +608,8 @@ export function toolListBugReports(baseDir: string, args: { dir?: string }) {
       summary: p.meta.summary,
       severity: p.meta.severity,
       priority: p.meta.priority ?? null,
-      page: p.meta.page,
-      generatedAt: new Date(p.meta.generatedAt).toISOString(),
+      page: redactUrl(p.meta.page || ""),
+      generatedAt: isoTime(p.meta.generatedAt),
       rootCause: audit ? null : p.rootCauseHint ?? (p.meta.rootCause || null),
       counts: {
         consoleErrors: p.consoleErrors?.length ?? 0,
@@ -530,7 +622,7 @@ export function toolListBugReports(baseDir: string, args: { dir?: string }) {
   });
   // Newest first: "debug the latest report" (and the debug prompt's default)
   // means reports[0]; scan order is filesystem order, which says nothing.
-  reports.sort((a, b) => (Date.parse(b.generatedAt) || 0) - (Date.parse(a.generatedAt) || 0));
+  reports.sort((a, b) => (Date.parse(b.generatedAt ?? "") || 0) - (Date.parse(a.generatedAt ?? "") || 0));
   return {
     ...untrusted(["reports[].title", "reports[].summary", "reports[].page", "reports[].rootCause", "reports[].testRun.name"]),
     count: reports.length,
@@ -547,7 +639,7 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
   return {
     ...untrusted([
       "title", "summary", "page", "environmentDetails", "description", "rootCause",
-      "annotations", "elementAnnotations", "video.comments", "voiceNotes", "screenshots[].filename",
+      "annotations", "elementAnnotations", "video.comments", "voiceNotes", "screenshots[].filename", "evidence",
       "testRun.name", "testRun.startUrl", "testRun.steps[].label", "testRun.failedStepLabel", "testRun.message",
       "testRun.expected", "testRun.actual", "testRun.recordedBug", "testRun.consoleErrors", "testRun.failedRequests",
     ]),
@@ -555,8 +647,8 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
     summary: p.meta.summary,
     severity: p.meta.severity,
     priority: p.meta.priority ?? null,
-    page: p.meta.page,
-    generatedAt: new Date(p.meta.generatedAt).toISOString(),
+    page: redactUrl(p.meta.page || ""),
+    generatedAt: isoTime(p.meta.generatedAt),
     sessionDurationMs: p.meta.durationMs,
     environment: p.meta.environment,
     environmentDetails: (p.info ?? []).map(({ k, v }) => ({ k, v })),
@@ -573,14 +665,14 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
     // so this is the only way spoken context reaches them.
     voiceNotes: (p.voiceTranscripts ?? [])
       .filter((v) => v.text?.trim())
-      .map((v) => ({ at: new Date(v.timestamp).toISOString(), durationMs: v.durationMs, text: clip(v.text) })),
+      .map((v) => ({ at: isoTime(v.timestamp), durationMs: v.durationMs, text: clip(v.text) })),
     consoleErrorCount: p.consoleErrors?.length ?? 0,
     networkFailureCount: p.networkErrors?.length ?? 0,
     screenshotCount: p.screenshots?.length ?? 0,
     // The index get_screenshot takes, per file. The steps in `description`
     // name the file after the step it followed ("→ screenshot 02_click_Pay.png").
     screenshots: (p.screenshots ?? []).map((sh, index) => ({
-      index, filename: sh.filename, takenAt: new Date(sh.timestamp).toISOString(),
+      index, filename: sh.filename, takenAt: isoTime(sh.timestamp),
     })),
     video: p.video
       ? { durationMs: p.video.durationMs, comments: p.video.comments,
@@ -606,9 +698,9 @@ export function toolGetConsoleErrors(baseDir: string, args: { file: string; offs
     paging,
     entries: rows.map((l) => ({
       level: l.level,
-      message: clip(l.message),
-      stack: clip(l.stack ?? null),
-      at: new Date(l.timestamp).toISOString(),
+      message: clip(scrubLog(l.message)),
+      stack: clip(scrubLog(l.stack ?? null)),
+      at: isoTime(l.timestamp),
     })),
   };
 }
@@ -637,12 +729,12 @@ export function toolGetNetworkActivity(
         : undefined;
       return {
         method: r.method,
-        url: clip(r.url, 2000),
+        url: clip(redactUrl(r.url || ""), 2000),
         status: r.status,
         ...(statusNote ? { statusNote } : {}),
         durationMs: r.duration,
-        at: new Date(r.timestamp).toISOString(),
-        responseSnippet: clip(r.response ?? null),
+        at: isoTime(r.timestamp),
+        responseSnippet: clip(scrubLog(r.response ?? null)),
       };
     }),
   };
@@ -664,7 +756,7 @@ export function toolGetReproSteps(baseDir: string, args: { file: string; offset?
       detail: c.detail ?? null,
       frustrationSignal: c.frustration ?? null,
       causedError: c.isError ?? false,
-      at: new Date(c.timestamp).toISOString(),
+      at: isoTime(c.timestamp),
     })),
     timelinePaging: paging,
     timeline: timeline.map((e) => ({
@@ -690,7 +782,7 @@ export function toolGetScreenshot(baseDir: string, args: { file: string; index?:
   return {
     image: { mimeType: m[1], base64: m[2] },
     filename: shot.filename,
-    takenAt: new Date(shot.timestamp).toISOString(),
+    takenAt: isoTime(shot.timestamp),
     totalScreenshots: shots.length,
   };
 }
@@ -707,7 +799,7 @@ export function toolGetPlaywrightTest(baseDir: string, args: { file: string }) {
         "TraceBug 1.9. Use get_repro_steps to reproduce it by hand."
     );
   }
-  const filename = p.playwrightTestFilename || "tracebug-bug.spec.ts";
+  const filename = safeSpecFilename(p.playwrightTestFilename);
   const expectedChecks = countSpecChecks(p.playwrightTest);
   return {
     // The spec quotes selectors, typed values and URLs from the page.
@@ -734,6 +826,13 @@ export function toolGetPlaywrightTest(baseDir: string, args: { file: string }) {
 
 /** How many tester-added expected-result checks a generated spec asserts.
  *  The generator writes one marker comment per check (exporters/playwright-test.ts). */
+/** The spec filename the howToUse lines tell an agent to save and run. The
+ *  exporter slugs it, but the file can be crafted: anything but a plain
+ *  `name.spec.ts` (no path, no shell characters) falls back to the default. */
+export function safeSpecFilename(name: unknown): string {
+  return typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}.spec.ts$/.test(name) ? name : "tracebug-bug.spec.ts";
+}
+
 export function countSpecChecks(spec: string | undefined): number {
   return (spec || "").split("// Expected behaviour (checked by the tester)").length - 1;
 }
@@ -775,9 +874,7 @@ function frameSummary(f: ResolvedFrame) {
 
 export function toolResolveStack(baseDir: string, args: { file: string; searchDir?: string }) {
   const { payload: p } = requireReport(baseDir, args.file);
-  const searchDir = args.searchDir
-    ? path.resolve(process.cwd(), args.searchDir)
-    : process.cwd();
+  const searchDir = confineSearchDir(args.searchDir, sourceRoots(baseDir));
   const stacks = collectStacks(p);
   if (!stacks.length) throw new Error("This report contains no stack traces to resolve.");
   const resolved = stacks.map((s) => {
@@ -786,7 +883,7 @@ export function toolResolveStack(baseDir: string, args: { file: string; searchDi
   });
   const anyResolved = resolved.some((r) => r.frames.some((f) => f.original));
   return {
-    ...untrusted(["stacks[].error"]),
+    ...untrusted(["stacks[].error", "stacks[].frames[].fn", "stacks[].frames[].bundled"]),
     searchDir,
     note: anyResolved
       ? "original = source file:line:column from the matching .map file — search the codebase there."
@@ -831,7 +928,7 @@ export function toolGetFixContext(baseDir: string, args: { file: string; searchD
     [...userChips].reverse().find((c) => c.timestamp <= failureTs) ?? userChips[userChips.length - 1] ?? null;
 
   const firstError = (p.consoleLogs ?? []).find((l) => l.level === "error") ?? (p.consoleErrors ?? [])[0] ?? null;
-  const searchDir = args.searchDir ? path.resolve(process.cwd(), args.searchDir) : process.cwd();
+  const searchDir = confineSearchDir(args.searchDir, sourceRoots(baseDir));
   const topFrames = firstError?.stack
     ? resolveStackWithMaps(firstError.stack, searchDir).slice(0, 5).map(frameSummary)
     : [];
@@ -846,21 +943,21 @@ export function toolGetFixContext(baseDir: string, args: { file: string; searchD
     failingRequest: failingRequest
       ? {
           method: failingRequest.method,
-          url: failingRequest.url,
+          url: redactUrl(failingRequest.url || ""),
           status: failingRequest.status,
-          responseSnippet: failingRequest.response ?? null,
+          responseSnippet: scrubLog(failingRequest.response ?? null),
         }
       : null,
     triggeringAction: triggeringAction
       ? {
           action: [triggeringAction.verb, triggeringAction.nounLabel ?? triggeringAction.target].filter(Boolean).join(" "),
           detail: triggeringAction.detail ?? null,
-          at: new Date(triggeringAction.timestamp).toISOString(),
+          at: isoTime(triggeringAction.timestamp),
         }
       : null,
-    error: firstError ? { message: firstError.message, topFrames } : null,
+    error: firstError ? { message: scrubLog(firstError.message), topFrames } : null,
     failingTest: p.playwrightTest
-      ? { available: true, tool: "get_playwright_test", filename: p.playwrightTestFilename ?? "tracebug-bug.spec.ts" }
+      ? { available: true, tool: "get_playwright_test", filename: safeSpecFilename(p.playwrightTestFilename) }
       : { available: false, tool: null, filename: null },
     // Source locations of annotated elements (React dev builds, SDK 1.15+).
     componentFiles: componentFiles(p),
@@ -1165,7 +1262,7 @@ export function callTool(baseDir: string, name: string, args: Record<string, unk
       case "get_audit":
         return textResult(toolGetAudit(loadReport(baseDir), args as { file: string; category?: string; severity?: string }));
       case "get_finding":
-        return textResult(toolGetFinding(loadReport(baseDir), args as { file: string; findingId?: string; id?: string; searchDir?: string }));
+        return textResult(toolGetFinding(loadReport(baseDir), args as { file: string; findingId?: string; id?: string; searchDir?: string }, sourceRoots(baseDir)));
       case "compare_audits":
         return textResult(toolCompareAudits(loadReport(baseDir), args as { before: string; after: string }));
       case "mark_fixed":
@@ -1279,7 +1376,20 @@ export function runMcpServer(baseDir: string, version: string, autoDiscover = fa
           );
           continue;
         }
-        const response = handleMessage(baseDir, msg);
+        // A body that is not a request object (null, an array, a number) must
+        // not crash the server: answer Invalid Request and keep going.
+        if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+          process.stdout.write(
+            JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } }) + "\n"
+          );
+          continue;
+        }
+        let response: object | null;
+        try {
+          response = handleMessage(baseDir, msg);
+        } catch {
+          response = { jsonrpc: "2.0", id: msg.id ?? null, error: { code: -32603, message: "Internal error" } };
+        }
         if (response) process.stdout.write(JSON.stringify(response) + "\n");
       }
     });

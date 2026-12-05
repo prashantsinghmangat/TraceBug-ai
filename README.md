@@ -157,7 +157,8 @@ Safari build — on Safari, use the npm SDK).
 Turn a captured bug into a test, then run it again after the fix. A pass proves the bug is gone.
 
 - **Save as test** on a ticket (or on a saved capture in Home) keeps the clicks, typing, choices and the checks you
-  made with **Check** on the recording bar. **Record a test** in Home → Tests records a new flow from scratch.
+  made with **Check** on the recording bar. **Record test** in the popup records a new flow and saves it as a test
+  when you press Stop (you can still save it as a ticket). Link any test to a ticket in Home.
 - In Home → **Tests** you rename a test, change the start page or a typed value, remove or **+ Add a step**, and
   export it as a Playwright `.spec.ts`. Passwords and other hidden values are never stored: Replay asks for them.
 - **Replay** (Chrome and Edge) opens the start page in a new tab and does each step for real. The result is

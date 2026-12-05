@@ -16,6 +16,9 @@ All notable changes to TraceBug are documented here.
   other hidden fields are never stored: they are asked at each run. Tests live in Home → **Tests**, never uploaded.
   There you rename a test, edit or remove steps, **+ Add a step** (a click, typing, a check, a page), or export it
   as a Playwright test. Once a ticket is saved as a test, its button reads **Open test in Home**.
+  **Record test** in the popup (and Home's Record a test) saves the steps as a test the moment you press Stop; the
+  toast also offers **Save as ticket**. A ticket's page in Home lists its tests, and **Link test** links any saved
+  test of that site to it.
   Steps find their element again more often: ids a chart library or framework makes up on each load are left out
   (older tests with one still work), a step whose position on the page moved still finds it when only one element
   fits, chart parts are named after their label, a click lands on the spot you clicked, and the start page keeps

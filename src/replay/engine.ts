@@ -11,9 +11,18 @@
 // quiet on the network. A run fails at the first step that can't be done or
 // check that doesn't hold, and at the end if the bug the test was recorded on
 // happens again.
+//
+// One site per test (test-store.js keeps the start page and every navigate
+// step on test.origin). The origin is checked before each step AND right
+// before every click, keystroke and value-carrying page script (guardInput):
+// a page that left the site in between gets nothing and the step fails
+// (audit EXT-4). Multi-site flows (sign-in through another site) are not
+// supported.
 
 import type { SavedTest, TestStep } from "../test-steps";
 import { resolveTarget } from "../locator";
+import { redactUrl, redactUrlsInText } from "../url-hygiene";
+import { sanitizeLogText } from "../sanitize/cloud-upload";
 import { probe, focusField, fieldValue, chooseOption, toggleBox, checkElement, type Probe, type AssertResult } from "./page-fns";
 
 export interface Cdp {
@@ -93,6 +102,17 @@ export function pageCall(fn: (...a: any[]) => unknown, ...args: unknown[]): stri
   return `(${fn.toString()})(${resolveTarget.toString()}, ${args.map((a) => JSON.stringify(a === undefined ? null : a)).join(", ")})`;
 }
 
+/** A CDP frame's web origin, or "" for about:blank and other non-web documents. */
+function frameOrigin(frame: { url?: string; securityOrigin?: string } | undefined): string {
+  const raw = frame?.url || "";
+  try {
+    const o = new URL(raw).origin;
+    if (/^https?:/.test(o)) return o;
+  } catch { /* fall through */ }
+  const so = frame?.securityOrigin || "";
+  return /^https?:\/\//.test(so) ? so : "";
+}
+
 export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Promise<RunResult> {
   const sleep = opts.sleep || ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = opts.now || (() => Date.now());
@@ -107,7 +127,13 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
   let lastNetAt = now();
   let mainFrame = "";
   let loading = false;
-  const push = (list: string[], s: string) => { if (list.length < MAX_LIST && s) list.push(s.slice(0, 500)); };
+  /** Origin of the main frame as last reported by CDP ("" until known). */
+  let mainOrigin = "";
+  // Run results are stored and can be exported or sent to AI: scrub them like
+  // every capture path does (query tokens, JWTs, keys), straight from CDP.
+  const push = (list: string[], s: string) => {
+    if (list.length < MAX_LIST && s) list.push(sanitizeLogText(redactUrlsInText(s.slice(0, 2000))).slice(0, 500));
+  };
 
   const off = cdp.onEvent((method, p) => {
     switch (method) {
@@ -119,14 +145,14 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
         lastNetAt = now();
         break;
       case "Network.responseReceived":
-        if (p.response?.status >= 400) push(failedRequests, `${methods.get(p.requestId) || "GET"} ${p.response.url} → ${p.response.status}`);
+        if (p.response?.status >= 400) push(failedRequests, `${methods.get(p.requestId) || "GET"} ${redactUrl(p.response.url || "")} → ${p.response.status}`);
         break;
       case "Network.loadingFinished":
         inflight.delete(p.requestId); lastNetAt = now();
         break;
       case "Network.loadingFailed":
         inflight.delete(p.requestId); lastNetAt = now();
-        if (!p.canceled) push(failedRequests, `${methods.get(p.requestId) || "GET"} ${urls.get(p.requestId) || ""} → ${p.errorText || "FAILED"}`);
+        if (!p.canceled) push(failedRequests, `${methods.get(p.requestId) || "GET"} ${redactUrl(urls.get(p.requestId) || "")} → ${p.errorText || "FAILED"}`);
         break;
       case "Runtime.exceptionThrown": {
         const d = p.exceptionDetails || {};
@@ -142,7 +168,10 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
         if (!mainFrame || p.frameId === mainFrame) loading = true;
         break;
       case "Page.frameNavigated":
-        if (!p.frame?.parentId) { mainFrame = p.frame.id; inflight.clear(); }
+        if (!p.frame?.parentId) {
+          mainFrame = p.frame.id; inflight.clear();
+          mainOrigin = frameOrigin(p.frame);
+        }
         break;
       case "Page.loadEventFired":
       case "Page.frameStoppedLoading":
@@ -170,7 +199,21 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
       await sleep(100);
     }
   };
+  /** Right before every trusted input event: the page must still be the
+   *  test's own site. A step-level check is not enough: the page can redirect
+   *  between that check and the click or the typing (audit EXT-4), and trusted
+   *  input carries the user's cookies to wherever it lands. */
+  const guardInput = async () => {
+    // A navigation in flight may commit to another site under the input:
+    // let it land first, then look at where we are.
+    if (loading) await settle();
+    if (mainOrigin && mainOrigin !== test.origin) {
+      throw new StepFailure(`The page left ${test.origin}.`, test.origin, mainOrigin);
+    }
+    await checkOrigin();
+  };
   const click = async (x: number, y: number) => {
+    await guardInput();
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
@@ -225,7 +268,7 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
         const p = await waitFor(step, false);
         if (p.checked === want) return;
         if (p.hit) await click(p.x!, p.y!);
-        else await evaluate(pageCall(toggleBox, step.target));
+        else { await guardInput(); await evaluate(pageCall(toggleBox, step.target)); }
         await settle();
         const after = await evaluate<Probe>(pageCall(probe, step.target, false));
         if (after?.checked !== undefined && after.checked !== want) {
@@ -237,13 +280,15 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
         const value = step.askAtRun ? opts.values[i] : step.value ?? "";
         if (value === undefined) throw new StepFailure("No value was given for this step.", "a value", "none");
         await waitFor(step, false);
+        await guardInput();
         const f = await evaluate<{ ok: boolean; hadText: boolean }>(pageCall(focusField, step.target));
         if (!f?.ok) throw new StepFailure("The field wasn't found on the page.", "the field is on the page", "not found");
+        await guardInput();
         if (f.hadText) {
           await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
           await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
         }
-        if (value) await cdp.send("Input.insertText", { text: value });
+        if (value) { await guardInput(); await cdp.send("Input.insertText", { text: value }); }
         await settle();
         const got = await evaluate<string | null>(pageCall(fieldValue, step.target));
         // Masked or formatted fields (phone, card) may show it differently: only an empty field is a failure.
@@ -254,8 +299,10 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
         const value = step.askAtRun ? opts.values[i] : step.value ?? "";
         if (value === undefined) throw new StepFailure("No value was given for this step.", "a value", "none");
         await waitFor(step, false);
+        // The value travels inside the page script: same guard as typing.
+        await guardInput();
         const r = await evaluate<{ ok: boolean; options?: string[] }>(pageCall(chooseOption, step.target, value));
-        if (!r?.ok) throw new StepFailure("That option isn't in the list.", value, (r?.options || []).join(", ") || "no options");
+        if (!r?.ok) throw new StepFailure("That option isn't in the list.", step.askAtRun ? "(asked value)" : value, (r?.options || []).join(", ") || "no options");
         await settle();
         return;
       }

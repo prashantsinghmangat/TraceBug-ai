@@ -187,6 +187,19 @@ describe("worker: who may use the test store", () => {
     expect((await send({ type: "tb:tests:save", data: { test: test("new") } }, extPage("home.html"))).code).toBe("not_found");
   });
 
+  it("only Home links a test to tickets; a page's save keeps the links as they are", async () => {
+    await send({ type: "tb:tests:save", data: { test: test("l1") } }, page(A));
+    const linked = await send({ type: "tb:tests:save", data: { test: test("l1", { ticketIds: ["s_1121", "s_1121", "", 5] }) } }, extPage("home.html"));
+    expect(linked.test.ticketIds).toEqual(["s_1121"]);
+    // The site saves the test again, trying to change the links: they stay.
+    const again = await send({ type: "tb:tests:save", data: { test: test("l1", { name: "Renamed", ticketIds: ["evil"] }) } }, page(A));
+    expect(again.ok).toBe(true);
+    expect(again.test.ticketIds).toEqual(["s_1121"]);
+    expect(again.test.name).toBe("Renamed");
+    // Home unlinks.
+    expect((await send({ type: "tb:tests:save", data: { test: test("l1", { ticketIds: [] }) } }, extPage("home.html"))).test.ticketIds).toEqual([]);
+  });
+
   it("Home creates a test from a capture only when asked to, and never over an existing one", async () => {
     const made = await send({ type: "tb:tests:save", data: { create: true, test: test("new", { origin: A }) } }, extPage("home.html"));
     expect(made.ok).toBe(true);

@@ -85,11 +85,14 @@ export function showRecordingHUD(
      *  from 0 and STAY at 0 learns in three seconds what an empty ticket used
      *  to teach them after the fact. Polled with the timer. */
     getCounts?: () => { events: number; requests: number };
+    /** Record a test: the bar says so, and Stop saves the steps as a test. */
+    asTest?: boolean;
   }
 ): void {
   if (_hud) return;
   const eventsOnly = options.mode === "events";
   if (!eventsOnly && !isVideoRecording()) return;
+  const asTest = eventsOnly && !!options.asTest;
 
   _root = root;
   _onStopRequested = options.onStop;
@@ -201,7 +204,7 @@ export function showRecordingHUD(
     <span data-tb-hud="grip" title="Drag to move" aria-label="Drag to move">
       <svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><circle cx="2" cy="3" r="1.2"/><circle cx="6" cy="3" r="1.2"/><circle cx="2" cy="7" r="1.2"/><circle cx="6" cy="7" r="1.2"/><circle cx="2" cy="11" r="1.2"/><circle cx="6" cy="11" r="1.2"/></svg>
     </span>
-    <button class="tb-hud-stop" data-tb-hud="stop" title="${eventsOnly ? "Stop capturing & file a ticket" : "Stop recording"}" aria-label="${eventsOnly ? "Stop capturing" : "Stop recording"}">
+    <button class="tb-hud-stop" data-tb-hud="stop" title="${asTest ? "Stop and save the test" : eventsOnly ? "Stop capturing & file a ticket" : "Stop recording"}" aria-label="${asTest ? "Stop and save the test" : eventsOnly ? "Stop capturing" : "Stop recording"}">
       <span style="width:10px;height:10px;background:#fff;border-radius:2px;display:inline-block"></span>
     </button>
     ${pauseAvailable ? `
@@ -210,7 +213,7 @@ export function showRecordingHUD(
     </button>` : ""}
     <span class="tb-hud-timer" data-tb-hud="timer">${eventsOnly || isVideoLive() ? "00:00" : STARTING_TEXT}</span>
     ${eventsOnly ? `
-    <span class="tb-hud-label" data-tb-hud="label" title="Console, network, clicks and an interactive DOM replay are being captured. No screen recording — nothing is being shared with your browser's screen-share.">Capturing</span>
+    <span class="tb-hud-label" data-tb-hud="label" title="Console, network, clicks and an interactive DOM replay are being captured. No screen recording — nothing is being shared with your browser's screen-share.">${asTest ? "Recording test" : "Capturing"}</span>
     <span class="tb-hud-kind" data-tb-hud="kind" title="This capture records the page's DOM, console and network and replays them. It is not a screen recording — your browser is not sharing your screen.">Replay, not video</span>
     <span class="tb-hud-count" data-tb-hud="count" title="What this capture has recorded so far. If these stay at zero, the page is not producing anything TraceBug can see — content inside embedded frames is the usual reason.">0 events</span>` : `
     <button class="tb-hud-btn" data-tb-hud="mic"

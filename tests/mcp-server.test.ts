@@ -497,7 +497,8 @@ describe('fix-loop tools (get_playwright_test / resolve_stack / get_fix_context)
   });
 
   it('resolve_stack notes when no maps match', () => {
-    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-nomaps-'));
+    // Inside --dir: searchDir is confined to --dir and the working directory (audit MCP-5).
+    const empty = fs.mkdtempSync(path.join(tmpDir, 'tb-nomaps-'));
     try {
       const r = toolResolveStack(tmpDir, { file: 'spec-report.html', searchDir: empty });
       expect(r.note).toContain('No .map files matched');

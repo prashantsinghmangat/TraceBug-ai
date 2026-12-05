@@ -48,6 +48,8 @@ export interface TestRunBlock {
   steps: { n: number; label: string; kind: string; status: StepStatus }[];
   consoleErrors: string[];
   failedRequests: string[];
+  /** Expected-result checks in the test. 0 means a pass only shows the steps ran. */
+  checks: number;
 }
 
 export function stepStatuses(test: SavedTest, run: TestRunRecord): StepStatus[] {
@@ -79,11 +81,13 @@ export function testRunBlock(test: SavedTest, run: TestRunRecord): TestRunBlock 
     steps: test.steps.map((s, i) => ({ n: i + 1, label: s.label, kind: s.kind, status: st[i] })),
     consoleErrors: run.consoleErrors || [],
     failedRequests: run.failedRequests || [],
+    checks: test.steps.filter((s) => s.kind === "assert").length,
   };
 }
 
-export function runHeadlineText(b: Pick<TestRunBlock, "result" | "failedStepNumber" | "failedStepLabel">): string {
-  if (b.result === "passed") return "Passed";
+export function runHeadlineText(b: Pick<TestRunBlock, "result" | "failedStepNumber" | "failedStepLabel"> & { checks?: number }): string {
+  // Every step ran is not the same as the page being right: say which it is.
+  if (b.result === "passed") return b.checks === 0 ? "Passed (no checks)" : "Passed";
   if (b.result === "failed") return b.failedStepNumber ? `Failed at step ${b.failedStepNumber}: ${b.failedStepLabel}` : "Failed";
   return b.result === "stopped" ? "Stopped" : "Couldn't finish";
 }
@@ -105,7 +109,7 @@ export function testRunPayload(test: SavedTest, run: TestRunRecord) {
   const ext = /^data:image\/(webp|png|jpeg)/.exec(run.screenshot || "")?.[1] || "webp";
   return {
     meta: {
-      title: `Saved test ${run.result === "passed" ? "passed" : "failed"}: ${test.name}`,
+      title: `Saved test ${run.result === "passed" ? (b.checks ? "passed" : "passed (no checks)") : "failed"}: ${test.name}`,
       severity: run.result === "passed" ? "info" : "major",
       summary: head,
       rootCause: [b.message, b.expected || b.actual ? `Expected ${b.expected ?? "—"}, got ${b.actual ?? "—"}.` : ""].filter(Boolean).join(" "),

@@ -846,6 +846,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     await runCombo("TB_START_RECORDING", o.video ? "Starting recording…" : "Starting capture…", opts);
   });
 
+  // Record test: events only; Stop saves the steps as a test (the page says so and offers Save as ticket).
+  document.getElementById("btnRecordTest")?.addEventListener("click", async () => {
+    await runCombo("TB_START_RECORDING", "Starting test recording…", { video: false, asTest: true });
+  });
+  document.getElementById("btnOpenTests")?.addEventListener("click", () => {
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html#tests") }); } catch {}
+    setTimeout(() => window.close(), 150);
+  });
+
   // ── Screenshot options — Crop (existing drag-select tool) vs Visible
   // (today's instant viewport shot), plus a start delay. Persisted the same
   // way the video delay/surface prefs are: plain localStorage, since this is
@@ -1019,7 +1028,7 @@ function reportFailure(err) {
 }
 
 function setBusy(busy) {
-  ["btnAuditRun", "btnAudit", "btnCaptureBug", "btnScreenshot", "btnViewTickets", "btnInspect", "btnStopCapture"].forEach((id) => {
+  ["btnAuditRun", "btnAudit", "btnCaptureBug", "btnRecordTest", "btnScreenshot", "btnViewTickets", "btnInspect", "btnStopCapture"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.disabled = busy;
   });
@@ -1045,6 +1054,8 @@ function applyCapturingUI() {
   if (sub) sub.textContent = "Running";
   if (btn) btn.title = "A capture is already running on this tab";
   if (stopBtn) stopBtn.style.display = "flex";
+  const rec = document.getElementById("btnRecordTest");
+  if (rec) { rec.disabled = true; rec.title = "A capture is already running on this tab"; }
 }
 
 function updateHint(isLoaded) {

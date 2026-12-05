@@ -11,6 +11,10 @@ on:
     - cron: "17 6 * * 1,4"
   workflow_dispatch:
 
+# Least privilege: these jobs only read the repo.
+permissions:
+  contents: read
+
 jobs:
   ping:
     runs-on: ubuntu-latest

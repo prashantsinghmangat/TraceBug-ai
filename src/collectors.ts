@@ -3,7 +3,7 @@
 // Returns a cleanup function to detach everything.
 
 import { EventType } from "./types";
-import { sanitizeTokenShapes } from "./sanitize/cloud-upload";
+import { sanitizeLogText, sanitizeTokenShapes } from "./sanitize/cloud-upload";
 import { isCustomSensitiveKey } from "./sanitize/custom-redaction";
 import { redactUrl } from "./url-hygiene";
 import { looksGeneratedId, looksGeneratedClass } from "./stable-id";
@@ -28,6 +28,10 @@ export interface NetworkFailure {
 
 const NETWORK_FAILURE_LIMIT = 10;
 const RESPONSE_SNIPPET_CHARS = 200;
+/** How much of a failed body is read and scrubbed BEFORE it is cut to the
+ *  snippet: cutting first could split `"password":"…"` mid-value and slip
+ *  past the key-based scrub (audit PRIV-4). */
+const SCRUB_WINDOW_CHARS = 4000;
 const _networkFailures: NetworkFailure[] = [];
 
 /** Told about each failure (snippet already scrubbed) so the SDK can persist
@@ -45,7 +49,7 @@ function pushNetworkFailure(failure: NetworkFailure): void {
     // snippet at capture — error bodies like `{"error":"bad key: sk_live_…"}`
     // would otherwise flow verbatim into the modal and the shared .html
     // export (the cloud path re-sanitizes, but local export didn't).
-    if (failure.response) failure.response = sanitizeTokenShapes(failure.response).slice(0, RESPONSE_SNIPPET_CHARS);
+    if (failure.response) failure.response = sanitizeLogText(failure.response).slice(0, RESPONSE_SNIPPET_CHARS);
     _networkFailures.push(failure);
     if (_failureListener) try { _failureListener({ ...failure }); } catch {}
     if (_networkFailures.length > NETWORK_FAILURE_LIMIT) {
@@ -92,7 +96,7 @@ async function readResponseBodySafe(response: Response): Promise<string> {
       // (Truncate after the fact; we can't do better without streams.)
       try {
         const text = await response.text();
-        return typeof text === "string" ? text.slice(0, RESPONSE_SNIPPET_CHARS) : "";
+        return typeof text === "string" ? text.slice(0, SCRUB_WINDOW_CHARS) : "";
       } catch { return ""; }
     }
 
@@ -101,7 +105,7 @@ async function readResponseBodySafe(response: Response): Promise<string> {
     let collected = "";
     let bytesRead = 0;
 
-    while (bytesRead < MAX_BODY_BYTES && collected.length < RESPONSE_SNIPPET_CHARS) {
+    while (bytesRead < MAX_BODY_BYTES && collected.length < SCRUB_WINDOW_CHARS) {
       const { value, done } = await reader.read();
       if (done) break;
       if (value) {
@@ -111,7 +115,7 @@ async function readResponseBodySafe(response: Response): Promise<string> {
     }
     try { await reader.cancel(); } catch {}
 
-    return collected.slice(0, RESPONSE_SNIPPET_CHARS);
+    return collected.slice(0, SCRUB_WINDOW_CHARS);
   } catch {
     return "";
   }
@@ -305,8 +309,16 @@ export const INPUT_VALUE_MAX = 200;
 
 /** Does this field's name/id/label mark it as something we must not record?
  *  One function so `<input>` and `contenteditable` cannot drift apart. */
-export const SENSITIVE_FIELD_WORDS = ["password", "secret", "token", "ssn", "credit"] as const;
+// Substrings, matched case-insensitively (also as CSS `*=` selectors in
+// replay-masking.ts, so keep them specific enough not to hit ordinary words).
+export const SENSITIVE_FIELD_WORDS = [
+  "password", "passwd", "pwd", "secret", "token", "ssn", "credit",
+  "cardnumber", "card-number", "card_number", "card number", "ccnum", "cvv", "cvc", "csc",
+  "securitycode", "security-code", "security_code", "security code", "one-time", "onetime", "otp", "iban",
+] as const;
 const SENSITIVE_FIELD_RE = new RegExp(SENSITIVE_FIELD_WORDS.join("|"), "i");
+/** `autocomplete` tokens that name card data, passwords or one-time codes. */
+const SENSITIVE_AUTOCOMPLETE_RE = /\bcc-|password|one-time-code/i;
 
 /** Attributes that can carry a field's human name, best first. A rich editor
  *  rarely has name/id; it almost always has one of the rest. Exported so the
@@ -319,6 +331,29 @@ export function isSensitiveField(name: string, inputType = ""): boolean {
     SENSITIVE_FIELD_RE.test(name || "") ||
     isCustomSensitiveKey(name)
   );
+}
+
+/**
+ * The one check for "must this field's value never be recorded?", used by
+ * typed input, form submits, selects, click context and checks. Looks past
+ * name/id: the `autocomplete` token (cc-number, cc-csc, one-time-code,
+ * current-password), every label attribute, the original type of a
+ * show-password field, and the `tb-mask`/`tb-block` markers the host page or
+ * the blur tool put on a region.
+ */
+export function isSensitiveElement(el: Element | null | undefined, inputType = ""): boolean {
+  if (!el || typeof (el as Element).getAttribute !== "function") return false;
+  const type = (inputType || el.getAttribute("type") || "").toLowerCase();
+  if (isSensitiveField("", type)) return true;
+  if (SENSITIVE_AUTOCOMPLETE_RE.test(el.getAttribute("autocomplete") || "")) return true;
+  const named = el as Element & { name?: unknown };
+  const labels = [typeof named.name === "string" ? named.name : "", el.id || ""];
+  for (const attr of FIELD_LABEL_ATTRS) labels.push(el.getAttribute(attr) || "");
+  if (labels.some((l) => l && isSensitiveField(l))) return true;
+  try {
+    if (typeof el.closest === "function" && el.closest(".tb-mask, .tb-block, [data-tb-mask]")) return true;
+  } catch { /* old engines without :closest support */ }
+  return false;
 }
 
 // ── Click context: the fields a clicked button acts on ────────────────────
@@ -365,7 +400,7 @@ export function clickContextFields(target: HTMLElement): Array<{ name: string; v
     if (CLICK_CONTEXT_SKIP_TYPES.has(type)) continue;
     if (CLICK_CONTEXT_SKIP_AUTOCOMPLETE.test(f.getAttribute("autocomplete") || "")) continue;
     const name = fieldLabel(f);
-    if (!name || isSensitiveField(name, type)) continue;
+    if (!name || isSensitiveField(name, type) || isSensitiveElement(f, type)) continue;
     const value = (f.value || "").trim();
     if (!value) continue;
     const field: { name: string; value: string; selector?: string } = {
@@ -474,7 +509,7 @@ export function collectInputs(emit: Emit): () => void {
             // innerText, not textContent: it is what the user can actually
             // see, and it keeps the line breaks a block editor renders.
             const rawValue = editable ? editableText(editable) : (t.value || "");
-            const isSensitive = isSensitiveField(name, inputType);
+            const isSensitive = isSensitiveField(name, inputType) || isSensitiveElement(editable || t, editable ? "" : inputType);
 
             const element: Record<string, unknown> = {
               tag, name, type: inputType,
@@ -490,7 +525,7 @@ export function collectInputs(emit: Emit): () => void {
               element.checked = (t as HTMLInputElement).checked;
               element.value = (t as HTMLInputElement).checked ? "checked" : "unchecked";
             }
-            if (!editable && (inputType === "number" || inputType === "range")) { element.value = t.value; }
+            if (!editable && !isSensitive && (inputType === "number" || inputType === "range")) { element.value = t.value; }
             emit("input", data);
           } catch (err) {
             if (typeof console !== 'undefined') console.warn('[TraceBug] Input capture error:', err);
@@ -526,10 +561,12 @@ export function collectSelectChanges(emit: Emit): () => void {
       const selectedOption = t.options[t.selectedIndex];
       let selector = "";
       try { selector = buildSelector(t); } catch {}
+      // A card-expiry or security-question select is as private as a typed field.
+      const hidden = isSensitiveElement(t);
       emit("select_change", {
         element: {
-          tag: "select", name: t.name || t.id || "", value: t.value,
-          selectedText: selectedOption ? selectedOption.text : "",
+          tag: "select", name: t.name || t.id || "", value: hidden ? "[REDACTED]" : t.value,
+          selectedText: hidden ? "[REDACTED]" : selectedOption ? selectedOption.text : "",
           selectedIndex: t.selectedIndex, optionCount: t.options.length,
           allOptions: Array.from(t.options).map(o => o.text).slice(0, 20),
           selector,
@@ -560,7 +597,7 @@ export function collectFormSubmits(emit: Emit): () => void {
         if (!el.name) continue;
         if (el.type === "submit" || el.type === "button" || el.type === "file") continue;
         if (el.type === "hidden") { hiddenSkipped++; continue; }
-        formData[el.name] = isSensitiveField(el.name, el.type)
+        formData[el.name] = isSensitiveField(el.name, el.type) || isSensitiveElement(el)
           ? "[REDACTED]"
           : sanitizeTokenShapes((el.value || "").slice(0, INPUT_VALUE_MAX));
       }
@@ -700,7 +737,7 @@ export function collectApiRequests(emit: Emit): () => void {
           url: safeUrl,
           method: method.toUpperCase(),
           status: 0,
-          response: (err as Error)?.message?.slice(0, RESPONSE_SNIPPET_CHARS) || "",
+          response: (err as Error)?.message?.slice(0, SCRUB_WINDOW_CHARS) || "",
           timestamp: Date.now(),
         });
       } catch {}
@@ -773,7 +810,8 @@ export function collectXhrRequests(emit: Emit): () => void {
               url: safeUrl,
               method: method.toUpperCase(),
               status: xhr.status,
-              response: body.slice(0, RESPONSE_SNIPPET_CHARS),
+              // Scrubbed, then cut to the snippet, in pushNetworkFailure.
+              response: body.slice(0, SCRUB_WINDOW_CHARS),
               timestamp: Date.now(),
             });
           }
@@ -1021,8 +1059,8 @@ export function collectErrors(emit: Emit): () => void {
     try {
       emit("error", {
         error: {
-          message: sanitizeTokenShapes(capMessage(typeof msg === "string" ? msg : "Unknown error")),
-          stack: error?.stack && sanitizeTokenShapes(capMessage(error.stack)),
+          message: sanitizeLogText(capMessage(typeof msg === "string" ? msg : "Unknown error")),
+          stack: error?.stack && sanitizeLogText(capMessage(error.stack)),
           source: typeof source === "string" ? redactUrl(source) : source, line, column: col,
         },
       });
@@ -1034,8 +1072,8 @@ export function collectErrors(emit: Emit): () => void {
     try {
       emit("unhandled_rejection", {
         error: {
-          message: sanitizeTokenShapes(capMessage(e.reason?.message || String(e.reason))),
-          stack: e.reason?.stack && sanitizeTokenShapes(capMessage(e.reason.stack)),
+          message: sanitizeLogText(capMessage(e.reason?.message || String(e.reason))),
+          stack: e.reason?.stack && sanitizeLogText(capMessage(e.reason.stack)),
         },
       });
     } catch {}
@@ -1117,8 +1155,8 @@ export function collectConsoleErrors(emit: Emit): () => void {
         // never reach the offline .html export unmasked (the cloud sanitizer
         // only covers the upload path). formatConsoleArgs caps + is circular-safe.
         error: {
-          message: sanitizeTokenShapes(formatConsoleArgs(args)),
-          stack: err?.stack ? sanitizeTokenShapes(capMessage(err.stack)) : undefined,
+          message: sanitizeLogText(formatConsoleArgs(args)),
+          stack: err?.stack ? sanitizeLogText(capMessage(err.stack)) : undefined,
         },
       });
     } catch {} finally { _insideEmit = false; }
@@ -1159,7 +1197,7 @@ function wrapConsoleLevel(method: "warn" | "info" | "log", type: EventType, emit
       emit(type, {
         // Same capture-time token scrub as console_error — the offline
         // export path never runs the cloud sanitizer. Capped + circular-safe.
-        error: { message: sanitizeTokenShapes(formatConsoleArgs(args)) },
+        error: { message: sanitizeLogText(formatConsoleArgs(args)) },
       });
     } catch {} finally { _inside = false; }
   });

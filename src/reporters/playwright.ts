@@ -23,6 +23,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildReplayHtml, BundlePayload } from "../exporters/html-template";
+// The same log scrub the browser capture uses (audit PRIV-4): a CI run against
+// staging can log real credentials, emails and tokens just as a user session can.
+import { sanitizeLogText } from "../sanitize/log-text";
+import { redactUrl } from "../url-hygiene";
 
 // ── Structural slices of the Playwright API we touch ─────────────────────
 
@@ -97,12 +101,17 @@ export async function traceBugPage(
     if (data.consoleLogs.length >= CAP) return;
     const t = msg.type();
     const level = t === "error" ? "error" : t === "warning" ? "warn" : t === "info" ? "info" : "log";
-    data.consoleLogs.push({ level, message: msg.text(), timestamp: Date.now() });
+    data.consoleLogs.push({ level, message: sanitizeLogText(msg.text()), timestamp: Date.now() });
   }) as never);
 
   page.on("pageerror", ((err: { message?: string; stack?: string }) => {
     if (data.consoleLogs.length >= CAP) return;
-    data.consoleLogs.push({ level: "error", message: err?.message || String(err), stack: err?.stack, timestamp: Date.now() });
+    data.consoleLogs.push({
+      level: "error",
+      message: sanitizeLogText(err?.message || String(err)),
+      stack: err?.stack ? sanitizeLogText(err.stack) : undefined,
+      timestamp: Date.now(),
+    });
   }) as never);
 
   page.on("response", (async (res: {
@@ -116,13 +125,14 @@ export async function traceBugPage(
       const status = res.status();
       const entry: CaptureData["requests"][number] = {
         method: res.request().method(),
-        url: res.url(),
+        url: redactUrl(res.url()),
         status,
         duration: Math.max(0, Math.round(res.request().timing?.()?.responseEnd ?? 0)),
         timestamp: Date.now(),
       };
       if (status >= 400) {
-        try { entry.response = (await res.text()).slice(0, 500); } catch { /* body may be unavailable */ }
+        // Scrub a wider window first so a secret cut at the edge is still matched.
+        try { entry.response = sanitizeLogText((await res.text()).slice(0, 4000)).slice(0, 500); } catch { /* body may be unavailable */ }
       }
       data.requests.push(entry);
     } catch { /* never break the test on capture errors */ }
@@ -209,8 +219,8 @@ export default class TraceBugReporter {
       ...capture.consoleLogs,
       ...errors.map((e) => ({
         level: "error" as const,
-        message: stripAnsi(e.message ?? "Test error"),
-        stack: stripAnsi(e.stack ?? ""),
+        message: sanitizeLogText(stripAnsi(e.message ?? "Test error")),
+        stack: sanitizeLogText(stripAnsi(e.stack ?? "")),
         timestamp: startMs + (result.duration ?? 0),
       })),
     ].sort((a, b) => a.timestamp - b.timestamp);

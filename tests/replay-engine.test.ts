@@ -184,6 +184,26 @@ describe("replay engine", () => {
     expect(r.result).toBe("failed");
   });
 
+  it("scrubs tokens from failed request URLs and console errors (audit PRIV-3)", async () => {
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.c2lnbmF0dXJlc2lnbmF0dXJl";
+    const cdp = fakeCdp({ onClick: (_el, emit) => {
+      emit("Network.requestWillBeSent", { requestId: "9", request: { method: "GET", url: ORIGIN + "/api/me?access_token=SYNTHETIC123" } });
+      emit("Network.responseReceived", { requestId: "9", response: { status: 401, url: ORIGIN + "/api/me?access_token=SYNTHETIC123" } });
+      emit("Runtime.consoleAPICalled", { type: "error", args: [{ value: "auth failed for " + jwt }] });
+    } });
+    const r = await run(test([S.add]), cdp);
+    expect(r.failedRequests.join(" ")).not.toContain("SYNTHETIC123");
+    expect(r.failedRequests[0]).toContain("/api/me");
+    expect(r.consoleErrors.join(" ")).not.toContain(jwt);
+  });
+
+  it("never reports an asked select value in a failure (audit PRIV-11)", async () => {
+    const asked = { ...S.country, value: undefined, askAtRun: true } as TestStep;
+    const r = await run(test([asked]), fakeCdp(), { values: { 0: "Atlantis-private" } });
+    expect(r.result).toBe("failed");
+    expect(JSON.stringify(r)).not.toContain("Atlantis-private");
+  });
+
   it("Stop ends the run as stopped", async () => {
     let n = 0;
     const r = await run(test([S.email, S.add]), fakeCdp(), { shouldStop: () => ++n > 3 });

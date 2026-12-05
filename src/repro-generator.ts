@@ -6,6 +6,9 @@ import { TraceBugEvent } from "./types";
 import { describeCheck } from "./checks";
 import { isNoiseRequest, isIdSegment } from "./url-hygiene";
 import { isFailedRequest } from "./request-status";
+// Second pass over page-logged text for sessions stored before the capture
+// scrub (audit PRIV-4): repro steps go into every ticket and AI prompt.
+import { sanitizeLogText } from "./sanitize/cloud-upload";
 
 export interface ReproResult {
   reproSteps: string;
@@ -165,7 +168,7 @@ export function generateReproSteps(
 
       case "error":
       case "unhandled_rejection": {
-        const errMsg = event.data.error?.message || errorMessage;
+        const errMsg = sanitizeLogText(event.data.error?.message || errorMessage || "");
         const stepText = `❌ Error: "${errMsg}"`;
         if (stepText !== lastStepText) {
           steps.push(`${stepNum++}. ${stepText}`);
@@ -182,7 +185,7 @@ export function generateReproSteps(
       }
 
       case "console_error": {
-        const msg = event.data.error?.message || "";
+        const msg = sanitizeLogText(event.data.error?.message || "");
         // Only include if it looks like a real error, skip React dev warnings etc.
         if (msg.length > 0 && !msg.includes("Warning:") && !msg.includes("DevTools")) {
           const stepText = `Console error: "${msg.slice(0, 120)}"`;
@@ -312,7 +315,7 @@ function buildErrorSummary(
 ): string {
   const parts: string[] = [];
 
-  parts.push(`Error: ${errorMessage}`);
+  parts.push(`Error: ${sanitizeLogText(errorMessage || "")}`);
 
   // Try to extract the source location from the stack
   if (errorStack) {

@@ -50,6 +50,8 @@ export interface SavedTest {
   startUrl: string;
   steps: TestStep[];
   fromSessionId?: string;
+  /** Tickets the tester linked this test to in Home (set only from Home). */
+  ticketIds?: string[];
   /** The bug the recording caught; a replay or the exported spec fails while it still happens. */
   failure?: { kind: "network" | "console"; needle: string; display: string };
   createdAt?: number;

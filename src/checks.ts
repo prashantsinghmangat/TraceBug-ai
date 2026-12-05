@@ -9,7 +9,7 @@
 // Pure data + one emitter hook. The picker UI lives in ui/check-picker.ts.
 
 import { EventType, TraceBugEvent } from "./types";
-import { buildSelector, isSensitiveField } from "./collectors";
+import { buildSelector, isSensitiveElement, isSensitiveField } from "./collectors";
 import { sanitizeTokenShapes } from "./sanitize/cloud-upload";
 
 export type CheckKind = "contains" | "text" | "value" | "visible";
@@ -73,7 +73,7 @@ export function isSensitiveCheckTarget(el: Element): boolean {
   if (!isFieldElement(el)) return false;
   const name = el.getAttribute("name") || el.id || el.getAttribute("aria-label") || el.getAttribute("autocomplete") || "";
   const type = (el.getAttribute("type") || "").toLowerCase();
-  return isSensitiveField(name, type) || /cc-|password|one-time-code/i.test(el.getAttribute("autocomplete") || "");
+  return isSensitiveField(name, type) || isSensitiveElement(el, type);
 }
 
 /** Capture what the generator needs to find this element again. */
