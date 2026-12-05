@@ -19,6 +19,7 @@ function _refreshCopyButton(): void {
   btn.textContent = `Copy ${n} for agent`;
 }
 import { isTraceBugUiElement } from "./dom-helpers";
+import { unmaskedText } from "./mask-regions";
 import { escapeHtml, setInnerHTML, createStyleTag, setInlineStyle } from "./ui/helpers";
 
 let _active = false;
@@ -542,7 +543,7 @@ function _showFeedbackPopover(targetEl: HTMLElement, root: HTMLElement): void {
   `);
 
   const tagText = targetEl.tagName.toLowerCase();
-  const previewText = (targetEl.innerText || "").slice(0, 40);
+  const previewText = unmaskedText(targetEl).slice(0, 40);
   const selectedCount = _selectedElements.size;
   const selectorText = _computeSelector(targetEl);
 
@@ -652,7 +653,7 @@ function _showFeedbackPopover(targetEl: HTMLElement, root: HTMLElement): void {
         timestamp: Date.now(),
         selector,
         tagName: el.tagName.toLowerCase(),
-        innerText: (el.innerText || "").slice(0, 100),
+        innerText: unmaskedText(el).slice(0, 100),
         boundingRect: { x: bRect.x + window.scrollX, y: bRect.y + window.scrollY, width: bRect.width, height: bRect.height },
         intent: selectedIntent,
         severity,

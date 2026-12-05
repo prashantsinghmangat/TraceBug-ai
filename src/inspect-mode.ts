@@ -15,6 +15,7 @@ import { copyElementsForAgent, INSPECT_DEFAULT_COMMENT } from "./agent-handoff";
 import { computeElementSelector } from "./element-annotate";
 import { isTraceBugUiElement } from "./dom-helpers";
 import { ElementAnnotation } from "./types";
+import { unmaskedText } from "./mask-regions";
 
 let _active = false;
 let _root: HTMLElement | null = null;
@@ -172,7 +173,7 @@ function onClick(e: MouseEvent): void {
     timestamp: Date.now(),
     selector: computeElementSelector(el),
     tagName: el.tagName.toLowerCase(),
-    innerText: (el.innerText || "").slice(0, 100),
+    innerText: unmaskedText(el).slice(0, 100),
     boundingRect: { x: rect.x + window.scrollX, y: rect.y + window.scrollY, width: rect.width, height: rect.height },
     intent: "inspect",
     severity: "info",

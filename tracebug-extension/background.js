@@ -4039,15 +4039,26 @@ async function runReplay(test, tabId, values, homeTabId) {
     if (detached && result.result === "error") result = Object.assign({}, result, { result: "stopped" });
     if (result.result === "stopped") result.message = replayStopMessage(_replay && _replay.why);
     if (result.result === "failed" && !detached) {
+      // The page's masked regions (tb-mask / tb-block) are painted as solid
+      // boxes first (src/mask-regions.ts); if that fails, the run keeps no
+      // screenshot rather than one that shows them.
+      let mask = null;
       try {
-        let shot = await cdp.send("Page.captureScreenshot", { format: "webp", quality: 60 });
-        let url = shot && shot.data ? "data:image/webp;base64," + shot.data : "";
-        if (url.length > REPLAY_MAX_SHOT_CHARS) {
-          shot = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 35 });
-          url = shot && shot.data ? "data:image/jpeg;base64," + shot.data : "";
-        }
-        if (url && url.length <= REPLAY_MAX_SHOT_CHARS) result.screenshot = url;
+        const r = await cdp.send("Runtime.evaluate", { expression: TraceBugReplay.captureMaskOnExpression(), returnByValue: true });
+        mask = r && r.result ? r.result.value : null;
       } catch {}
+      try {
+        if (mask && mask.applied) {
+          let shot = await cdp.send("Page.captureScreenshot", { format: "webp", quality: 60 });
+          let url = shot && shot.data ? "data:image/webp;base64," + shot.data : "";
+          if (url.length > REPLAY_MAX_SHOT_CHARS) {
+            shot = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 35 });
+            url = shot && shot.data ? "data:image/jpeg;base64," + shot.data : "";
+          }
+          if (url && url.length <= REPLAY_MAX_SHOT_CHARS) result.screenshot = url;
+        }
+      } catch {}
+      try { await cdp.send("Runtime.evaluate", { expression: TraceBugReplay.CAPTURE_MASK_OFF_EXPRESSION }); } catch {}
     }
   } catch (e) {
     result = { result: "error", startedAt: _replay ? _replay.startedAt : Date.now(), durationMs: 0, message: String((e && e.message) || e).slice(0, 300), consoleErrors: [], failedRequests: [] };

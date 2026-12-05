@@ -11,6 +11,7 @@
 import { EventType, TraceBugEvent } from "./types";
 import { buildSelector, isSensitiveElement, isSensitiveField } from "./collectors";
 import { sanitizeTokenShapes } from "./sanitize/cloud-upload";
+import { isInMaskedRegion, unmaskedText } from "./mask-regions";
 
 export type CheckKind = "contains" | "text" | "value" | "visible";
 
@@ -68,8 +69,10 @@ export function isFieldElement(el: Element): el is HTMLInputElement | HTMLTextAr
   return tag === "input" || tag === "textarea" || tag === "select";
 }
 
-/** A field whose value we must never copy into a test (passwords, tokens…). */
+/** A field whose value we must never copy into a test (passwords, tokens…),
+ *  or anything in a masked region (its text is not read either). */
 export function isSensitiveCheckTarget(el: Element): boolean {
+  if (isInMaskedRegion(el)) return true;
   if (!isFieldElement(el)) return false;
   const name = el.getAttribute("name") || el.id || el.getAttribute("aria-label") || el.getAttribute("autocomplete") || "";
   const type = (el.getAttribute("type") || "").toLowerCase();
@@ -79,13 +82,14 @@ export function isSensitiveCheckTarget(el: Element): boolean {
 /** Capture what the generator needs to find this element again. */
 export function describeCheckTarget(el: HTMLElement): CheckElement {
   const tag = el.tagName.toLowerCase();
-  const text = isFieldElement(el) ? "" : oneLine(el.innerText || el.textContent || "", 120);
+  const masked = isInMaskedRegion(el);
+  const text = isFieldElement(el) ? "" : oneLine(unmaskedText(el), 120);
   const out: CheckElement = { tag, label: "" };
   if (text) out.text = text;
   if (el.id) out.id = el.id;
   const testId = el.getAttribute("data-testid");
   if (testId) out.testId = testId;
-  const aria = el.getAttribute("aria-label");
+  const aria = masked ? "" : el.getAttribute("aria-label");
   if (aria) out.ariaLabel = aria;
   const role = el.getAttribute("role");
   if (role) out.role = role;
@@ -107,13 +111,14 @@ export function describeCheckTarget(el: HTMLElement): CheckElement {
 export function suggestedExpected(el: HTMLElement, kind: CheckKind): string {
   if (kind === "visible") return "";
   if (kind === "value") return isFieldElement(el) && !isSensitiveCheckTarget(el) ? oneLine(el.value || "", CHECK_VALUE_MAX) : "";
-  return oneLine(el.innerText || el.textContent || "", kind === "contains" ? 80 : CHECK_VALUE_MAX);
+  return oneLine(unmaskedText(el), kind === "contains" ? 80 : CHECK_VALUE_MAX);
 }
 
-/** Kinds that make sense for this element. A sensitive field offers only
- *  "visible": its value is never read. */
+/** Kinds that make sense for this element. A sensitive field, or anything
+ *  masked, offers only "visible": its value or text is never read. */
 export function kindsFor(el: HTMLElement): CheckKind[] {
-  if (isFieldElement(el)) return isSensitiveCheckTarget(el) ? ["visible"] : ["value", "visible"];
+  if (isSensitiveCheckTarget(el)) return ["visible"];
+  if (isFieldElement(el)) return ["value", "visible"];
   return ["contains", "text", "visible"];
 }
 
@@ -124,7 +129,7 @@ export function kindsFor(el: HTMLElement): CheckKind[] {
  */
 export function buildCheckEvent(element: CheckElement, kind: CheckKind, expected: string, sensitive = false): TraceBugEvent["data"] | null {
   if (!CHECK_KINDS[kind]) return null;
-  if (kind === "value" && sensitive) return null;
+  if (sensitive && kind !== "visible") return null;
   const check: CheckData = { kind };
   if (CHECK_KINDS[kind].needsValue) {
     const v = oneLine(sanitizeTokenShapes(String(expected || "")), CHECK_VALUE_MAX);

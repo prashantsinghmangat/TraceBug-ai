@@ -52,6 +52,15 @@ the same step.
 
 ## Smaller areas the next work touches (read these files whole; they're short)
 
+- **Masked regions (PRIV-7)** `src/mask-regions.ts`: `MASK_SELECTOR` (`.tb-mask, .tb-block, [data-tb-mask]`),
+  `isInMaskedRegion` (crosses shadow roots), `unmaskedText` (masked parts → `[masked]`), `installCaptureMask` /
+  `maskForCapture` (solid boxes via adopted sheet; self-contained, sent to the page by Replay through
+  `captureMaskOnExpression` in `src/replay/worker.ts`). Used by `collectors.ts` (clicks, `isSensitiveElement`),
+  `checks.ts`, `inspect-mode.ts`, `element-annotate.ts`, `screenshot.ts` + `region-screenshot.ts` (live page or
+  html2canvas `onclone`; no image if the mask did not take), `replay-masking.ts`, `rrweb-recorder.ts`
+  (`MASKED_MEDIA_SELECTOR`), `replay/page-fns.ts` (inline copy of the selector), `background.js` failure shot.
+  Tests `tests/mask-regions.test.ts`; pixels `e2e/mask-capture.e2e.mjs` (`e2e:mask`).
+
 - **Tracker connect + Create panel (Phase 13, ADR 010).** Worker bundle entry `src/providers/worker.ts` (tsup →
   `tracebug-provider-api.js`) re-exports: `api.ts` (HTTP adapters, `ProviderHttpError` carries `status`,
   `parseJsonOrThrow`) · `oauth.ts` (PKCE `createPkcePair`/`buildAuthorizeUrl`/`parseRedirect`/`exchangeCode`,

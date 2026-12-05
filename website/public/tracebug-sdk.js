@@ -1247,6 +1247,152 @@ var TraceBugModule = (() => {
     }
   });
 
+  // src/mask-regions.ts
+  function isInMaskedRegion(node) {
+    var _a2, _b;
+    let el = !node ? null : node.nodeType === 1 ? node : node.parentElement || ((_b = (_a2 = node.parentNode) == null ? void 0 : _a2.host) != null ? _b : null);
+    for (let depth = 0; el && depth < 50; depth++) {
+      try {
+        if (typeof el.closest === "function" && el.closest(MASK_SELECTOR)) return true;
+      } catch (e2) {
+        return false;
+      }
+      const root = typeof el.getRootNode === "function" ? el.getRootNode() : null;
+      el = root && root.host ? root.host : null;
+    }
+    return false;
+  }
+  function unmaskedText(el) {
+    if (!el || isInMaskedRegion(el)) return "";
+    const own = el.innerText;
+    const read2 = () => typeof own === "string" ? own : el.textContent || "";
+    let inner = null;
+    try {
+      inner = el.querySelector(MASK_SELECTOR);
+    } catch (e2) {
+    }
+    if (!inner) return read2();
+    const copy = el.cloneNode(true);
+    for (const m of Array.from(copy.querySelectorAll(MASK_SELECTOR))) {
+      if (!copy.contains(m)) continue;
+      m.replaceWith(copy.ownerDocument.createTextNode(` ${MASKED_TEXT} `));
+    }
+    return (copy.textContent || "").replace(/[ \t]+/g, " ").trim();
+  }
+  function installCaptureMask(doc, css, shadowCss, selector) {
+    const win = doc.defaultView;
+    const masked = (start) => {
+      let el = start;
+      for (let d = 0; el && d < 50; d++) {
+        try {
+          if (el.closest(selector)) return true;
+        } catch (e2) {
+          return false;
+        }
+        const r2 = el.getRootNode();
+        el = r2 && r2.host ? r2.host : null;
+      }
+      return false;
+    };
+    const roots = [];
+    const walk = (root, depth) => {
+      if (depth > 20) return;
+      for (const el of Array.from(root.querySelectorAll("*"))) {
+        const sr = el.shadowRoot;
+        if (!sr) continue;
+        roots.push({ root: sr, css: masked(el) ? shadowCss : css });
+        walk(sr, depth + 1);
+      }
+    };
+    let count2 = 0;
+    try {
+      count2 = doc.querySelectorAll(selector).length;
+    } catch (e2) {
+    }
+    try {
+      walk(doc, 0);
+    } catch (e2) {
+    }
+    const used = roots.filter((r2) => {
+      if (r2.css === shadowCss) return true;
+      let n2 = 0;
+      try {
+        n2 = r2.root.querySelectorAll(selector).length;
+      } catch (e2) {
+      }
+      count2 += n2;
+      return n2 > 0;
+    });
+    if (count2 === 0 && !used.length) return { count: 0, applied: true, off: () => {
+    } };
+    if (count2 > 0) used.unshift({ root: doc, css });
+    const undo = [];
+    for (const { root, css: text } of used) {
+      try {
+        const Sheet = win && win.CSSStyleSheet;
+        if (!Sheet) throw new Error("no CSSStyleSheet");
+        const sheet = new Sheet();
+        sheet.replaceSync(text);
+        const holder = root;
+        holder.adoptedStyleSheets = [...holder.adoptedStyleSheets, sheet];
+        undo.push(() => {
+          holder.adoptedStyleSheets = holder.adoptedStyleSheets.filter((s2) => s2 !== sheet);
+        });
+      } catch (e2) {
+        const style = doc.createElement("style");
+        style.textContent = text;
+        const withNonce = doc.querySelector("style[nonce], script[nonce], link[nonce]");
+        const nonce = withNonce && (withNonce.nonce || withNonce.getAttribute("nonce"));
+        if (nonce) style.nonce = nonce;
+        (root === doc ? doc.head || doc.documentElement : root).appendChild(style);
+        undo.push(() => style.remove());
+      }
+    }
+    let applied = true;
+    try {
+      const sample = Array.from(doc.querySelectorAll(selector)).slice(0, 20);
+      for (const el of sample) {
+        const color = win ? win.getComputedStyle(el).color : "";
+        if (color && color !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(color)) {
+          applied = false;
+          break;
+        }
+      }
+    } catch (e2) {
+      applied = false;
+    }
+    return { count: count2, applied, off: () => {
+      for (const u2 of undo.reverse()) {
+        try {
+          u2();
+        } catch (e2) {
+        }
+      }
+    } };
+  }
+  function maskForCapture(doc) {
+    return installCaptureMask(doc, MASK_CAPTURE_CSS, MASK_SHADOW_CSS, MASK_SELECTOR);
+  }
+  var MASK_SELECTOR, MASKED_TEXT, MARKERS, REPLACED, MASK_CAPTURE_CSS, MASK_SHADOW_CSS;
+  var init_mask_regions = __esm({
+    "src/mask-regions.ts"() {
+      "use strict";
+      MASK_SELECTOR = ".tb-mask, .tb-block, [data-tb-mask]";
+      MASKED_TEXT = "[masked]";
+      MARKERS = [".tb-mask", ".tb-block", "[data-tb-mask]"];
+      REPLACED = ["img", "video", "canvas", "iframe", "svg", "picture", "object", "embed", "input", "textarea", "select"];
+      MASK_CAPTURE_CSS = [
+        `${MARKERS.join(", ")} { background: #3b3f47 !important; background-image: none !important; color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; filter: none !important; }`,
+        [
+          ...MARKERS.map((m) => `${m} *`),
+          ...MARKERS.flatMap((m) => [`${m}::before`, `${m}::after`]),
+          ...MARKERS.flatMap((m) => REPLACED.map((t2) => `${t2}${m}`))
+        ].join(", ") + " { visibility: hidden !important; }"
+      ].join("\n");
+      MASK_SHADOW_CSS = "* { visibility: hidden !important; }";
+    }
+  });
+
   // src/collectors.ts
   function onNetworkFailure(fn) {
     _failureListener = fn;
@@ -1343,25 +1489,27 @@ var TraceBugModule = (() => {
         if (!t2 || isTraceBugElement(t2)) return;
         const tag = t2.tagName.toLowerCase();
         const isSvg = typeof SVGElement !== "undefined" && t2 instanceof SVGElement;
+        const masked = isInMaskedRegion(t2);
+        const words = unmaskedText(t2);
         const el = {
           tag,
-          // SVG has no innerText: a chart label's words are its textContent.
-          text: isSvg ? (t2.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120) : (t2.innerText || "").slice(0, 120),
+          text: isSvg ? words.replace(/\s+/g, " ").trim().slice(0, 120) : words.slice(0, 120),
           id: t2.id || "",
           className: t2.getAttribute("class") || ""
         };
-        if (isSvg) {
+        if (masked) el.masked = true;
+        if (isSvg && !masked) {
           const name = svgName(t2);
           if (name) el.label = name;
         }
         const data = { element: el };
-        if (tag === "a") el.href = redactUrl(t2.href || "");
+        if (tag === "a" && !masked) el.href = redactUrl(t2.href || "");
         if (tag === "button" || t2.type === "submit") {
           el.buttonType = t2.type || "button";
           el.disabled = t2.disabled;
         }
         if (tag === "label") el.forField = t2.htmlFor || "";
-        const ariaLabel = t2.getAttribute("aria-label");
+        const ariaLabel = masked ? "" : t2.getAttribute("aria-label");
         if (ariaLabel) el.ariaLabel = ariaLabel;
         const role = t2.getAttribute("role");
         if (role) el.role = role;
@@ -1460,11 +1608,7 @@ var TraceBugModule = (() => {
     const labels = [typeof named.name === "string" ? named.name : "", el.id || ""];
     for (const attr of FIELD_LABEL_ATTRS) labels.push(el.getAttribute(attr) || "");
     if (labels.some((l2) => l2 && isSensitiveField(l2))) return true;
-    try {
-      if (typeof el.closest === "function" && el.closest(".tb-mask, .tb-block, [data-tb-mask]")) return true;
-    } catch (e2) {
-    }
-    return false;
+    return isInMaskedRegion(el);
   }
   function clickContextFields(target) {
     const actionable = target.closest(
@@ -1617,9 +1761,9 @@ var TraceBugModule = (() => {
             name: t2.name || t2.id || "",
             value: hidden ? "[REDACTED]" : t2.value,
             selectedText: hidden ? "[REDACTED]" : selectedOption ? selectedOption.text : "",
-            selectedIndex: t2.selectedIndex,
+            ...hidden ? {} : { selectedIndex: t2.selectedIndex },
             optionCount: t2.options.length,
-            allOptions: Array.from(t2.options).map((o2) => o2.text).slice(0, 20),
+            ...hidden ? {} : { allOptions: Array.from(t2.options).map((o2) => o2.text).slice(0, 20) },
             selector
           }
         });
@@ -2116,6 +2260,7 @@ var TraceBugModule = (() => {
       init_custom_redaction();
       init_url_hygiene();
       init_stable_id();
+      init_mask_regions();
       ROOT_ID = "tracebug-root";
       PANEL_ID = "tracebug-dashboard-panel";
       BTN_ID = "tracebug-dashboard-btn";
@@ -2224,6 +2369,7 @@ var TraceBugModule = (() => {
     return tag === "input" || tag === "textarea" || tag === "select";
   }
   function isSensitiveCheckTarget(el) {
+    if (isInMaskedRegion(el)) return true;
     if (!isFieldElement(el)) return false;
     const name = el.getAttribute("name") || el.id || el.getAttribute("aria-label") || el.getAttribute("autocomplete") || "";
     const type = (el.getAttribute("type") || "").toLowerCase();
@@ -2232,13 +2378,14 @@ var TraceBugModule = (() => {
   function describeCheckTarget(el) {
     var _a2;
     const tag = el.tagName.toLowerCase();
-    const text = isFieldElement(el) ? "" : oneLine(el.innerText || el.textContent || "", 120);
+    const masked = isInMaskedRegion(el);
+    const text = isFieldElement(el) ? "" : oneLine(unmaskedText(el), 120);
     const out = { tag, label: "" };
     if (text) out.text = text;
     if (el.id) out.id = el.id;
     const testId = el.getAttribute("data-testid");
     if (testId) out.testId = testId;
-    const aria = el.getAttribute("aria-label");
+    const aria = masked ? "" : el.getAttribute("aria-label");
     if (aria) out.ariaLabel = aria;
     const role = el.getAttribute("role");
     if (role) out.role = role;
@@ -2257,15 +2404,16 @@ var TraceBugModule = (() => {
   function suggestedExpected(el, kind) {
     if (kind === "visible") return "";
     if (kind === "value") return isFieldElement(el) && !isSensitiveCheckTarget(el) ? oneLine(el.value || "", CHECK_VALUE_MAX) : "";
-    return oneLine(el.innerText || el.textContent || "", kind === "contains" ? 80 : CHECK_VALUE_MAX);
+    return oneLine(unmaskedText(el), kind === "contains" ? 80 : CHECK_VALUE_MAX);
   }
   function kindsFor(el) {
-    if (isFieldElement(el)) return isSensitiveCheckTarget(el) ? ["visible"] : ["value", "visible"];
+    if (isSensitiveCheckTarget(el)) return ["visible"];
+    if (isFieldElement(el)) return ["value", "visible"];
     return ["contains", "text", "visible"];
   }
   function buildCheckEvent(element, kind, expected, sensitive = false) {
     if (!CHECK_KINDS[kind]) return null;
-    if (kind === "value" && sensitive) return null;
+    if (sensitive && kind !== "visible") return null;
     const check = { kind };
     if (CHECK_KINDS[kind].needsValue) {
       const v2 = oneLine(sanitizeTokenShapes(String(expected || "")), CHECK_VALUE_MAX);
@@ -2317,6 +2465,7 @@ var TraceBugModule = (() => {
       "use strict";
       init_collectors();
       init_cloud_upload();
+      init_mask_regions();
       CHECK_KINDS = {
         contains: { label: "Text contains", needsValue: true },
         text: { label: "Text is exactly", needsValue: true },
@@ -3743,6 +3892,11 @@ var TraceBugModule = (() => {
   });
 
   // src/screenshot.ts
+  function afterPaint() {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 50)));
+    });
+  }
   function loadHtml2CanvasShared() {
     return loadHtml2Canvas();
   }
@@ -3842,18 +3996,30 @@ var TraceBugModule = (() => {
     let dataUrl;
     let width = window.innerWidth;
     let height = window.innerHeight;
+    let mask2 = null;
     try {
       if (isExtensionContext()) {
-        const extDataUrl = await captureViaExtension();
-        if (extDataUrl) {
-          dataUrl = extDataUrl;
-        } else {
+        mask2 = maskForCapture(document);
+        if (!mask2.applied) {
+          console.warn("[TraceBug] Screenshot skipped: the page's masked areas could not be hidden.");
           dataUrl = await captureViaCanvas();
+        } else {
+          if (mask2.count) await afterPaint();
+          const extDataUrl = await captureViaExtension();
+          if (extDataUrl) {
+            dataUrl = extDataUrl;
+          } else {
+            dataUrl = await captureViaCanvas();
+          }
         }
       } else {
         const renderer = await loadHtml2Canvas();
         if (renderer) {
+          let cloneMasked = true;
           const canvas = await renderer(document.body, {
+            onclone: (doc) => {
+              cloneMasked = maskForCapture(doc).applied;
+            },
             useCORS: true,
             allowTaint: true,
             scale: 1,
@@ -3878,9 +4044,14 @@ var TraceBugModule = (() => {
               return false;
             }
           });
-          dataUrl = canvas.toDataURL("image/png", 0.8);
-          width = canvas.width;
-          height = canvas.height;
+          if (cloneMasked) {
+            dataUrl = canvas.toDataURL("image/png", 0.8);
+            width = canvas.width;
+            height = canvas.height;
+          } else {
+            console.warn("[TraceBug] Screenshot skipped: the page's masked areas could not be hidden.");
+            dataUrl = await captureViaCanvas();
+          }
         } else {
           dataUrl = await captureViaCanvas();
         }
@@ -3889,6 +4060,7 @@ var TraceBugModule = (() => {
       console.warn("[TraceBug] Screenshot capture error:", err);
       dataUrl = await captureViaCanvas();
     } finally {
+      if (mask2) mask2.off();
       if (includeAnnotations) {
         hiddenEls.forEach((el) => el.style.display = "");
       } else {
@@ -4143,6 +4315,7 @@ var TraceBugModule = (() => {
   var init_screenshot = __esm({
     "src/screenshot.ts"() {
       "use strict";
+      init_mask_regions();
       _html2canvasPromise = null;
       MAX_SCREENSHOTS = 50;
       screenshotCounter = 0;
@@ -4392,6 +4565,7 @@ var TraceBugModule = (() => {
   function maskReplayText(text, element) {
     try {
       if (!element) return maskChars(text);
+      if (isInMaskedRegion(element)) return maskChars(text);
       const host2 = contentEditableHost(element);
       if (host2 && isSensitiveField(fieldLabel(host2))) return maskChars(text);
       return applyCustomRedaction(text);
@@ -4404,6 +4578,7 @@ var TraceBugModule = (() => {
       "use strict";
       init_collectors();
       init_custom_redaction();
+      init_mask_regions();
     }
   });
 
@@ -19833,10 +20008,20 @@ var TraceBugModule = (() => {
       if (r2 !== v2) attrs[k] = r2;
     }
   }
-  function scrubNode(node, hidden) {
+  function isMaskMarker(attrs) {
+    if ("data-tb-mask" in attrs) return true;
+    return String(attrs.class || "").split(/\s+/).some((c2) => c2 === "tb-mask" || c2 === "tb-block");
+  }
+  function scrubMaskedAttrs(attrs) {
+    for (const k of Object.keys(attrs)) if (!MASKED_KEEP_ATTRS.has(k) && typeof attrs[k] === "string") attrs[k] = "";
+  }
+  function scrubNode(node, hidden, masked, inMask = false) {
     if (!node) return;
     const attrs = node.attributes;
+    if (node.type === 2 && attrs && isMaskMarker(attrs)) inMask = true;
+    if (inMask && typeof node.id === "number") masked.add(node.id);
     if (node.type === 2 && attrs) {
+      if (inMask) scrubMaskedAttrs(attrs);
       const tag = String(node.tagName).toLowerCase();
       if (tag === "input" && String(attrs.type || "").toLowerCase() === "hidden") {
         if ("value" in attrs) attrs.value = "";
@@ -19847,24 +20032,27 @@ var TraceBugModule = (() => {
       }
       scrubUrlAttrs(attrs);
     }
-    for (const c2 of node.childNodes || []) scrubNode(c2, hidden);
+    for (const c2 of node.childNodes || []) scrubNode(c2, hidden, masked, inMask);
   }
-  function scrubHiddenInputs(event, hidden) {
+  function scrubHiddenInputs(event, hidden, masked = /* @__PURE__ */ new Set()) {
     try {
       const data = event.data;
       if (!data) return;
       if (event.type === 2) {
         hidden.clear();
-        scrubNode(data.node, hidden);
+        masked.clear();
+        scrubNode(data.node, hidden, masked);
         return;
       }
       if (event.type === 3 && data.source === 0) {
-        for (const a2 of data.adds || []) scrubNode(a2.node, hidden);
+        for (const a2 of data.adds || []) scrubNode(a2.node, hidden, masked, typeof a2.parentId === "number" && masked.has(a2.parentId));
         for (const ch of data.attributes || []) {
           const at = ch.attributes;
           if (!at) continue;
           if (typeof ch.id === "number" && String(at.type || "").toLowerCase() === "hidden") hidden.add(ch.id);
           if (typeof ch.id === "number" && hidden.has(ch.id) && "value" in at) at.value = "";
+          if (typeof ch.id === "number" && isMaskMarker(at)) masked.add(ch.id);
+          if (typeof ch.id === "number" && masked.has(ch.id)) scrubMaskedAttrs(at);
           scrubUrlAttrs(at);
         }
       }
@@ -19877,12 +20065,13 @@ var TraceBugModule = (() => {
     if (!record2) return false;
     _events = [];
     _hiddenIds = /* @__PURE__ */ new Set();
+    _maskedIds = /* @__PURE__ */ new Set();
     try {
       const stop = record2({
         emit: (event) => {
           const data = event.data;
           if (event.type === 4 && data && typeof data.href === "string") data.href = redactUrl(data.href);
-          scrubHiddenInputs(event, _hiddenIds);
+          scrubHiddenInputs(event, _hiddenIds, _maskedIds);
           _events.push(event);
           trimEventBuffer(_events);
         },
@@ -19915,7 +20104,10 @@ var TraceBugModule = (() => {
         // The annotate toolbar's in-progress layer is blocked too: a drag would
         // otherwise record one attribute mutation per frame. The finished shape
         // is moved into #tracebug-annot-layer, which IS recorded (one add).
-        blockSelector: "#tracebug-root, #tracebug-draw-canvas, #tracebug-annot-live",
+        // Images, video and frames inside a masked region are not text, so
+        // `maskTextClass` would replay them as recorded: they are blocked
+        // (an empty box of the same size) — see MASKED_MEDIA_SELECTOR.
+        blockSelector: `#tracebug-root, #tracebug-draw-canvas, #tracebug-annot-live, ${MASKED_MEDIA_SELECTOR}`,
         maskTextClass: "tb-mask",
         // maskAllInputs above covers <input>/<textarea>/<select> only. A
         // contenteditable is plain text nodes, so a chat composer or document
@@ -19924,7 +20116,8 @@ var TraceBugModule = (() => {
         // mask function without one); the function makes the real decision and
         // can unmask a false positive. Built at record start from the same
         // sensitive-name list the input rule uses — see src/replay-masking.ts.
-        maskTextSelector: sensitiveEditorSelector(),
+        // `[data-tb-mask]` is the attribute form of tb-mask (mask-regions.ts).
+        maskTextSelector: `${sensitiveEditorSelector()}, [data-tb-mask]`,
         maskTextFn: maskReplayText
       });
       _stopFn = typeof stop === "function" ? stop : null;
@@ -19965,12 +20158,13 @@ var TraceBugModule = (() => {
   function clearStashedDomReplay() {
     _stashed = null;
   }
-  var _recordFn, _loadPromise, _events, _stopFn, _recording, FULL_SNAPSHOT, CHECKOUT_EVERY_MS, SOFT_MAX, HARD_MAX, _hiddenIds, URL_ATTRS, NOT_A_URL_RE, SECRET_META_RE, _stashed;
+  var MASKED_MEDIA_SELECTOR, _recordFn, _loadPromise, _events, _stopFn, _recording, FULL_SNAPSHOT, CHECKOUT_EVERY_MS, SOFT_MAX, HARD_MAX, _hiddenIds, _maskedIds, URL_ATTRS, NOT_A_URL_RE, SECRET_META_RE, MASKED_KEEP_ATTRS, _stashed;
   var init_rrweb_recorder = __esm({
     "src/rrweb-recorder.ts"() {
       "use strict";
       init_replay_masking();
       init_url_hygiene();
+      MASKED_MEDIA_SELECTOR = [".tb-mask", "[data-tb-mask]"].flatMap((m) => ["img", "picture", "video", "canvas", "svg", "iframe", "object", "embed"].flatMap((t2) => [`${m} ${t2}`, `${t2}${m}`])).join(", ");
       _loadPromise = null;
       _events = [];
       _stopFn = null;
@@ -19980,9 +20174,25 @@ var TraceBugModule = (() => {
       SOFT_MAX = 3e4;
       HARD_MAX = 6e4;
       _hiddenIds = /* @__PURE__ */ new Set();
+      _maskedIds = /* @__PURE__ */ new Set();
       URL_ATTRS = ["href", "src", "action", "formaction", "poster", "data", "xlink:href"];
       NOT_A_URL_RE = /^\s*(?:data|blob|javascript|about):/i;
       SECRET_META_RE = /csrf|xsrf|token|nonce|secret|api[-_]?key|session|auth/i;
+      MASKED_KEEP_ATTRS = /* @__PURE__ */ new Set([
+        "class",
+        "style",
+        "id",
+        "width",
+        "height",
+        "rr_width",
+        "rr_height",
+        "type",
+        "role",
+        "hidden",
+        "dir",
+        "data-tb-mask",
+        "data-tb-blurred"
+      ]);
       _stashed = null;
     }
   });
@@ -25281,7 +25491,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
     animation: tracebug-slide-down 0.15s ease;
   `);
     const tagText = targetEl.tagName.toLowerCase();
-    const previewText = (targetEl.innerText || "").slice(0, 40);
+    const previewText = unmaskedText(targetEl).slice(0, 40);
     const selectedCount = _selectedElements.size;
     const selectorText = _computeSelector(targetEl);
     setInnerHTML(popover, `
@@ -25377,7 +25587,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
           timestamp: Date.now(),
           selector,
           tagName: el.tagName.toLowerCase(),
-          innerText: (el.innerText || "").slice(0, 100),
+          innerText: unmaskedText(el).slice(0, 100),
           boundingRect: { x: bRect.x + window.scrollX, y: bRect.y + window.scrollY, width: bRect.width, height: bRect.height },
           intent: selectedIntent,
           severity,
@@ -25435,6 +25645,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
       init_agent_handoff();
       init_toast();
       init_dom_helpers();
+      init_mask_regions();
       init_helpers();
       _active3 = false;
       _cleanup = null;
@@ -26250,11 +26461,6 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
   });
 
   // src/region-screenshot.ts
-  function afterPaint() {
-    return new Promise((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 50)));
-    });
-  }
   function captureRegionScreenshot() {
     return new Promise((resolve) => {
       const overlay = document.createElement("div");
@@ -26355,7 +26561,11 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
           if (renderer) {
             const docX = window.scrollX + rect.x;
             const docY = window.scrollY + rect.y;
+            let cloneMasked = true;
             const canvas = await renderer(document.body, {
+              onclone: (doc) => {
+                cloneMasked = maskForCapture(doc).applied;
+              },
               useCORS: true,
               allowTaint: true,
               logging: false,
@@ -26374,6 +26584,11 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
                 return false;
               }
             });
+            if (!cloneMasked) {
+              console.warn("[TraceBug] Region screenshot skipped: the page's masked areas could not be hidden.");
+              resolve(null);
+              return;
+            }
             const dataUrl = canvas.toDataURL("image/png", 0.92);
             const ts = Date.now();
             const ss = {
@@ -26451,6 +26666,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
     "src/region-screenshot.ts"() {
       "use strict";
       init_screenshot();
+      init_mask_regions();
     }
   });
 
@@ -81010,6 +81226,7 @@ First element: \`${exampleSnippet}\``,
   init_agent_handoff();
   init_element_annotate();
   init_dom_helpers();
+  init_mask_regions();
   var _active5 = false;
   var _root3 = null;
   var _raf2 = 0;
@@ -81156,7 +81373,7 @@ First element: \`${exampleSnippet}\``,
       timestamp: Date.now(),
       selector: computeElementSelector(el),
       tagName: el.tagName.toLowerCase(),
-      innerText: (el.innerText || "").slice(0, 100),
+      innerText: unmaskedText(el).slice(0, 100),
       boundingRect: { x: rect.x + window.scrollX, y: rect.y + window.scrollY, width: rect.width, height: rect.height },
       intent: "inspect",
       severity: "info",

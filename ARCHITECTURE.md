@@ -181,8 +181,10 @@ reads `--tb-*` variables.
 
 - Data lives in `localStorage`; nothing leaves the machine unless the user
   exports, shares, or files an issue.
-- rrweb inputs are masked (`maskAllInputs`); `.tb-block` / `.tb-mask` elements are
-  blocked / text-masked; Web-Storage values for sensitive keys are redacted at
+- rrweb inputs are masked (`maskAllInputs`); `.tb-block` / `.tb-mask` / `[data-tb-mask]`
+  elements are blocked / text-masked (media inside them blocked). The same markers
+  are solid boxes in every screenshot and keep their text out of clicks, checks,
+  annotations and Replay results (`src/mask-regions.ts`); Web-Storage values for sensitive keys are redacted at
   capture.
 - Exported `.html` escapes all session-derived strings before rendering and
   neutralizes `</script>` breakout in the embedded data block.

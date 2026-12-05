@@ -258,7 +258,7 @@ Every export carries a runnable Playwright spec that **replays the captured sess
 
 The extension popup's **⚙ Record options** panel offers **Record video too** (on by default in Chrome, where Tab mode records the tab with no share picker; off by default in Firefox, which only has the share picker. A capture is always console/network/replay either way), an optional 3s/5s countdown, and **Blur before recording** — redact sensitive areas *before* the first frame is captured. The full set is also a public SDK API: `TraceBug.prepareRecording({ blurFirst, delaySec, surfaceMode, withMicrophone })`.
 
-Blur itself is element-level, click-to-blur: hover highlights, click applies `filter: blur(12px)` **to the element itself**, click again unblurs. Because the blur is part of the element's own rendering, it physically cannot lag behind scrolling. Blurred elements also get `tb-mask`, so the DOM replay masks their text, not just the video pixels.
+Blur itself is element-level, click-to-blur: hover highlights, click applies `filter: blur(12px)` **to the element itself**, click again unblurs. Because the blur is part of the element's own rendering, it physically cannot lag behind scrolling. Blurred elements also get `tb-mask`: screenshots show them as solid boxes, the DOM replay masks their text and blocks their images, and clicks on them record no text. The video shows them blurred.
 
 ### 📦 Reports the Recipient Can Act On (v1.8)
 

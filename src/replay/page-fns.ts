@@ -93,7 +93,8 @@ export function chooseOption(resolve: Resolve, loc: TestLocator, label: string):
   const norm = (s: string) => s.replace(/\s+/g, " ").trim();
   const opts = Array.from(el.options);
   const opt = opts.find((o) => norm(o.text) === norm(label)) || opts.find((o) => norm(o.text).startsWith(norm(label)));
-  if (!opt) return { ok: false, options: opts.map((o) => norm(o.text)).slice(0, 20) };
+  // A masked list's options never go into the run result (mask-regions.ts).
+  if (!opt) return el.closest(".tb-mask, .tb-block, [data-tb-mask]") ? { ok: false } : { ok: false, options: opts.map((o) => norm(o.text)).slice(0, 20) };
   el.focus();
   el.value = opt.value;
   el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -118,15 +119,32 @@ export function checkElement(resolve: Resolve, loc: TestLocator, kind: string, e
   if (!el) return { found: false, ok: false, actual: "" };
   const norm = (s: string) => s.replace(/\s+/g, " ").trim();
   const text = norm(el.innerText || el.textContent || "");
+  // The check compares the page's real text, but what goes into the run result
+  // never holds a masked region (src/mask-regions.ts: same selector, kept in
+  // step by tests/mask-regions.test.ts).
+  const MASKED = ".tb-mask, .tb-block, [data-tb-mask]";
+  let inMask = false;
+  for (let n: Element | null = el, d = 0; n && d < 50 && !inMask; d++) {
+    inMask = !!n.closest(MASKED);
+    const root = n.getRootNode() as ShadowRoot;
+    n = root && root.host ? root.host : null;
+  }
+  const shown = (s: string): string => {
+    if (inMask) return "[masked]";
+    if (!el.querySelector(MASKED)) return s.slice(0, 300);
+    const copy = el.cloneNode(true) as HTMLElement;
+    for (const m of Array.from(copy.querySelectorAll(MASKED))) if (copy.contains(m)) m.replaceWith(" [masked] ");
+    return norm(copy.textContent || "").slice(0, 300);
+  };
   const r = el.getBoundingClientRect();
   const st = getComputedStyle(el);
   const visible = r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
   switch (kind) {
-    case "contains": return { found: true, ok: text.includes(norm(expected)), actual: text.slice(0, 300) };
-    case "text": return { found: true, ok: text === norm(expected), actual: text.slice(0, 300) };
+    case "contains": return { found: true, ok: text.includes(norm(expected)), actual: shown(text) };
+    case "text": return { found: true, ok: text === norm(expected), actual: shown(text) };
     case "value": {
       const v = "value" in el ? String((el as HTMLInputElement).value) : text;
-      return { found: true, ok: v === expected, actual: v.slice(0, 300) };
+      return { found: true, ok: v === expected, actual: inMask ? "[masked]" : shown(v) };
     }
     default: return { found: true, ok: visible, actual: visible ? "visible" : "hidden" };
   }

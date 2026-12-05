@@ -7,6 +7,15 @@
 
 import type html2canvasStatic from "html2canvas";
 import { ScreenshotData, TraceBugEvent } from "./types";
+import { maskForCapture, type CaptureMask } from "./mask-regions";
+
+/** Resolve once pending DOM changes are on screen (double rAF, then a beat for
+ *  the compositor), so captureVisibleTab photographs the masked frame. */
+export function afterPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 50)));
+  });
+}
 
 // Lazy-loaded html2canvas. Cached after first load so subsequent screenshots
 // are instant. Never loaded in Chrome Extension context (uses chrome.tabs
@@ -183,22 +192,35 @@ async function _captureScreenshotImpl(
   let dataUrl: string;
   let width = window.innerWidth;
   let height = window.innerHeight;
+  // Masked regions (mask-regions.ts) are painted as solid boxes before the
+  // pixels are taken, on the live page here or in html2canvas's copy below.
+  let mask: CaptureMask | null = null;
 
   try {
     // Chrome Extension context: use chrome.tabs.captureVisibleTab via message bridge
     if (isExtensionContext()) {
-      const extDataUrl = await captureViaExtension();
-      if (extDataUrl) {
-        dataUrl = extDataUrl;
-      } else {
+      mask = maskForCapture(document);
+      if (!mask.applied) {
+        // Never keep an image that would show a masked region.
+        console.warn("[TraceBug] Screenshot skipped: the page's masked areas could not be hidden.");
         dataUrl = await captureViaCanvas();
+      } else {
+        if (mask.count) await afterPaint();
+        const extDataUrl = await captureViaExtension();
+        if (extDataUrl) {
+          dataUrl = extDataUrl;
+        } else {
+          dataUrl = await captureViaCanvas();
+        }
       }
     } else {
       // Normal SDK context: lazy-load html2canvas on first use.
       // The dynamic import keeps html2canvas out of the base bundle (~240KB win).
       const renderer = await loadHtml2Canvas();
       if (renderer) {
+        let cloneMasked = true;
         const canvas = await renderer(document.body, {
+          onclone: (doc: Document) => { cloneMasked = maskForCapture(doc).applied; },
           useCORS: true,
           allowTaint: true,
           scale: 1,
@@ -228,9 +250,14 @@ async function _captureScreenshotImpl(
             return false;
           },
         });
-        dataUrl = canvas.toDataURL("image/png", 0.8);
-        width = canvas.width;
-        height = canvas.height;
+        if (cloneMasked) {
+          dataUrl = canvas.toDataURL("image/png", 0.8);
+          width = canvas.width;
+          height = canvas.height;
+        } else {
+          console.warn("[TraceBug] Screenshot skipped: the page's masked areas could not be hidden.");
+          dataUrl = await captureViaCanvas();
+        }
       } else {
         dataUrl = await captureViaCanvas();
       }
@@ -239,6 +266,7 @@ async function _captureScreenshotImpl(
     console.warn("[TraceBug] Screenshot capture error:", err);
     dataUrl = await captureViaCanvas();
   } finally {
+    if (mask) mask.off();
     // Restore TraceBug UI — in finally so a capture failure can never leave the
     // page UI hidden.
     if (includeAnnotations) {

@@ -7,6 +7,7 @@ import { sanitizeLogText, sanitizeTokenShapes } from "./sanitize/cloud-upload";
 import { isCustomSensitiveKey } from "./sanitize/custom-redaction";
 import { redactUrl } from "./url-hygiene";
 import { looksGeneratedId, looksGeneratedClass } from "./stable-id";
+import { isInMaskedRegion, unmaskedText } from "./mask-regions";
 
 type Emit = (type: EventType, data: Record<string, unknown>) => void;
 
@@ -188,23 +189,30 @@ export function collectClicks(emit: Emit): () => void {
 
       const tag = t.tagName.toLowerCase();
       const isSvg = typeof SVGElement !== "undefined" && (t as Element) instanceof SVGElement;
+      // A masked region (tb-mask / tb-block / blur tool) keeps nothing it shows:
+      // no text, accessible name, chart label or link. Masked parts of a
+      // clicked parent's text become "[masked]". Selector and box stay, so the
+      // step can still be replayed.
+      const masked = isInMaskedRegion(t);
+      // SVG has no innerText: a chart label's words are its textContent.
+      const words = unmaskedText(t);
       const el: Record<string, unknown> = {
         tag,
-        // SVG has no innerText: a chart label's words are its textContent.
-        text: isSvg ? (t.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120) : (t.innerText || "").slice(0, 120),
+        text: isSvg ? words.replace(/\s+/g, " ").trim().slice(0, 120) : words.slice(0, 120),
         id: t.id || "",
         className: t.getAttribute("class") || "",
       };
+      if (masked) el.masked = true;
       // A chart point or icon has no words of its own: name it after its title or a labelled ancestor.
-      if (isSvg) { const name = svgName(t as unknown as SVGElement); if (name) el.label = name; }
+      if (isSvg && !masked) { const name = svgName(t as unknown as SVGElement); if (name) el.label = name; }
       const data: Record<string, unknown> = { element: el };
-      if (tag === "a") el.href = redactUrl((t as HTMLAnchorElement).href || "");
+      if (tag === "a" && !masked) el.href = redactUrl((t as HTMLAnchorElement).href || "");
       if (tag === "button" || (t as HTMLButtonElement).type === "submit") {
         el.buttonType = (t as HTMLButtonElement).type || "button";
         el.disabled = (t as HTMLButtonElement).disabled;
       }
       if (tag === "label") el.forField = (t as HTMLLabelElement).htmlFor || "";
-      const ariaLabel = t.getAttribute("aria-label");
+      const ariaLabel = masked ? "" : t.getAttribute("aria-label");
       if (ariaLabel) el.ariaLabel = ariaLabel;
       const role = t.getAttribute("role");
       if (role) el.role = role;
@@ -350,10 +358,7 @@ export function isSensitiveElement(el: Element | null | undefined, inputType = "
   const labels = [typeof named.name === "string" ? named.name : "", el.id || ""];
   for (const attr of FIELD_LABEL_ATTRS) labels.push(el.getAttribute(attr) || "");
   if (labels.some((l) => l && isSensitiveField(l))) return true;
-  try {
-    if (typeof el.closest === "function" && el.closest(".tb-mask, .tb-block, [data-tb-mask]")) return true;
-  } catch { /* old engines without :closest support */ }
-  return false;
+  return isInMaskedRegion(el);
 }
 
 // ── Click context: the fields a clicked button acts on ────────────────────
@@ -563,12 +568,14 @@ export function collectSelectChanges(emit: Emit): () => void {
       try { selector = buildSelector(t); } catch {}
       // A card-expiry or security-question select is as private as a typed field.
       const hidden = isSensitiveElement(t);
+      // The index and the option list together name the choice: neither is kept when it is hidden.
       emit("select_change", {
         element: {
           tag: "select", name: t.name || t.id || "", value: hidden ? "[REDACTED]" : t.value,
           selectedText: hidden ? "[REDACTED]" : selectedOption ? selectedOption.text : "",
-          selectedIndex: t.selectedIndex, optionCount: t.options.length,
-          allOptions: Array.from(t.options).map(o => o.text).slice(0, 20),
+          ...(hidden ? {} : { selectedIndex: t.selectedIndex }),
+          optionCount: t.options.length,
+          ...(hidden ? {} : { allOptions: Array.from(t.options).map(o => o.text).slice(0, 20) }),
           selector,
         },
       });

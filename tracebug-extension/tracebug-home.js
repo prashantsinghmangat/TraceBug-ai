@@ -612,6 +612,18 @@ var TraceBugHome = (() => {
     return snapshot;
   }
 
+  // src/mask-regions.ts
+  var MARKERS = [".tb-mask", ".tb-block", "[data-tb-mask]"];
+  var REPLACED = ["img", "video", "canvas", "iframe", "svg", "picture", "object", "embed", "input", "textarea", "select"];
+  var MASK_CAPTURE_CSS = [
+    `${MARKERS.join(", ")} { background: #3b3f47 !important; background-image: none !important; color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; filter: none !important; }`,
+    [
+      ...MARKERS.map((m) => `${m} *`),
+      ...MARKERS.flatMap((m) => [`${m}::before`, `${m}::after`]),
+      ...MARKERS.flatMap((m) => REPLACED.map((t) => `${t}${m}`))
+    ].join(", ") + " { visibility: hidden !important; }"
+  ].join("\n");
+
   // src/screenshot.ts
   var screenshots = [];
   function getScreenshots() {
@@ -674,6 +686,7 @@ var TraceBugHome = (() => {
   }
 
   // src/rrweb-recorder.ts
+  var MASKED_MEDIA_SELECTOR = [".tb-mask", "[data-tb-mask]"].flatMap((m) => ["img", "picture", "video", "canvas", "svg", "iframe", "object", "embed"].flatMap((t) => [`${m} ${t}`, `${t}${m}`])).join(", ");
   var _stashed = null;
   function getStashedDomReplay() {
     return _stashed;

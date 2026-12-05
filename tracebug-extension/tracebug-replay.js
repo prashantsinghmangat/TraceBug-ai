@@ -21,8 +21,10 @@ var TraceBugReplay = (() => {
   // src/replay/worker.ts
   var worker_exports = {};
   __export(worker_exports, {
+    CAPTURE_MASK_OFF_EXPRESSION: () => CAPTURE_MASK_OFF_EXPRESSION,
     CHECK_TIMEOUT_MS: () => CHECK_TIMEOUT_MS,
     STEP_TIMEOUT_MS: () => STEP_TIMEOUT_MS,
+    captureMaskOnExpression: () => captureMaskOnExpression,
     otherExtensionFrameGuard: () => otherExtensionFrameGuard,
     runTest: () => runTest
   });
@@ -469,7 +471,7 @@ var TraceBugReplay = (() => {
     const norm = (s) => s.replace(/\s+/g, " ").trim();
     const opts = Array.from(el.options);
     const opt = opts.find((o) => norm(o.text) === norm(label)) || opts.find((o) => norm(o.text).startsWith(norm(label)));
-    if (!opt) return { ok: false, options: opts.map((o) => norm(o.text)).slice(0, 20) };
+    if (!opt) return el.closest(".tb-mask, .tb-block, [data-tb-mask]") ? { ok: false } : { ok: false, options: opts.map((o) => norm(o.text)).slice(0, 20) };
     el.focus();
     el.value = opt.value;
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -487,17 +489,31 @@ var TraceBugReplay = (() => {
     if (!el) return { found: false, ok: false, actual: "" };
     const norm = (s) => s.replace(/\s+/g, " ").trim();
     const text = norm(el.innerText || el.textContent || "");
+    const MASKED = ".tb-mask, .tb-block, [data-tb-mask]";
+    let inMask = false;
+    for (let n = el, d = 0; n && d < 50 && !inMask; d++) {
+      inMask = !!n.closest(MASKED);
+      const root = n.getRootNode();
+      n = root && root.host ? root.host : null;
+    }
+    const shown = (s) => {
+      if (inMask) return "[masked]";
+      if (!el.querySelector(MASKED)) return s.slice(0, 300);
+      const copy = el.cloneNode(true);
+      for (const m of Array.from(copy.querySelectorAll(MASKED))) if (copy.contains(m)) m.replaceWith(" [masked] ");
+      return norm(copy.textContent || "").slice(0, 300);
+    };
     const r = el.getBoundingClientRect();
     const st = getComputedStyle(el);
     const visible = r.width > 0 && r.height > 0 && st.visibility !== "hidden" && st.display !== "none";
     switch (kind) {
       case "contains":
-        return { found: true, ok: text.includes(norm(expected)), actual: text.slice(0, 300) };
+        return { found: true, ok: text.includes(norm(expected)), actual: shown(text) };
       case "text":
-        return { found: true, ok: text === norm(expected), actual: text.slice(0, 300) };
+        return { found: true, ok: text === norm(expected), actual: shown(text) };
       case "value": {
         const v = "value" in el ? String(el.value) : text;
-        return { found: true, ok: v === expected, actual: v.slice(0, 300) };
+        return { found: true, ok: v === expected, actual: inMask ? "[masked]" : shown(v) };
       }
       default:
         return { found: true, ok: visible, actual: visible ? "visible" : "hidden" };
@@ -817,5 +833,114 @@ var TraceBugReplay = (() => {
       return done({ result: "error", ...current >= 0 ? { failedStep: current } : {}, message: String((e == null ? void 0 : e.message) || e).slice(0, 300) });
     }
   }
+
+  // src/mask-regions.ts
+  var MASK_SELECTOR = ".tb-mask, .tb-block, [data-tb-mask]";
+  var MARKERS = [".tb-mask", ".tb-block", "[data-tb-mask]"];
+  var REPLACED = ["img", "video", "canvas", "iframe", "svg", "picture", "object", "embed", "input", "textarea", "select"];
+  var MASK_CAPTURE_CSS = [
+    `${MARKERS.join(", ")} { background: #3b3f47 !important; background-image: none !important; color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; filter: none !important; }`,
+    [
+      ...MARKERS.map((m) => `${m} *`),
+      ...MARKERS.flatMap((m) => [`${m}::before`, `${m}::after`]),
+      ...MARKERS.flatMap((m) => REPLACED.map((t) => `${t}${m}`))
+    ].join(", ") + " { visibility: hidden !important; }"
+  ].join("\n");
+  var MASK_SHADOW_CSS = "* { visibility: hidden !important; }";
+  function installCaptureMask(doc, css, shadowCss, selector) {
+    const win = doc.defaultView;
+    const masked = (start) => {
+      let el = start;
+      for (let d = 0; el && d < 50; d++) {
+        try {
+          if (el.closest(selector)) return true;
+        } catch (e) {
+          return false;
+        }
+        const r = el.getRootNode();
+        el = r && r.host ? r.host : null;
+      }
+      return false;
+    };
+    const roots = [];
+    const walk = (root, depth) => {
+      if (depth > 20) return;
+      for (const el of Array.from(root.querySelectorAll("*"))) {
+        const sr = el.shadowRoot;
+        if (!sr) continue;
+        roots.push({ root: sr, css: masked(el) ? shadowCss : css });
+        walk(sr, depth + 1);
+      }
+    };
+    let count = 0;
+    try {
+      count = doc.querySelectorAll(selector).length;
+    } catch (e) {
+    }
+    try {
+      walk(doc, 0);
+    } catch (e) {
+    }
+    const used = roots.filter((r) => {
+      if (r.css === shadowCss) return true;
+      let n = 0;
+      try {
+        n = r.root.querySelectorAll(selector).length;
+      } catch (e) {
+      }
+      count += n;
+      return n > 0;
+    });
+    if (count === 0 && !used.length) return { count: 0, applied: true, off: () => {
+    } };
+    if (count > 0) used.unshift({ root: doc, css });
+    const undo = [];
+    for (const { root, css: text } of used) {
+      try {
+        const Sheet = win && win.CSSStyleSheet;
+        if (!Sheet) throw new Error("no CSSStyleSheet");
+        const sheet = new Sheet();
+        sheet.replaceSync(text);
+        const holder = root;
+        holder.adoptedStyleSheets = [...holder.adoptedStyleSheets, sheet];
+        undo.push(() => {
+          holder.adoptedStyleSheets = holder.adoptedStyleSheets.filter((s) => s !== sheet);
+        });
+      } catch (e) {
+        const style = doc.createElement("style");
+        style.textContent = text;
+        const withNonce = doc.querySelector("style[nonce], script[nonce], link[nonce]");
+        const nonce = withNonce && (withNonce.nonce || withNonce.getAttribute("nonce"));
+        if (nonce) style.nonce = nonce;
+        (root === doc ? doc.head || doc.documentElement : root).appendChild(style);
+        undo.push(() => style.remove());
+      }
+    }
+    let applied = true;
+    try {
+      const sample = Array.from(doc.querySelectorAll(selector)).slice(0, 20);
+      for (const el of sample) {
+        const color = win ? win.getComputedStyle(el).color : "";
+        if (color && color !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(color)) {
+          applied = false;
+          break;
+        }
+      }
+    } catch (e) {
+      applied = false;
+    }
+    return { count, applied, off: () => {
+      for (const u of undo.reverse()) {
+        try {
+          u();
+        } catch (e) {
+        }
+      }
+    } };
+  }
+  function captureMaskOnExpression() {
+    return `(() => { const m = (${installCaptureMask.toString()})(document, ${JSON.stringify(MASK_CAPTURE_CSS)}, ${JSON.stringify(MASK_SHADOW_CSS)}, ${JSON.stringify(MASK_SELECTOR)}); Object.defineProperty(window, "__tracebugCaptureMaskOff", { value: m.off, configurable: true }); return { count: m.count, applied: m.applied }; })()`;
+  }
+  var CAPTURE_MASK_OFF_EXPRESSION = `(() => { const off = window.__tracebugCaptureMaskOff; delete window.__tracebugCaptureMaskOff; if (off) off(); return true; })()`;
   return __toCommonJS(worker_exports);
 })();

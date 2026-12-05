@@ -210,8 +210,11 @@ recording. Unlike draw mode, it is **element-level — no dragging**:
    the most recent blur
 4. **Esc** (or deactivating) exits the picker — placed blurs stay
 
-Blurred elements also get the `tb-mask` class, so the rrweb DOM replay
-masks their text — not just the video pixels. Blurs persist through the
+Blurred elements also get the `tb-mask` class. Screenshots show them as
+solid boxes, the rrweb DOM replay masks their text and blocks their images,
+and a click or check on them records no text. The video shows them blurred,
+and anything on screen before you blurred it is already in what was
+captured. Blurs persist through the
 recording and are removed (original inline `filter` restored) when it
 stops.
 
