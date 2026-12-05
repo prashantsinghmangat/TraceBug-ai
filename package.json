@@ -161,6 +161,6 @@
   "dependencies": {
     "axe-core": "^4.11.4",
     "html2canvas": "1.4.1",
-    "rrweb": "^2.1.0"
+    "rrweb": "^2.3.1"
   }
 }
