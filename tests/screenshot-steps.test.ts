@@ -75,3 +75,78 @@ describe('lastActionEvent', () => {
     expect(lastActionEvent([ev('api_request', {}, 1)])).toBeNull();
   });
 });
+
+describe('screenshot names match the step', () => {
+  it('a click on a multi-line card uses its first line, as the step does', async () => {
+    const { buildEventLabel } = await import('../src/screenshot');
+    const card = click('Bigg Boss\nS20 E88 BBHin Day 87 Much needed reunions', 1);
+    expect(buildEventLabel(card)).toBe('click_Bigg Boss');
+    expect(generateReproSteps([card], '', undefined, false).reproSteps).toContain('"Bigg Boss"');
+  });
+});
+
+describe('a blocked analytics call is not the bug', () => {
+  const api = (t: number) => ev('api_request', {
+    request: { method: 'POST', url: `https://chatgpt.com/ces/v1/rgstr?k=x&t=${t}`, statusCode: 0, durationMs: 5 },
+  }, t);
+  const appApi = (t: number) => ev('api_request', {
+    request: { method: 'POST', url: `https://app.test/api/save?t=${t}`, statusCode: 0, durationMs: 5 },
+  }, t);
+
+  it('Statsig proxied through the site itself counts as noise', async () => {
+    const { isNoiseRequest } = await import('../src/url-hygiene');
+    expect(isNoiseRequest('https://chatgpt.com/ces/v1/rgstr?k=client-x')).toBe(true);
+    expect(isNoiseRequest('/ces/v1/rgstr')).toBe(true);
+    expect(isNoiseRequest('https://app.test/api/register')).toBe(false);
+  });
+
+  it('a failure repeated with no action between is one step with a count', () => {
+    const r = generateReproSteps([appApi(1), appApi(2), appApi(3), click('Retry', 4), appApi(5)], '', undefined, false);
+    const lines = r.reproSteps.split('\n');
+    expect(lines[0]).toBe('1. API call fails: POST /api/save... → Network Error (×3)');
+    expect(lines[1]).toContain('Click the "Retry"');
+    expect(lines[2]).toBe('3. API call fails: POST /api/save... → Network Error');
+  });
+
+  it('noise failures are left out of the steps entirely', () => {
+    const r = generateReproSteps([api(1), api(2)], '', undefined, false);
+    expect(r.reproSteps).not.toContain('rgstr');
+  });
+});
+
+describe('page names skip IDs', () => {
+  it('a UUID, a long number and a hash are dropped; a slug is kept', async () => {
+    const { isIdSegment } = await import('../src/url-hygiene');
+    expect(isIdSegment('6b1107e7-ad44-83ee-9bf4-fbc17acd3e68')).toBe(true);
+    expect(isIdSegment('1271702387')).toBe(true);
+    expect(isIdSegment('4f47dce07a1b2c')).toBe(true);
+    expect(isIdSegment('bbhin-day-87-much-needed-reunions')).toBe(false);
+    expect(isIdSegment('settings')).toBe(false);
+    expect(isIdSegment('v2')).toBe(false);
+  });
+
+  it('a navigation step names the page without the ID', () => {
+    const nav = ev('route_change', { from: '/', to: '/c/6b1107e7-ad44-83ee-9bf4-fbc17acd3e68' }, 1);
+    expect(generateReproSteps([nav], '', undefined, false).reproSteps)
+      .toBe('1. Navigate to C page (/c/6b1107e7-ad44-83ee-9bf4-fbc17acd3e68)');
+  });
+});
+
+describe('root cause for a request that never completed', () => {
+  it('status 0 is medium, and says what usually causes it', async () => {
+    const { generateRootCauseHint } = await import('../src/report-builder');
+    const rc = generateRootCauseHint({
+      networkErrors: [{ method: 'POST', url: 'https://app.test/api/save', status: 0, duration: 1, timestamp: 1 }],
+    } as never);
+    expect(rc.confidence).toBe('medium');
+    expect(rc.hint).toMatch(/ad blocker|offline|CORS/);
+  });
+
+  it('a server status stays high', async () => {
+    const { generateRootCauseHint } = await import('../src/report-builder');
+    const rc = generateRootCauseHint({
+      networkErrors: [{ method: 'POST', url: 'https://app.test/api/save', status: 500, duration: 1, timestamp: 1 }],
+    } as never);
+    expect(rc.confidence).toBe('high');
+  });
+});

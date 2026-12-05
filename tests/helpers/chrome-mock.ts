@@ -351,7 +351,7 @@ export function loadBackground(mock: ChromeMock) {
   sandbox.self = sandbox;
 
   const ctx = createContext(sandbox);
-  for (const f of ['tracebug-provider-api.js', 'provider-bridge.js', 'page-support.js', 'ticket-store.js']) {
+  for (const f of ['tracebug-provider-api.js', 'provider-bridge.js', 'page-support.js', 'ticket-store.js', 'test-store.js']) {
     try {
       runInContext(readFileSync(join(extDir, f), 'utf8'), ctx, { filename: f });
     } catch (e) {

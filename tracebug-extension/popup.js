@@ -1237,7 +1237,7 @@ const WHATS_NEW = {
       "Home: every ticket you saved, with its recording, from every site (the house icon above)",
       "Send to GitHub or Jira, and Write it for me fills the ticket with on-device AI",
       "Your coding agent can mark a bug fixed, and Inspect names the React component",
-      "Check on the recording bar: say what the page should show, and the Playwright test checks it",
+      "Save a bug as a test: Check what the page should show, then Replay it after the fix (Chrome, Edge)",
     ],
   },
   "1.13.0": {

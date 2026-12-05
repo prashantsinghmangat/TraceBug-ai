@@ -16,3 +16,4 @@ New ADRs: copy the pattern, number sequentially, keep it under a page.
 | [010](010-tracker-oauth-without-backend.md) | Tracker sign-in without a backend: public OAuth clients or a pasted token |
 | [011](011-local-home-dashboard.md) | Home: a local dashboard, with saved tickets in the extension's storage (v2.0) |
 | [012](012-agent-fixes-without-a-channel.md) | Agent fixes reach the ticket through a file (MCP `mark_fixed` → Home import) (v2.0) |
+| [013](013-replay-in-the-browser.md) | Replaying a saved test in the browser (`debugger` permission, required in Chrome) (v2.0) |

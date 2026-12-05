@@ -183,15 +183,19 @@ export function displayTitle(m: Pick<TicketMeta, "title" | "errorSummary">): str
 }
 
 /** Home's routes: the grid, or one capture. */
-export type SectionView = "audits" | "connections" | "usage" | "account" | "share" | "help";
-export const SECTION_VIEWS: readonly SectionView[] = ["audits", "connections", "usage", "account", "share", "help"];
-export type Route = { view: "captures" } | { view: SectionView } | { view: "capture"; id: string; tab?: string };
+export type SectionView = "tests" | "audits" | "connections" | "usage" | "account" | "share" | "help";
+export const SECTION_VIEWS: readonly SectionView[] = ["tests", "audits", "connections", "usage", "account", "share", "help"];
+export type Route = { view: "captures" } | { view: SectionView } | { view: "capture"; id: string; tab?: string } | { view: "test"; id: string };
 
 /** `#capture/<id>` or `#capture/<id>/<tab>`. The id is URI-encoded, so it
  *  never contains a slash; the tab is checked by the view. */
 export function parseRoute(hash: string): Route {
   const h = (hash || "").replace(/^#/, "");
   if ((SECTION_VIEWS as readonly string[]).includes(h)) return { view: h as SectionView };
+  const t = /^test\/([^/]+)$/.exec(h);
+  if (t) {
+    try { return { view: "test", id: decodeURIComponent(t[1]) }; } catch { /* fall through */ }
+  }
   const m = /^capture\/([^/]+)(?:\/([a-z]+))?$/.exec(h);
   if (m) {
     try {
@@ -200,6 +204,11 @@ export function parseRoute(hash: string): Route {
     } catch { /* fall through */ }
   }
   return { view: "captures" };
+}
+
+/** `#test/<id>`: one saved test (ADR 013). */
+export function testHash(id: string): string {
+  return `#test/${encodeURIComponent(id)}`;
 }
 
 export function captureHash(id: string, tab?: string): string {

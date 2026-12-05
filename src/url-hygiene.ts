@@ -118,6 +118,27 @@ const NOISE_HOST_PREFIX_RE =
 const NOISE_PATH_RE =
   /(^|\/)(collect|collector|beacon|telemetry|pixel|track|tracking)(\/|$)|\/_private\//i;
 
+/** Analytics SDK endpoints that sites proxy through their OWN domain, so the
+ *  third-party checks above never see them: chatgpt.com/ces/v1/rgstr is
+ *  Statsig's event upload. Matched on any origin — the path is the SDK's own
+ *  signature, not something an app names its API. Keep this list narrow. */
+const SDK_TELEMETRY_PATH_RE = /\/v1\/(rgstr|sdk_exception)$/i;
+
+/** A path segment that is an ID, not a name: a UUID, a hex hash, a long
+ *  number, or a long token with digits. Page names skip these, so
+ *  /c/6b1107e7-ad44-… reads "C page", not "C 6b1107e7-ad44-… page". */
+export function isIdSegment(seg: string): boolean {
+  if (!seg) return false;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return true;
+  if (/^\d{4,}$/.test(seg)) return true;
+  if (/^[0-9a-f]{12,}$/i.test(seg) && /\d/.test(seg)) return true;
+  // A long token: no word separators, or mostly digits. A readable slug such
+  // as bbhin-day-87-much-needed-reunions stays a name.
+  if (seg.length < 16 || !/\d/.test(seg) || !/^[A-Za-z0-9_-]+$/.test(seg)) return false;
+  const digits = (seg.match(/\d/g) || []).length;
+  return !/[-_]/.test(seg) || digits / seg.length >= 0.3;
+}
+
 /** Longest path segment we render verbatim; longer ones get a middle ellipsis. */
 const SEGMENT_MAX = 24;
 /** Hard cap for a rendered path in titles/hints. */
@@ -131,6 +152,9 @@ const PATH_MAX = 60;
 export function isNoiseRequest(url: string | undefined): boolean {
   if (!url) return false;
   if (ASSET_EXT_RE.test(url)) return true;
+  try {
+    if (SDK_TELEMETRY_PATH_RE.test(new URL(url, "http://relative.local").pathname)) return true;
+  } catch { /* unparseable — fall through */ }
   // Relative URL → same-origin app route → never beacon-classified.
   if (!/^https?:\/\//i.test(url)) return false;
   try {

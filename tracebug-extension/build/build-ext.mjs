@@ -77,6 +77,8 @@ const SHARED_FILES = [
   "page-support.js",
   "diagnostics.js",
   "ticket-store.js",
+  "test-store.js",
+  "tracebug-replay.js",
   "tracebug-provider-api.js",
   ...(VIDEO_ON ? RECORDER_FILES : []),
   "popup.js",
@@ -154,7 +156,11 @@ function chromeManifest() {
     // docs/audit/recording-architecture-proposal.md. Jam and BetterBugs ship it
     // required for the same reason. Gated on VIDEO_ON like offscreen: it is
     // useless without the recorder.
-    permissions: [...base.permissions, ...(VIDEO_ON ? ["offscreen", "tabCapture"] : [])],
+    // debugger drives Replay (ADR 013). Required, not optional: Chrome refuses
+    // `debugger` in optional_permissions (it drops it with a load warning, and
+    // permissions.request then fails), measured 2026-12-04. Owner approved the
+    // required permission the same day. Firefox has no such API.
+    permissions: [...base.permissions, ...(VIDEO_ON ? ["offscreen", "tabCapture"] : []), "debugger"],
     background: { service_worker: "background.js" },
     // Hard API floors: offscreen (109), storage.session (102),
     // runtime.getContexts (116). Without this, Chrome ≤108 installs the
@@ -176,6 +182,9 @@ function firefoxManifest() {
   // must never become a required one without the owner's sign-off. So the
   // Firefox build drops it; background.js sees no `identity` in the manifest
   // and hides Connect there, leaving the pasted-token paths (Chrome first).
+  // ADR 013: Firefox has no debugger API; only the Chrome build adds it, and
+  // Home hides Replay by feature detection (it reads the manifest) and offers
+  // the Playwright export.
   const optional = (base.optional_permissions || []).filter((p) => p !== "identity");
   const { optional_permissions: _drop, ...rest } = base;
   // Phase 13 Step 3: the in-page Create panel is Chrome-first. Firefox keeps
@@ -190,7 +199,7 @@ function firefoxManifest() {
     version,
     // Firefox event pages have no importScripts, so the worker-side scripts
     // are listed ahead of background.js and run in the same global.
-    background: { scripts: ["tracebug-provider-api.js", "provider-bridge.js", "page-support.js", "diagnostics.js", "ticket-store.js", "background.js"] },
+    background: { scripts: ["tracebug-provider-api.js", "provider-bridge.js", "page-support.js", "diagnostics.js", "ticket-store.js", "test-store.js", "background.js"] },
     browser_specific_settings: {
       gecko: {
         id: "tracebug@prashantsinghmangat",

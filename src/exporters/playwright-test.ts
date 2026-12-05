@@ -9,6 +9,7 @@
 // data-testid → id → aria-label → role+name → captured CSS selector → text.
 
 import { BugReport, TraceBugEvent } from "../types";
+import type { SavedTest, TestStep } from "../test-steps";
 import { isNoiseRequest } from "../url-hygiene";
 import { collapseTyping } from "../repro-generator";
 
@@ -68,7 +69,7 @@ function checkLocatorFor(el: ElementData): { loc: string; cssOnly: boolean } | n
 }
 
 /** Words on a clicked control that mean the replay changes real data. */
-const DESTRUCTIVE_RE = /\b(pay|purchase|buy|place order|checkout|delete|remove|send|transfer|submit order|unsubscribe|cancel subscription)\b/i;
+export const DESTRUCTIVE_RE = /\b(pay|purchase|buy|place order|checkout|delete|remove|send|transfer|submit order|unsubscribe|cancel subscription)\b/i;
 
 /** One `expect` for a captured check, or null when it can't be located. */
 function checkLines(data: Record<string, unknown> | undefined): string[] | null {
@@ -103,7 +104,7 @@ function fieldLocatorFor(el: ElementData): string | null {
   return null;
 }
 
-interface PrimaryFailure {
+export interface PrimaryFailure {
   kind: "network" | "console" | "none";
   /** URL pathname fragment for network failures; message snippet for console. */
   needle: string;
@@ -112,7 +113,7 @@ interface PrimaryFailure {
 
 /** Pick the failure the test should assert on — same story-vs-noise rules as
  *  the timeline: beacons/assets don't count as the bug. */
-function pickPrimaryFailure(report: BugReport): PrimaryFailure {
+export function pickPrimaryFailure(report: BugReport): PrimaryFailure {
   const failing = (report.networkErrors || []).find(r => !isNoiseRequest(r.url));
   if (failing) {
     let needle = failing.url;
@@ -251,23 +252,7 @@ export function generatePlaywrightTest(report: BugReport): string | null {
   lines.push(``);
   lines.push(`test(${q(title)}, async ({ page }) => {`);
 
-  if (failure.kind === "network") {
-    lines.push(`  // Captured failure: ${failure.display}`);
-    lines.push(`  const failedRequests: string[] = [];`);
-    lines.push(`  page.on('response', (r) => {`);
-    lines.push(`    if (r.status() >= 400) failedRequests.push(\`\${r.request().method()} \${r.url()} → \${r.status()}\`);`);
-    lines.push(`  });`);
-    lines.push(`  page.on('requestfailed', (r) => {`);
-    lines.push(`    failedRequests.push(\`\${r.method()} \${r.url()} → \${r.failure()?.errorText ?? 'FAILED'}\`);`);
-    lines.push(`  });`);
-  } else {
-    lines.push(failure.kind === "console"
-      ? `  // Captured failure: ${failure.display}`
-      : `  // No single captured failure — asserting the flow completes without page errors.`);
-    lines.push(`  const pageErrors: string[] = [];`);
-    lines.push(`  page.on('pageerror', (e) => pageErrors.push(e.message));`);
-    lines.push(`  page.on('console', (m) => { if (m.type() === 'error') pageErrors.push(m.text()); });`);
-  }
+  lines.push(...failureSetup(failure));
 
   lines.push(``);
   lines.push(`  await page.goto(BASE_URL + ${q(startPath)});`);
@@ -277,20 +262,125 @@ export function generatePlaywrightTest(report: BugReport): string | null {
   lines.push(`  await page.waitForLoadState('networkidle').catch(() => {});`);
   lines.push(``);
 
-  lines.push(`  // Original bug is gone`);
-  if (failure.kind === "network") {
-    lines.push(`  const stillFailing = failedRequests.filter((f) => f.includes(${q(failure.needle)}));`);
-    lines.push(`  expect(stillFailing, 'Bug reproduced — this request failed during capture and is still failing').toEqual([]);`);
-  } else if (failure.kind === "console") {
-    lines.push(`  const stillFailing = pageErrors.filter((e) => e.includes(${q(failure.needle)}));`);
-    lines.push(`  expect(stillFailing, 'Bug reproduced — this error was captured and is still thrown').toEqual([]);`);
-  } else {
-    lines.push(`  expect(pageErrors, 'The captured flow should complete without page errors').toEqual([]);`);
-  }
+  lines.push(...failureAssert(failure));
 
   lines.push(`});`);
   lines.push(``);
   return lines.join("\n");
+}
+
+/** Listeners that collect what the captured failure would look like. */
+function failureSetup(failure: PrimaryFailure): string[] {
+  if (failure.kind === "network") {
+    return [
+      `  // Captured failure: ${failure.display}`,
+      `  const failedRequests: string[] = [];`,
+      `  page.on('response', (r) => {`,
+      `    if (r.status() >= 400) failedRequests.push(\`\${r.request().method()} \${r.url()} → \${r.status()}\`);`,
+      `  });`,
+      `  page.on('requestfailed', (r) => {`,
+      `    failedRequests.push(\`\${r.method()} \${r.url()} → \${r.failure()?.errorText ?? 'FAILED'}\`);`,
+      `  });`,
+    ];
+  }
+  return [
+    failure.kind === "console"
+      ? `  // Captured failure: ${failure.display}`
+      : `  // No single captured failure — asserting the flow completes without page errors.`,
+    `  const pageErrors: string[] = [];`,
+    `  page.on('pageerror', (e) => pageErrors.push(e.message));`,
+    `  page.on('console', (m) => { if (m.type() === 'error') pageErrors.push(m.text()); });`,
+  ];
+}
+
+/** The closing "original bug is gone" assertion. */
+function failureAssert(failure: PrimaryFailure): string[] {
+  const out = [`  // Original bug is gone`];
+  if (failure.kind === "network") {
+    out.push(`  const stillFailing = failedRequests.filter((f) => f.includes(${q(failure.needle)}));`);
+    out.push(`  expect(stillFailing, 'Bug reproduced — this request failed during capture and is still failing').toEqual([]);`);
+  } else if (failure.kind === "console") {
+    out.push(`  const stillFailing = pageErrors.filter((e) => e.includes(${q(failure.needle)}));`);
+    out.push(`  expect(stillFailing, 'Bug reproduced — this error was captured and is still thrown').toEqual([]);`);
+  } else {
+    out.push(`  expect(pageErrors, 'The captured flow should complete without page errors').toEqual([]);`);
+  }
+  return out;
+}
+
+/** Spec lines for one saved-test step (ADR 013): the same locators and
+ *  matchers as a capture's spec, so a test runs the same in both places. */
+function stepLines(step: TestStep): string[] {
+  const t = (step.target || {}) as ElementData & { label?: string };
+  const val = step.askAtRun ? "TODO-asked-at-run" : step.value ?? "";
+  const todo = step.askAtRun ? " // asked at each run in TraceBug — fill in a test value" : "";
+  const field = () => fieldLocatorFor(t) || locatorFor(t);
+  switch (step.kind) {
+    case "click": {
+      const loc = locatorFor(t);
+      if (!loc) return [];
+      // Only for a box with no name of its own (a container, a chart part): there the middle may be something else.
+      const named = !!(t.testId || t.ariaLabel || t.label || (t.text && t.text.trim()) || t.name);
+      const pos = step.at && !named ? `{ position: { x: ${step.at.x}, y: ${step.at.y} } }` : "";
+      return [`  await ${loc}.click(${pos});`];
+    }
+    case "type": { const loc = field(); return loc ? [`  await ${loc}.fill(${q(val)});${todo}`] : []; }
+    case "check":
+    case "uncheck": { const loc = field(); return loc ? [`  await ${loc}.${step.kind}();`] : []; }
+    case "select": { const loc = field(); return loc ? [`  await ${loc}.selectOption({ label: ${q(val)} });${todo}`] : []; }
+    case "navigate": {
+      let path = step.url || "/";
+      try { const u = new URL(path); path = u.pathname + u.search + u.hash; } catch { /* already a path */ }
+      return [`  await page.goto(BASE_URL + ${q(path)});`];
+    }
+    case "wait_url": return [`  await page.waitForURL((u) => u.pathname === ${q(step.url || "/")});`];
+    case "assert": return checkLines({ element: t, check: step.assert }) || [];
+  }
+  return [];
+}
+
+/** A runnable Playwright spec from a saved test, or null with nothing to run. */
+export function playwrightFromTest(test: SavedTest): string | null {
+  const body: string[] = [];
+  let checks = 0;
+  let actions = 0;
+  let destructive = "";
+  for (const s of test.steps) {
+    const ls = stepLines(s);
+    body.push(...ls);
+    if (!ls.length) continue;
+    if (s.kind === "assert") checks++;
+    else if (s.kind !== "wait_url" && s.kind !== "navigate") actions++;
+    const clicked = clean(s.target?.text || s.target?.ariaLabel).slice(0, 40);
+    if (s.kind === "click" && !destructive && clicked && DESTRUCTIVE_RE.test(clicked)) destructive = clicked;
+  }
+  if (!actions) return null;
+  let origin = test.origin;
+  let startPath = "/";
+  try { const u = new URL(test.startUrl); origin = u.origin; startPath = u.pathname + u.search; } catch { /* keep */ }
+  const failure: PrimaryFailure = test.failure ? { ...test.failure } : { kind: "none", needle: "", display: "" };
+  const name = clean(test.name) || "TraceBug saved test";
+  const lines = [
+    `import { test, expect } from '@playwright/test';`,
+    ``,
+    `// Saved test from TraceBug — free, local-first bug reports: https://tracebug.dev/?ref=playwright-test`,
+    `// The same steps TraceBug's Replay runs. Point BASE_URL at the site you test.`,
+    `// Checks: ${checks}.${failure.kind === "none" ? "" : " It also fails while the bug it was recorded on still happens."}`,
+  ];
+  if (destructive) lines.push(`// WARNING: this flow clicks ${q(destructive)}. Run it against a test or staging environment, never production.`);
+  lines.push(`const BASE_URL = process.env.BASE_URL || ${q(origin)};`, ``, `test(${q(name)}, async ({ page }) => {`);
+  lines.push(...failureSetup(failure));
+  lines.push(``, `  await page.goto(BASE_URL + ${q(startPath)});`, ...body, ``);
+  lines.push(`  await page.waitForLoadState('networkidle').catch(() => {});`, ``);
+  lines.push(...failureAssert(failure));
+  lines.push(`});`, ``);
+  return lines.join("\n");
+}
+
+/** Suggested filename for a saved test's spec. */
+export function savedTestFilename(test: Pick<SavedTest, "name">): string {
+  const slug = (clean(test.name) || "tracebug-test").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "tracebug-test";
+  return `${slug}.spec.ts`;
 }
 
 /** Suggested filename for the generated spec. */

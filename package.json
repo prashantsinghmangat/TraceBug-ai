@@ -66,6 +66,8 @@
     "e2e:early-errors": "node e2e/ext-early-errors.e2e.mjs",
     "e2e:jira": "node e2e/ext-jira.e2e.mjs",
     "e2e:record-replay": "node e2e/record-replay.e2e.mjs",
+    "e2e:saved-tests": "node e2e/ext-saved-tests.e2e.mjs",
+    "e2e:replay": "node e2e/ext-replay.e2e.mjs",
     "e2e:demo-guide": "node e2e/demo-guide.e2e.mjs",
     "e2e:audit-bench": "node e2e/audit-benchmark.e2e.mjs",
     "zip:ext": "npm run check:versions && npm run build:ext -- --store && node tracebug-extension/build/zip-ext.mjs",

@@ -83,20 +83,36 @@ export function sectionHead(title: string, sub: string): HTMLElement {
   return h("header", { class: "sec-head" }, h("h1", { text: title, tabindex: "-1", id: "pageTitle" }), h("p", { text: sub }));
 }
 
-/** Two clicks: the first arms the button, the second runs `act`. */
+/**
+ * A button with an icon and a label. `labelVisible: false` keeps the label for
+ * screen readers (and the tooltip) only, for icon-only buttons.
+ */
+export function iconButton(glyph: SVGSVGElement, label: string, attrs: Record<string, string>, labelVisible = true): HTMLButtonElement {
+  const b = h("button", { type: "button", title: label, ...attrs });
+  b.appendChild(glyph);
+  b.appendChild(h("span", { class: labelVisible ? "btn-label" : "sr-only", text: label }));
+  if (!labelVisible) b.classList.add("icon-only");
+  return b;
+}
+
+/** Two clicks: the first arms the button, the second runs `act`. Icons come back with the label. */
 export function twoClick(btn: HTMLButtonElement, armedLabel: string, act: () => Promise<void> | void): void {
-  const label = btn.textContent || "";
+  let kids: Node[] = [];
+  let wasIcon = false;
   let timer = 0;
+  const restore = () => { btn.dataset.armed = ""; btn.replaceChildren(...kids); if (wasIcon) btn.classList.add("icon-only"); };
   btn.addEventListener("click", async () => {
     if (btn.dataset.armed !== "true") {
+      kids = Array.from(btn.childNodes);
+      wasIcon = btn.classList.contains("icon-only");
+      btn.classList.remove("icon-only");
       btn.dataset.armed = "true";
       btn.textContent = armedLabel;
-      timer = window.setTimeout(() => { btn.dataset.armed = ""; btn.textContent = label; }, 4000);
+      timer = window.setTimeout(restore, 4000);
       return;
     }
     clearTimeout(timer);
-    btn.dataset.armed = "";
-    btn.textContent = label;
+    restore();
     await act();
   });
 }
@@ -111,4 +127,38 @@ export function copyRow(label: string, text: string, action: string, onCopied?: 
     if (ok && onCopied) onCopied();
   });
   return h("div", { class: "copy-row" }, code, btn);
+}
+
+export interface MenuItem { label: string; sub?: string; action: string; run: () => void }
+
+/** A button that opens a small menu (Escape and outside clicks close it). */
+export function dropMenu(btn: HTMLButtonElement, items: MenuItem[], hint?: string): HTMLElement {
+  btn.setAttribute("aria-haspopup", "menu");
+  btn.setAttribute("aria-expanded", "false");
+  const menu = h("div", { class: "menu", role: "menu", hidden: true });
+  for (const it of items) {
+    const b = h("button", { type: "button", role: "menuitem", class: "menu-item", "data-action": it.action },
+      h("span", { text: it.label }), it.sub ? h("span", { class: "menu-sub", text: it.sub }) : null);
+    b.addEventListener("click", () => { close(); it.run(); });
+    menu.appendChild(b);
+  }
+  if (hint) menu.appendChild(h("p", { class: "menu-hint", text: hint }));
+  const wrap = h("div", { class: "menu-wrap" }, btn, menu);
+  const onDoc = (e: MouseEvent) => { if (!wrap.contains(e.target as Node)) close(); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); btn.focus(); } };
+  function close() {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("mousedown", onDoc);
+    document.removeEventListener("keydown", onKey);
+  }
+  btn.addEventListener("click", () => {
+    if (!menu.hidden) { close(); return; }
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    (menu.querySelector("button") as HTMLElement | null)?.focus();
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+  });
+  return wrap;
 }

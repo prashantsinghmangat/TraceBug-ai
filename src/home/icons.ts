@@ -19,6 +19,9 @@ const STROKES: Record<string, Shape[]> = {
   chevron: [["path", { d: "M6 9l6 6 6-6" }]],
   close: [["path", { d: "M6 6l12 12M18 6L6 18" }]],
   terminal: [["rect", { x: "3", y: "4", width: "18", height: "16", rx: "2" }], ["path", { d: "M7 9l3 3-3 3" }], ["path", { d: "M12 15h5" }]],
+  plus: [["path", { d: "M12 5v14M5 12h14" }]],
+  file: [["path", { d: "M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z" }], ["path", { d: "M14 3v5h5" }], ["path", { d: "M9 13h6M9 17h6" }]],
+  record: [["circle", { cx: "12", cy: "12", r: "8" }], ["circle", { cx: "12", cy: "12", r: "3", fill: "currentColor" }]],
   sparkle: [["path", { d: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" }]],
 };
 

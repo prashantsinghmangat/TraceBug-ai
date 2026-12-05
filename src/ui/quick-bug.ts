@@ -25,7 +25,7 @@ import { formatStyleSummary } from "../style-evidence";
 import { formatComponentLine } from "../framework-info";
 import { captureEnvironment } from "../environment";
 import { redactUrl } from "../url-hygiene";
-import { ScreenshotData, StoredSession, BugReport } from "../types";
+import { ScreenshotData, StoredSession, BugReport, TraceBugEvent } from "../types";
 import { showToast, showActionToast } from "./toast";
 import { escapeHtml, tbIsolationCss, setInnerHTML, createStyleTag, setInlineStyle } from "./helpers";
 import { mountReplayScrubber } from "./replay-scrubber";
@@ -33,7 +33,10 @@ import { getBlurEvents } from "./blur-tool";
 import { buildReplayBlob, exportSessionAsHtml, triggerDownload } from "../exporters/html-replay";
 import type { PageAttachment } from "../ext-rpc";
 import { exportSessionAsZip } from "../exporters/zip-export";
-import { generatePlaywrightTest, playwrightTestFilename } from "../exporters/playwright-test";
+import { generatePlaywrightTest, playwrightTestFilename, pickPrimaryFailure } from "../exporters/playwright-test";
+import { testFromSession } from "../test-steps";
+import { usesTestStore, findTestFromSession } from "../test-store-client";
+import { openSaveTestDialog } from "./save-test";
 import { exportSessionAsHar } from "../exporters/har-export";
 import { MCP_SETUP } from "../exporters/agent-setup";
 // PHASE2-CLOUD: import { shareSessionAsLink, MAX_SCREENSHOTS_PER_SHARE } from "../exporters/share-link";
@@ -291,6 +294,8 @@ interface Draft {
 }
 
 let _isOpen = false;
+/** Tickets whose "recording isn't attached" note was closed, while this page is open. */
+const _dismissedUnattached = new Set<string>();
 
 /** The modal overlay with its document-level keydown handlers stashed on it,
  *  so the refresh path (which never calls close()) can detach them too. */
@@ -660,7 +665,7 @@ function _buildDescription(session: StoredSession | null, prebuilt?: import("../
         .map((n) => {
           const status = n.status === 0 ? "Network Error" : String(n.status);
           const snippet = n.response ? ` — ${n.response.replace(/\s+/g, " ").slice(0, 80)}` : "";
-          return `- ${n.method || "—"} ${n.url.slice(0, 60)} → ${status}${snippet}`;
+          return `- ${n.method ? n.method + " " : ""}${n.url.slice(0, 60)} → ${status}${n.method ? "" : " (method unknown)"}${snippet}`;
         });
     }
   } catch {}
@@ -747,7 +752,8 @@ function _openModal(
   const video = !data.suppressVideo ? getSessionVideo(data.currentSession) : null;
   // A recording that isn't this capture's (it started before it: the page
   // changed, or a new capture began, mid-recording). Say so, never hide it.
-  const unattached = !data.suppressVideo && !video ? getUnattachedVideo(data.currentSession, getCachedSessions()) : null;
+  const unattached = !data.suppressVideo && !video && !_dismissedUnattached.has(data.currentSession?.sessionId || "")
+    ? getUnattachedVideo(data.currentSession, getCachedSessions()) : null;
 
   // Severity badge \u2014 colors match SEVERITY_COLORS in issues-panel.
   // Priority is the tester's call \u2014 the dropdown starts as an unset
@@ -808,6 +814,7 @@ function _openModal(
 
         ${unattached ? `
           <div class="tb-qb-unattached" data-tb-unattached role="note">
+            <button type="button" class="tb-qb-unattached-x" data-action="dismiss-unattached" title="Hide this note (the recording stays kept aside)" aria-label="Hide this note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
             <div><strong>A recording isn't attached to this ticket.</strong> It started at ${escapeHtml(new Date(unattached.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}, before this capture (${_formatVideoTime(unattached.durationMs)} · ${_formatBytes(unattached.sizeBytes)}), so it was kept aside, not lost.</div>
             <div class="tb-qb-unattached-row"><button type="button" class="tb-qb-btn tb-qb-btn-primary" data-action="attach-recording">Attach to this ticket</button><button type="button" class="tb-qb-btn" data-action="download-unattached">Download it</button></div>
           </div>` : ""}
@@ -953,6 +960,7 @@ function _openModal(
             : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save Ticket`}
         </button>
         ${_primarySendHtml()}
+        ${usesTestStore() ? `<button data-action="save-test" data-tb-test-footer class="tb-qb-btn" title="Keep these steps and checks as a test you can Replay after every fix (Home → Tests)">${_ic("replay")} Save as test</button>` : ""}
         <button data-action="ai-prompt" class="tb-qb-btn tb-qb-btn-ai" title="Turn this bug into a structured AI prompt and open it in Claude / ChatGPT to get a fix">${_ic("sparkles")} Fix with AI</button>
         <button data-action="export-replay" class="tb-qb-btn" title="Bundle the whole session into one offline .html you can share (full interactive replay — best for handing to a developer or an MCP-connected coding agent, not for pasting into a chat)">${_ic("fileCode")} Export replay (.html)<span style="opacity:.55;font-weight:400;margin-left:5px">· ${_formatBytes(_estimateHtmlExportBytes(data.report))}</span></button>
         <button data-action="export-har" class="tb-qb-btn" title="Export captured network activity as a standard .har file (opens in DevTools, Charles, Postman)">${_ic("network")} Export HAR</button>
@@ -963,8 +971,9 @@ function _openModal(
         <div class="tb-qb-more">
           <button data-action="more-toggle" class="tb-qb-btn tb-qb-more-btn" aria-haspopup="true" aria-expanded="false" title="More export options">More ▾</button>
           <div class="tb-qb-more-menu" data-open="false" role="menu">
+            ${usesTestStore() ? `<button data-action="save-test" data-tb-test-more class="tb-qb-more-item" role="menuitem" title="Keep these steps and checks as a test you can Replay after every fix (Home → Tests)">${_ic("replay")} Save as test</button>` : ""}
             <button data-action="export-zip" class="tb-qb-more-item" role="menuitem" title="Same offline replay, wrapped in a .zip — GitHub issues accept .zip attachments by drag-and-drop but reject .html">${_ic("fileCode")} Download .zip (attach to GitHub)</button>
-            <button data-action="export-spec" class="tb-qb-more-item" role="menuitem" title="A runnable Playwright test that replays this session and asserts the captured failure is gone — fails until the bug is fixed, passes after">${_ic("fileCode")} Download failing test (.spec.ts)</button>
+            <button data-action="export-spec" class="tb-qb-more-item" role="menuitem" title="A runnable Playwright test that replays this session, checks what you said each element should show (Check), and asserts the captured failure is gone — fails until the bug is fixed, passes after">${_ic("fileCode")} Download failing test (.spec.ts)</button>
             <button data-action="download-md" class="tb-qb-more-item" role="menuitem" title="Save a compact .md bug report — upload it to any AI agent or chat (no MCP needed)">${_ic("fileText")} Download report (.md)</button>
             <button data-action="export-ai-html" class="tb-qb-more-item" role="menuitem" title="Save a tiny text-only .html bug report — small enough to upload straight into a chat (Claude / ChatGPT), no MCP needed">${_ic("sparkles")} AI report (.html) — for chat</button>
             ${screenshots.length ? `<button data-action="download-screenshots" class="tb-qb-more-item" role="menuitem" title="Download the screenshot${screenshots.length === 1 ? "" : "s"} as image file${screenshots.length === 1 ? "" : "s"} to attach next to the report">${_ic("image")} Download screenshot${screenshots.length === 1 ? "" : "s"}</button>` : ""}
@@ -1360,7 +1369,8 @@ function _openModal(
       || document.getElementById("tb-mcp-handoff")
       || document.getElementById("tb-ai-config")
       || document.getElementById("tb-int-config")
-      || document.getElementById("tb-share-consent");
+      || document.getElementById("tb-share-consent")
+      || document.getElementById("tb-qb-save-test");
     if (child) { child.remove(); return; }
     // The extension's Create panel is a layer too (Esc inside it is its own).
     const createPanel = document.querySelector("[data-tb-create-panel]");
@@ -1746,8 +1756,78 @@ ${report.steps}` : userDesc)
     }
   });
 
+  // Save as test (ADR 013): the capture's actions and checks, reviewed first.
+  const openSaveTest = () => {
+    if (!data.currentSession) {
+      showToast("Nothing to save yet — capture something first", root);
+      return;
+    }
+    try {
+      const report = buildReport(data.currentSession);
+      const failure = pickPrimaryFailure(report);
+      const test = testFromSession(data.currentSession, Date.now(), failure);
+      if (!test) {
+        showToast("No clicks or typing in this capture to replay", root);
+        return;
+      }
+      const title = getDraft().title.trim();
+      if (title) test.name = title.slice(0, 120);
+      const sessionId = data.currentSession.sessionId;
+      const lastPage = [...data.currentSession.events].reverse().find((e) => e.page)?.page || "";
+      openSaveTestDialog(modal, root, test, {
+        canAddCheck: !lastPage || lastPage === window.location.pathname,
+        // Same picker as the Actions tab's + Add a check: the ticket hides
+        // while the tester picks; the check is kept on the capture too.
+        onSaved: showOpenTest,
+        addCheck: (done) => {
+          const prevModal = modal.style.display;
+          const prevOverlay = overlay.style.display;
+          modal.style.display = "none";
+          overlay.style.display = "none";
+          let ev: TraceBugEvent | null = null;
+          const started = activateCheckPicker({
+            sink: (check) => { ev = addSessionCheck(sessionId, check); return !!ev; },
+            onDone: () => {
+              modal.style.display = prevModal;
+              overlay.style.display = prevOverlay;
+              redrawActions();
+              done(ev);
+            },
+          });
+          if (!started) { modal.style.display = prevModal; overlay.style.display = prevOverlay; }
+          return started;
+        },
+      });
+    } catch (err) {
+      console.warn("[TraceBug] Save as test failed:", err);
+      showToast("Couldn't build a test from this capture", root);
+    }
+  };
+  // Once this capture is saved as a test, the footer button opens it in Home
+  // instead of saving it again; More keeps "Save as a new test".
+  const showOpenTest = (id: string) => {
+    const foot = modal.querySelector<HTMLButtonElement>("[data-tb-test-footer]");
+    if (foot) {
+      foot.dataset.testId = id;
+      foot.title = "Open the test saved from this capture in TraceBug Home (Replay it there)";
+      setInnerHTML(foot, `${_ic("replay")} Open test in Home`);
+    }
+    const more = modal.querySelector<HTMLButtonElement>("[data-tb-test-more]");
+    if (more) setInnerHTML(more, `${_ic("replay")} Save as a new test`);
+  };
+  modal.querySelectorAll<HTMLButtonElement>('[data-action="save-test"]').forEach((b) => b.addEventListener("click", () => {
+    const id = b.dataset.testId;
+    if (!id) { openSaveTest(); return; }
+    try { window.dispatchEvent(new CustomEvent("tracebug-open-home", { detail: "#test/" + encodeURIComponent(id) })); } catch { /* no bridge */ }
+  }));
+  const savedFrom = data.currentSession?.sessionId;
+  if (savedFrom && usesTestStore()) {
+    void findTestFromSession(savedFrom).then((id) => { if (id && modal.isConnected) showOpenTest(id); });
+  }
+
   // Download failing test — a Playwright spec that replays the session and
-  // asserts the captured failure is gone. Red until fixed, green after.
+  // asserts the tester's checks and that the captured failure is gone. Red
+  // until fixed, green after.
   modal.querySelector('[data-action="export-spec"]')?.addEventListener("click", () => {
     if (!data.currentSession) {
       showToast("Nothing to export yet — capture something first", root);
@@ -2668,6 +2748,11 @@ ${report.steps}` : userDesc)
     setSessionAttachedVideo(sid, v.startedAt);
     refreshQuickBugCapture(root).catch(() => {});
   });
+  modal.querySelector('[data-action="dismiss-unattached"]')?.addEventListener("click", () => {
+    // Hidden for this ticket while the page is open; the recording itself stays kept aside.
+    _dismissedUnattached.add(data.currentSession?.sessionId || "");
+    modal.querySelector("[data-tb-unattached]")?.remove();
+  });
   modal.querySelector('[data-action="download-unattached"]')?.addEventListener("click", () => {
     const v = getLastVideoRecording();
     if (v) downloadVideoRecording(v, _videoFilename(v));
@@ -3049,6 +3134,8 @@ const _LU: Record<string, string> = {
   wifi: '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>',
   signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/><path d="M22 4v16"/>',
   plug: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
+  // Save as test: a play-in-circle (Replay).
+  replay: '<circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/>',
   sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
   fileCode: '<path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/>',
   network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
@@ -4078,6 +4165,8 @@ function _injectStyles(): void {
     #${MODAL_ID} .tb-qb-grab-frame:hover { filter:brightness(1.25); transform:translateY(-1px); }
     #${MODAL_ID} .tb-qb-grab-frame svg { flex-shrink:0; }
     #${MODAL_ID} .tb-qb-video { display:block; width:100%; max-height:380px; background:#000; }
+    #${MODAL_ID} .tb-qb-unattached-x { float:right; margin:-4px -6px 0 8px; display:inline-flex; padding:4px; border:0; border-radius:6px; background:transparent; color:var(--tb-text-secondary,#9aa0aa); cursor:pointer; }
+    #${MODAL_ID} .tb-qb-unattached-x:hover { background:var(--tb-border,rgba(255,255,255,0.08)); color:var(--tb-text-primary,#e0e0e0); }
     #${MODAL_ID} .tb-qb-unattached { margin:10px 0; padding:10px 12px; border-radius:10px; border:1px solid var(--tb-border-hover,#3a3a5e); background:var(--tb-bg-secondary,rgba(255,255,255,0.04)); font-size:12.5px; line-height:1.5; }
     #${MODAL_ID} .tb-qb-unattached-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
     #${MODAL_ID} .tb-qb-img { display:block; max-width:100%; max-height:380px; width:auto; margin:0 auto; }
@@ -4463,6 +4552,23 @@ function _injectStyles(): void {
     #${MODAL_ID} .tb-qb-confirm-card h3 { margin:0 0 8px; font-size:16px; font-weight:600; }
     #${MODAL_ID} .tb-qb-confirm-card p { margin:0 0 16px; font-size:13px; line-height:1.5; color:var(--tb-text-secondary); }
     #${MODAL_ID} .tb-qb-confirm-actions { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+    #${MODAL_ID} .tb-qb-test-card { max-width:520px; width:100%; max-height:calc(100% - 48px); display:flex; flex-direction:column; }
+    #${MODAL_ID} .tb-qb-test-name { display:flex; flex-direction:column; gap:4px; font-size:12px; font-weight:600; color:var(--tb-text-secondary); margin-bottom:10px; }
+    #${MODAL_ID} .tb-qb-test-name input { font:inherit; font-weight:400; font-size:13px; color:var(--tb-text-primary); background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-sm); padding:7px 9px; }
+    #${MODAL_ID} .tb-qb-test-steps { margin:0 0 8px; padding:0 0 0 24px; overflow:auto; min-height:60px; max-height:320px; font-size:13px; }
+    #${MODAL_ID} .tb-qb-test-step { padding:4px 0; border-bottom:1px solid var(--tb-border-subtle); }
+    #${MODAL_ID} .tb-qb-test-step > span { display:inline-block; max-width:calc(100% - 32px); overflow-wrap:anywhere; vertical-align:middle; }
+    #${MODAL_ID} .tb-qb-test-step.is-check > span { color:var(--tb-accent,#FF5C6C); }
+    #${MODAL_ID} .tb-qb-test-rm { float:right; background:none; border:0; color:var(--tb-text-secondary); cursor:pointer; padding:2px 6px; border-radius:4px; }
+    #${MODAL_ID} .tb-qb-test-rm:hover, #${MODAL_ID} .tb-qb-test-rm:focus-visible { color:var(--tb-text-primary); background:var(--tb-bg-secondary); }
+    #${MODAL_ID} .tb-qb-test-sum { font-size:12px; color:var(--tb-text-secondary); margin-bottom:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    #${MODAL_ID} .tb-qb-test-edit { display:flex; align-items:center; gap:8px; margin-top:4px; font-size:12px; color:var(--tb-text-secondary); }
+    #${MODAL_ID} .tb-qb-test-edit input[type="text"] { flex:1; min-width:0; font:inherit; font-size:12px; color:var(--tb-text-primary); background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-sm); padding:4px 7px; }
+    #${MODAL_ID} .tb-qb-test-edit input:disabled { opacity:.6; }
+    #${MODAL_ID} .tb-qb-test-edit label { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+    #${MODAL_ID} .tb-qb-test-name input[aria-invalid="true"] { border-color:var(--tb-accent,#FF5C6C); }
+    #${MODAL_ID} .tb-qb-test-note p, #${MODAL_ID} .tb-qb-test-err { font-size:12px; margin:0 0 8px; }
+    #${MODAL_ID} .tb-qb-test-err { color:var(--tb-accent,#FF5C6C); }
     #${MODAL_ID} .tb-qb-help { position:absolute; inset:0; background:rgba(0,0,0,0.6); backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; z-index:10; padding:24px; }
     #${MODAL_ID} .tb-qb-help-card { background:var(--tb-bg-primary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); padding:24px 28px; max-width:420px; width:100%; box-shadow:var(--tb-shadow-md); }
     #${MODAL_ID} .tb-qb-help-title { font-size:14px; font-weight:600; margin-bottom:16px; color:var(--tb-text-primary); letter-spacing:-0.01em; }

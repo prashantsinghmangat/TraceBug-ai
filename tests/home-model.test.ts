@@ -1,7 +1,7 @@
 // Home (ADR 011): the Captures list's filtering, search, sorting and routes.
 import { describe, it, expect } from "vitest";
 import {
-  filterCaptures, siteOptions, statsLine, formatSize, displayTitle, hostOf, parseRoute, captureHash,
+  filterCaptures, siteOptions, statsLine, formatSize, displayTitle, hostOf, parseRoute, captureHash, testHash,
   rangeStart, DEFAULT_FILTER,
 } from "../src/home/model";
 import type { TicketMeta } from "../src/ticket-store-client";
@@ -102,6 +102,10 @@ describe("helpers", () => {
     expect(parseRoute("")).toEqual({ view: "captures" });
     expect(parseRoute("#nonsense")).toEqual({ view: "captures" });
     expect(parseRoute("#capture/%E0%A4%A")).toEqual({ view: "captures" });
+    // Saved tests (ADR 013)
+    expect(parseRoute("#tests")).toEqual({ view: "tests" });
+    expect(parseRoute(testHash(id))).toEqual({ view: "test", id });
+    expect(parseRoute("#test/%E0%A4%A")).toEqual({ view: "captures" });
   });
 });
 

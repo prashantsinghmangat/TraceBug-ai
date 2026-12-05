@@ -34,6 +34,32 @@ describe("readBackup", () => {
   });
 });
 
+describe("readBackup: saved tests", () => {
+  const test = (extra: Record<string, unknown> = {}) => ({ id: "tst_1", origin: "https://shop.test", startUrl: "https://shop.test/cart", name: "Pay", steps: [{ kind: "click", label: "x" }], ...extra });
+
+  it("keeps the tests a backup carries, and leaves out unreadable ones", () => {
+    const r = readBackup({ ...good(), tests: [test(), test({ id: "" }), test({ origin: "file://" }), test({ steps: [] })] });
+    expect(r.ok && r.tests.map((t) => t.id)).toEqual(["tst_1"]);
+    expect(r.ok && r.skipped).toBe(3);
+  });
+
+  it("reads a backup made before tests were included (no tests key)", () => {
+    const r = readBackup(good());
+    expect(r.ok && r.tests).toEqual([]);
+  });
+
+  it("accepts a backup with tests and no tickets", () => {
+    const r = readBackup({ format: BACKUP_FORMAT, version: 1, exportedAt: 1, tickets: [], tests: [test()] });
+    expect(r.ok && r.tests).toHaveLength(1);
+    expect(readBackup({ format: BACKUP_FORMAT, version: 1, exportedAt: 1, tests: [] })).toMatchObject({ ok: false });
+  });
+
+  it("the summary counts tests", () => {
+    expect(restoreSummary({ restored: 1, withVideo: 0, kept: 0, failed: 0, skipped: 0, tests: { restored: 2, kept: 1, failed: 0 } }))
+      .toBe("Restored 1 ticket · 2 tests restored, 1 already here");
+  });
+});
+
 describe("helpers", () => {
   it("splits base64 on 4-character boundaries", () => {
     const p = base64Pieces("A".repeat(30), 10);

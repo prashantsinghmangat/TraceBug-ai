@@ -4,13 +4,17 @@
 
 import { TraceBugEvent } from "./types";
 import { describeCheck } from "./checks";
-import { isNoiseRequest } from "./url-hygiene";
+import { isNoiseRequest, isIdSegment } from "./url-hygiene";
 import { isFailedRequest } from "./request-status";
 
 export interface ReproResult {
   reproSteps: string;
   errorSummary: string;
 }
+
+/** What the tester does; a failed request repeated across one of these is a
+ *  new step, not a repeat. */
+const USER_ACTION_TYPES = new Set(["click", "input", "select_change", "form_submit", "route_change", "assertion"]);
 
 const TYPING_BOUNDARY = new Set([
   "click", "input", "select_change", "form_submit", "route_change",
@@ -61,6 +65,9 @@ export function generateReproSteps(
   // iteration, which also covers a `continue` inside the switch.
   const stepTs: number[] = [];
   let prevTs = 0;
+  // The same failed request again, with no user action since, is one step
+  // with a count: a blocked analytics call retried 18 times was 18 steps.
+  const failRuns = new Map<string, { idx: number; num: number; count: number }>();
 
   // Track state for smarter descriptions
   // Track last step text to avoid duplicates
@@ -71,6 +78,7 @@ export function generateReproSteps(
   for (const event of collapseTyping(events)) {
     while (stepTs.length < steps.length) stepTs.push(prevTs);
     prevTs = event.timestamp;
+    if (USER_ACTION_TYPES.has(event.type)) failRuns.clear();
     switch (event.type) {
       case "route_change": {
         const to = event.data.to || event.page;
@@ -139,11 +147,17 @@ export function generateReproSteps(
         // as step 1 it sent readers (and the AI) after the wrong request.
         // Aborted, opaque and status-unknown rows are not failures either.
         if (isFailedRequest(req) && !isNoiseRequest(req?.url)) {
-          steps.push(
-            `${stepNum++}. API call fails: ${req.method} ${shortenUrl(req.url)} → ${
-              req.statusCode === 0 ? "Network Error" : `HTTP ${req.statusCode}`
-            }`
-          );
+          const text = `API call fails: ${req.method ? req.method + " " : ""}${shortenUrl(req.url)} → ${
+            req.statusCode === 0 ? "Network Error" : `HTTP ${req.statusCode}`
+          }`;
+          const run = failRuns.get(text);
+          if (run) {
+            run.count++;
+            steps[run.idx] = `${run.num}. ${text} (×${run.count})`;
+          } else {
+            failRuns.set(text, { idx: steps.length, num: stepNum, count: 1 });
+            steps.push(`${stepNum++}. ${text}`);
+          }
         }
         // Skip successful API calls — they clutter the steps
         break;
@@ -277,8 +291,9 @@ function friendlyPageName(path: string): string {
   const parts = path
     .split("/")
     .filter(Boolean)
+    .filter((p) => !isIdSegment(p)) // the path in brackets still has the ID
     .map((p) => p.charAt(0).toUpperCase() + p.slice(1));
-  return parts.join(" ") + " page";
+  return parts.length ? parts.join(" ") + " page" : "Home page";
 }
 
 function shortenUrl(url: string): string {

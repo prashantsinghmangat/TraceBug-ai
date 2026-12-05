@@ -18,7 +18,7 @@ export default function PrivacyPage() {
 
         <h1 className="mb-2 text-h2 font-medium text-text-primary">Privacy Policy</h1>
         <p className="text-text-muted mb-10">
-          Last updated: December 1, 2026
+          Last updated: December 4, 2026
         </p>
 
         <div className="space-y-8 text-text-muted leading-relaxed">
@@ -119,6 +119,18 @@ export default function PrivacyPage() {
                 <strong className="text-text-primary">localStorage</strong> of the
                 website you are capturing, which that website&apos;s own scripts
                 can read. Saved tickets stay until you delete them.
+              </li>
+              <li>
+                <strong className="text-text-primary">Saved tests (extension 2.0 and later):</strong>{" "}
+                a capture you save as a test (its steps and checks) and the results
+                of each Replay run (the failed step, the errors seen and a
+                screenshot; the newest 20 per test) are stored in the
+                extension&apos;s own storage, which websites cannot read. Values
+                TraceBug masked at capture, such as passwords, are never stored:
+                Replay asks you for them before a run and forgets them when you
+                close the Home tab, or, if you tick Remember, when you close
+                the browser (they are kept in its session storage, not on disk). Nothing is sent anywhere unless you choose
+                Send to AI or export the run to a file.
               </li>
               <li>
                 <strong className="text-text-primary">npm SDK, and extension versions before 2.0:</strong>{" "}
@@ -430,6 +442,15 @@ export default function PrivacyPage() {
                 your device. Chrome only.
               </div>
               <div>
+                <strong className="text-text-primary">debugger</strong>{" "}
+                — To replay a saved test. Chrome doesn&apos;t let extensions ask
+                for it later, so it is part of the install. TraceBug uses it only
+                when you press Replay on a saved test: Replay opens the test&apos;s start page in a new tab,
+                controls only that tab to do the saved steps, and lets go when
+                the run ends or you press Stop. Chrome shows its debugging bar
+                while it runs. Results stay on your device. Chrome and Edge only.
+              </div>
+              <div>
                 <strong className="text-text-primary">
                   Optional host permissions
                 </strong>{" "}
@@ -437,7 +458,9 @@ export default function PrivacyPage() {
                 install.</strong> TraceBug captures the tab you are on from your
                 own click. It asks for access to one specific address only when
                 you save a GitHub, Linear, Jira, Slack, OpenAI, Anthropic or Ollama
-                integration (for Jira, your own Jira site&apos;s address). Older versions could also ask for access to all
+                integration (for Jira, your own Jira site&apos;s address), or
+                when you press Record a test in Home, for the one site you
+                typed. Older versions could also ask for access to all
                 sites; if you granted that, you can remove it in TraceBug
                 settings.
               </div>

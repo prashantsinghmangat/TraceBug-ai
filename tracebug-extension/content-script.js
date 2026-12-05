@@ -494,7 +494,7 @@ const REC_RPC_TYPES = new Set([
 // tagged with this page's origin by the worker; a page can only add to it.
 const TICKET_RPC_TYPES = new Set([
   "tb:tickets:save", "tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage",
-  "tb:audits:record", "tb:tickets:video-put",
+  "tb:audits:record", "tb:tickets:video-put", "tb:tests:save",
 ]);
 
 function relayTicketRequest(id, type, data) {

@@ -6,6 +6,7 @@ import { EventType } from "./types";
 import { sanitizeTokenShapes } from "./sanitize/cloud-upload";
 import { isCustomSensitiveKey } from "./sanitize/custom-redaction";
 import { redactUrl } from "./url-hygiene";
+import { looksGeneratedId, looksGeneratedClass } from "./stable-id";
 
 type Emit = (type: EventType, data: Record<string, unknown>) => void;
 
@@ -182,12 +183,16 @@ export function collectClicks(emit: Emit): () => void {
       if (!t || isTraceBugElement(t)) return;
 
       const tag = t.tagName.toLowerCase();
+      const isSvg = typeof SVGElement !== "undefined" && (t as Element) instanceof SVGElement;
       const el: Record<string, unknown> = {
         tag,
-        text: (t.innerText || "").slice(0, 120),
+        // SVG has no innerText: a chart label's words are its textContent.
+        text: isSvg ? (t.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120) : (t.innerText || "").slice(0, 120),
         id: t.id || "",
-        className: typeof t.className === "string" ? t.className : "",
+        className: t.getAttribute("class") || "",
       };
+      // A chart point or icon has no words of its own: name it after its title or a labelled ancestor.
+      if (isSvg) { const name = svgName(t as unknown as SVGElement); if (name) el.label = name; }
       const data: Record<string, unknown> = { element: el };
       if (tag === "a") el.href = redactUrl((t as HTMLAnchorElement).href || "");
       if (tag === "button" || (t as HTMLButtonElement).type === "submit") {
@@ -211,10 +216,15 @@ export function collectClicks(emit: Emit): () => void {
       // CSS selector for precise reproduction
       try { el.selector = buildSelector(t); } catch {}
 
-      // Bounding box for visual reproduction
+      // Bounding box for visual reproduction, and where in it the click landed
+      // (Replay clicks the same spot: the middle of a large box can be something else).
       try {
         const r = t.getBoundingClientRect();
         el.boundingBox = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+        if (typeof e.clientX === "number" && (e.clientX || e.clientY)) {
+          const ox = Math.round(e.clientX - r.left), oy = Math.round(e.clientY - r.top);
+          if (ox >= 0 && oy >= 0 && ox <= r.width && oy <= r.height) el.clickAt = { x: ox, y: oy };
+        }
       } catch {}
 
       emit("click", data);
@@ -226,6 +236,31 @@ export function collectClicks(emit: Emit): () => void {
   return () => document.removeEventListener("click", handler, { capture: true });
 }
 
+/** A name for an SVG part (chart point, legend item, icon): its own aria-label or <title>, its words, or those of
+ *  the nearest labelled ancestor inside the drawing. "" when there is none. */
+export function svgName(t: SVGElement): string {
+  const clean = (s: string | null | undefined) => (s || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const own = (n: Element): string => {
+    const aria = clean(n.getAttribute("aria-label"));
+    if (aria) return aria;
+    const title = Array.from(n.children).find((c) => c.tagName.toLowerCase() === "title");
+    if (title) return clean(title.textContent);
+    const tag = n.tagName.toLowerCase();
+    if (tag === "text" || tag === "tspan" || tag === "textpath") return clean(n.textContent);
+    return "";
+  };
+  let n: Element | null = t;
+  for (let i = 0; n && i < 6; i++, n = n.parentElement) {
+    const name = own(n);
+    if (name) return name;
+    if (n.tagName.toLowerCase() === "svg") break;
+  }
+  // A group with a single text inside (a legend item: swatch + words).
+  const g = t.closest("g");
+  const texts = g ? g.querySelectorAll("text") : null;
+  return texts && texts.length === 1 ? clean(texts[0].textContent) : "";
+}
+
 /**
  * Build a stable CSS selector for an element. Prefers id, then data-testid,
  * then walks up the tree using nth-of-type for uniqueness.
@@ -233,7 +268,8 @@ export function collectClicks(emit: Emit): () => void {
  */
 export function buildSelector(el: HTMLElement | null): string {
   if (!el) return "";
-  if (el.id) return `#${CSS.escape(el.id)}`;
+  // An id the page makes up on each load (highcharts-q0az17f-0) would never match again.
+  if (el.id && !looksGeneratedId(el.id)) return `#${CSS.escape(el.id)}`;
   const testId = el.getAttribute("data-testid");
   if (testId) return `[data-testid="${testId}"]`;
 
@@ -242,8 +278,9 @@ export function buildSelector(el: HTMLElement | null): string {
   let depth = 0;
   while (node && node !== document.body && depth < 4) {
     let part = node.tagName.toLowerCase();
-    if (node.id) { parts.unshift(`#${CSS.escape(node.id)}`); break; }
-    const cls = typeof node.className === "string" ? node.className.trim().split(/\s+/).filter(Boolean)[0] : "";
+    if (node.id && !looksGeneratedId(node.id)) { parts.unshift(`#${CSS.escape(node.id)}`); break; }
+    // getAttribute: an SVG element's className is an object, not a string.
+    const cls = (node.getAttribute("class") || "").trim().split(/\s+/).filter((c) => c && !looksGeneratedClass(c))[0] || "";
     if (cls) part += `.${CSS.escape(cls)}`;
     // Add :nth-of-type if there are siblings with the same tag
     const parent: HTMLElement | null = node.parentElement;

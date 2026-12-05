@@ -230,7 +230,7 @@ function cleanupSection(tickets: TicketMeta[], onDone: () => void): HTMLElement 
 function backupSection(videoBytes: number, onRestored?: () => void): HTMLElement {
   const status = h("p", { class: "muted", "data-home": "backup-status", role: "status" });
   const withVideo = h("input", { type: "checkbox", id: "backupVideo", checked: true, "data-home": "backup-video" });
-  const backupBtn = h("button", { type: "button", "data-action": "backup" }, icon("download"), h("span", { text: "Back up all tickets" }));
+  const backupBtn = h("button", { type: "button", "data-action": "backup" }, icon("download"), h("span", { text: "Back up tickets and tests" }));
   const restoreBtn = h("button", { type: "button", class: "secondary", "data-action": "restore" }, icon("upload"), h("span", { text: "Restore from a backup…" }));
   const file = h("input", { type: "file", accept: ".json,application/json", hidden: true, "data-home": "restore-file", "aria-label": "Backup file to restore" });
   backupBtn.addEventListener("click", () => { void runBackup(backupBtn, status, withVideo.checked); });
@@ -242,7 +242,7 @@ function backupSection(videoBytes: number, onRestored?: () => void): HTMLElement
   });
   return h("section", { class: "card detail-sec", id: "backup", "data-home": "backup" },
     h("h2", { text: "Backup" }),
-    h("p", { text: "Your tickets live only in this browser: removing TraceBug removes them. Keep a backup file somewhere safe, and restore it here (or in another browser) any time." }),
+    h("p", { text: "Your tickets and saved tests live only in this browser: removing TraceBug removes them. Keep a backup file somewhere safe, and restore it here (or in another browser) any time. Past test runs aren't included." }),
     h("label", { class: "check-row", for: "backupVideo" }, withVideo,
       h("span", { text: `Include videos${videoBytes ? ` (${formatSize(videoBytes)})` : ""}` })),
     h("div", { class: "actions" }, backupBtn, restoreBtn),
@@ -255,7 +255,10 @@ async function runBackup(btn: HTMLButtonElement, status: HTMLElement, includeVid
     const list = await send<{ tickets: TicketMeta[] }>("tb:tickets:list");
     if (!list.ok) throw new Error(list.error || "Couldn't read your tickets.");
     const metas = list.tickets || [];
-    if (!metas.length) { status.textContent = "There are no tickets to back up yet."; return; }
+    const testList = await send<{ tests: Record<string, unknown>[] }>("tb:tests:list", {});
+    if (!testList.ok) throw new Error(testList.error || "Couldn't read your saved tests.");
+    const tests = testList.tests || [];
+    if (!metas.length && !tests.length) { status.textContent = "There are no tickets or tests to back up yet."; return; }
     // Built as Blob parts so a backup with videos never becomes one giant string.
     const parts: BlobPart[] = [`{"format":"${BACKUP_FORMAT}","version":${BACKUP_VERSION},"exportedAt":${Date.now()},"tickets":[`];
     let n = 0, videos = 0;
@@ -279,7 +282,7 @@ async function runBackup(btn: HTMLButtonElement, status: HTMLElement, includeVid
       parts.push((n ? "," : "") + JSON.stringify(item));
       n++;
     }
-    parts.push("]}");
+    parts.push(`],"tests":${JSON.stringify(tests)}}`);
     const blob = new Blob(parts, { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = h("a", { href: url, download: backupFilename(new Date()) });
@@ -287,7 +290,8 @@ async function runBackup(btn: HTMLButtonElement, status: HTMLElement, includeVid
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    status.textContent = `Backed up ${n} ticket${n === 1 ? "" : "s"}${videos ? ` and ${videos} video${videos === 1 ? "" : "s"}` : ""} (${formatSize(blob.size)}). Keep the file somewhere safe.`;
+    const tn = tests.length;
+    status.textContent = `Backed up ${n} ticket${n === 1 ? "" : "s"}${videos ? ` and ${videos} video${videos === 1 ? "" : "s"}` : ""}${tn ? `, ${tn} test${tn === 1 ? "" : "s"}` : ""} (${formatSize(blob.size)}). Keep the file somewhere safe.`;
     announce("Backup downloaded");
   } catch (err) {
     status.textContent = (err as Error).message || "The backup failed.";
@@ -327,6 +331,16 @@ async function runRestore(f: File, btn: HTMLButtonElement, status: HTMLElement, 
         }
         if (ok) c.withVideo++;
       }
+    }
+    // Saved tests: a new test only; one already here (same id) is kept as it is.
+    c.tests = { restored: 0, kept: 0, failed: 0 };
+    let k = 0;
+    for (const t of r.tests) {
+      status.textContent = `Restoring test ${++k} of ${r.tests.length}…`;
+      const res = await send("tb:tests:save", { create: true, test: t });
+      if (res.ok) c.tests.restored++;
+      else if (res.code === "conflict") c.tests.kept++;
+      else c.tests.failed++;
     }
     status.textContent = restoreSummary(c);
     announce(restoreSummary(c));

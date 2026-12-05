@@ -596,8 +596,9 @@ export function extractClickedElement(events: TraceBugEvent[]): ClickedElementSu
 // ── Root Cause Hint Engine ────────────────────────────────────────────────
 // Deterministic, no API calls, no dependencies. Pure function of report data.
 // Three-tier confidence based on which signal is strongest:
-//   HIGH   → a failed network request is present
-//   MEDIUM → a JS runtime error is present (but no network failure)
+//   HIGH   → a failed network request with a server status is present
+//   MEDIUM → a request that never completed (status 0), or a JS runtime
+//            error (but no network failure)
 //   LOW    → only a click / fallback
 
 const RC_LABEL_MAX = 40;
@@ -627,6 +628,15 @@ export function generateRootCauseHint(report: BugReport): RootCauseHint {
     // rather than asserting a GET that may never have happened.
     const method = firstNet.method ? firstNet.method + " " : "";
     const actionPhrase = click ? ` after clicking '${clickLabel(click)}'` : "";
+    // Status 0: the browser never finished the request, so it isn't the
+    // server's answer. An ad blocker, being offline or CORS cause most of
+    // these (a blocked Statsig call on chatgpt.com read as the bug, "high").
+    if (firstNet.status === 0) {
+      return {
+        hint: `API ${method}${endpoint} failed with ${status}${actionPhrase} (status 0: the browser never completed it; usually an ad blocker or privacy extension, being offline, or CORS)`,
+        confidence: "medium",
+      };
+    }
     return {
       hint: `API ${method}${endpoint} failed with ${status}${actionPhrase}`,
       confidence: "high",

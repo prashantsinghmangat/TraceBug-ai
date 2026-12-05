@@ -651,9 +651,22 @@ var TraceBugExtensionModule = (() => {
   function isBrowserFavicon(url) {
     return !!url && /^(?:https?:\/\/[^/]+)?\/favicon\.ico(?:[?#]|$)/i.test(url);
   }
+  function isIdSegment(seg) {
+    if (!seg) return false;
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return true;
+    if (/^\d{4,}$/.test(seg)) return true;
+    if (/^[0-9a-f]{12,}$/i.test(seg) && /\d/.test(seg)) return true;
+    if (seg.length < 16 || !/\d/.test(seg) || !/^[A-Za-z0-9_-]+$/.test(seg)) return false;
+    const digits = (seg.match(/\d/g) || []).length;
+    return !/[-_]/.test(seg) || digits / seg.length >= 0.3;
+  }
   function isNoiseRequest(url) {
     if (!url) return false;
     if (ASSET_EXT_RE.test(url)) return true;
+    try {
+      if (SDK_TELEMETRY_PATH_RE.test(new URL(url, "http://relative.local").pathname)) return true;
+    } catch (e2) {
+    }
     if (!/^https?:\/\//i.test(url)) return false;
     try {
       const u2 = new URL(url);
@@ -687,7 +700,7 @@ var TraceBugExtensionModule = (() => {
     if (out.length > PATH_MAX) out = out.slice(0, PATH_MAX - 1) + "\u2026";
     return out;
   }
-  var SENSITIVE_PARAM_RE, URL_PARAM_RE, URL_IN_TEXT_RE, LINE_COL_RE, ASSET_EXT_RE, NOISE_HOSTS, NOISE_HOST_PREFIX_RE, NOISE_PATH_RE, SEGMENT_MAX, PATH_MAX;
+  var SENSITIVE_PARAM_RE, URL_PARAM_RE, URL_IN_TEXT_RE, LINE_COL_RE, ASSET_EXT_RE, NOISE_HOSTS, NOISE_HOST_PREFIX_RE, NOISE_PATH_RE, SDK_TELEMETRY_PATH_RE, SEGMENT_MAX, PATH_MAX;
   var init_url_hygiene = __esm({
     "src/url-hygiene.ts"() {
       "use strict";
@@ -716,6 +729,7 @@ var TraceBugExtensionModule = (() => {
       ];
       NOISE_HOST_PREFIX_RE = /^(collector|stats|telemetry|analytics|metrics|beacon|track(ing)?|pixel|events|logs?)\./i;
       NOISE_PATH_RE = /(^|\/)(collect|collector|beacon|telemetry|pixel|track|tracking)(\/|$)|\/_private\//i;
+      SDK_TELEMETRY_PATH_RE = /\/v1\/(rgstr|sdk_exception)$/i;
       SEGMENT_MAX = 24;
       PATH_MAX = 60;
     }
@@ -1008,6 +1022,30 @@ var TraceBugExtensionModule = (() => {
     }
   });
 
+  // src/stable-id.ts
+  function looksGeneratedId(id) {
+    const s2 = (id || "").trim();
+    if (!s2) return false;
+    if (KNOWN.test(s2)) return true;
+    if (/\d{4,}/.test(s2)) return true;
+    if (/^[0-9a-f]{8,}$/i.test(s2.replace(/-/g, "")) && /\d/.test(s2)) return true;
+    return s2.split(/[-_:.]/).some((seg) => seg.length >= 5 && /[a-z]\d+[a-z]|\d[a-z]+\d/i.test(seg));
+  }
+  function looksGeneratedClass(cls) {
+    const s2 = (cls || "").trim();
+    if (!s2) return false;
+    if (/^(css|sc|jsx|emotion)-[a-z0-9]+$/i.test(s2) && /\d/.test(s2)) return true;
+    if (/\d{4,}/.test(s2)) return true;
+    return s2.split(/[-_:.]/).some((seg) => seg.length >= 5 && /[a-z]\d+[a-z]|\d[a-z]+\d/i.test(seg));
+  }
+  var KNOWN;
+  var init_stable_id = __esm({
+    "src/stable-id.ts"() {
+      "use strict";
+      KNOWN = /^(:r[0-9a-z]*:|ember\d+|ext-(gen|comp)\d+|yui_|gwt-uid-|mui-\d+|radix-|headlessui-|react-select-\d+|downshift-\d+|highcharts-|apexcharts|recharts\d|chartjs-)/i;
+    }
+  });
+
   // src/collectors.ts
   function onNetworkFailure(fn) {
     _failureListener = fn;
@@ -1103,12 +1141,18 @@ var TraceBugExtensionModule = (() => {
         const t2 = e2.target;
         if (!t2 || isTraceBugElement(t2)) return;
         const tag = t2.tagName.toLowerCase();
+        const isSvg = typeof SVGElement !== "undefined" && t2 instanceof SVGElement;
         const el = {
           tag,
-          text: (t2.innerText || "").slice(0, 120),
+          // SVG has no innerText: a chart label's words are its textContent.
+          text: isSvg ? (t2.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120) : (t2.innerText || "").slice(0, 120),
           id: t2.id || "",
-          className: typeof t2.className === "string" ? t2.className : ""
+          className: t2.getAttribute("class") || ""
         };
+        if (isSvg) {
+          const name = svgName(t2);
+          if (name) el.label = name;
+        }
         const data = { element: el };
         if (tag === "a") el.href = redactUrl(t2.href || "");
         if (tag === "button" || t2.type === "submit") {
@@ -1139,6 +1183,10 @@ var TraceBugExtensionModule = (() => {
         try {
           const r2 = t2.getBoundingClientRect();
           el.boundingBox = { x: Math.round(r2.left), y: Math.round(r2.top), width: Math.round(r2.width), height: Math.round(r2.height) };
+          if (typeof e2.clientX === "number" && (e2.clientX || e2.clientY)) {
+            const ox = Math.round(e2.clientX - r2.left), oy = Math.round(e2.clientY - r2.top);
+            if (ox >= 0 && oy >= 0 && ox <= r2.width && oy <= r2.height) el.clickAt = { x: ox, y: oy };
+          }
         } catch (e3) {
         }
         emit("click", data);
@@ -1149,9 +1197,30 @@ var TraceBugExtensionModule = (() => {
     document.addEventListener("click", handler, { capture: true });
     return () => document.removeEventListener("click", handler, { capture: true });
   }
+  function svgName(t2) {
+    const clean3 = (s2) => (s2 || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    const own = (n3) => {
+      const aria = clean3(n3.getAttribute("aria-label"));
+      if (aria) return aria;
+      const title = Array.from(n3.children).find((c2) => c2.tagName.toLowerCase() === "title");
+      if (title) return clean3(title.textContent);
+      const tag = n3.tagName.toLowerCase();
+      if (tag === "text" || tag === "tspan" || tag === "textpath") return clean3(n3.textContent);
+      return "";
+    };
+    let n2 = t2;
+    for (let i2 = 0; n2 && i2 < 6; i2++, n2 = n2.parentElement) {
+      const name = own(n2);
+      if (name) return name;
+      if (n2.tagName.toLowerCase() === "svg") break;
+    }
+    const g = t2.closest("g");
+    const texts = g ? g.querySelectorAll("text") : null;
+    return texts && texts.length === 1 ? clean3(texts[0].textContent) : "";
+  }
   function buildSelector(el) {
     if (!el) return "";
-    if (el.id) return `#${CSS.escape(el.id)}`;
+    if (el.id && !looksGeneratedId(el.id)) return `#${CSS.escape(el.id)}`;
     const testId = el.getAttribute("data-testid");
     if (testId) return `[data-testid="${testId}"]`;
     const parts = [];
@@ -1159,11 +1228,11 @@ var TraceBugExtensionModule = (() => {
     let depth = 0;
     while (node2 && node2 !== document.body && depth < 4) {
       let part = node2.tagName.toLowerCase();
-      if (node2.id) {
+      if (node2.id && !looksGeneratedId(node2.id)) {
         parts.unshift(`#${CSS.escape(node2.id)}`);
         break;
       }
-      const cls = typeof node2.className === "string" ? node2.className.trim().split(/\s+/).filter(Boolean)[0] : "";
+      const cls = (node2.getAttribute("class") || "").trim().split(/\s+/).filter((c2) => c2 && !looksGeneratedClass(c2))[0] || "";
       if (cls) part += `.${CSS.escape(cls)}`;
       const parent = node2.parentElement;
       const currentTag = node2.tagName;
@@ -1828,6 +1897,7 @@ var TraceBugExtensionModule = (() => {
       init_cloud_upload();
       init_custom_redaction();
       init_url_hygiene();
+      init_stable_id();
       ROOT_ID = "tracebug-root";
       PANEL_ID = "tracebug-dashboard-panel";
       BTN_ID = "tracebug-dashboard-btn";
@@ -2063,11 +2133,13 @@ var TraceBugExtensionModule = (() => {
     let stepNum = 1;
     const stepTs = [];
     let prevTs = 0;
+    const failRuns = /* @__PURE__ */ new Map();
     let lastStepText = "";
     const typed = /* @__PURE__ */ new Map();
     for (const event of collapseTyping(events)) {
       while (stepTs.length < steps.length) stepTs.push(prevTs);
       prevTs = event.timestamp;
+      if (USER_ACTION_TYPES.has(event.type)) failRuns.clear();
       switch (event.type) {
         case "route_change": {
           const to = event.data.to || event.page;
@@ -2122,9 +2194,15 @@ var TraceBugExtensionModule = (() => {
         case "api_request": {
           const req = event.data.request;
           if (isFailedRequest(req) && !isNoiseRequest(req == null ? void 0 : req.url)) {
-            steps.push(
-              `${stepNum++}. API call fails: ${req.method} ${shortenUrl(req.url)} \u2192 ${req.statusCode === 0 ? "Network Error" : `HTTP ${req.statusCode}`}`
-            );
+            const text = `API call fails: ${req.method ? req.method + " " : ""}${shortenUrl(req.url)} \u2192 ${req.statusCode === 0 ? "Network Error" : `HTTP ${req.statusCode}`}`;
+            const run2 = failRuns.get(text);
+            if (run2) {
+              run2.count++;
+              steps[run2.idx] = `${run2.num}. ${text} (\xD7${run2.count})`;
+            } else {
+              failRuns.set(text, { idx: steps.length, num: stepNum, count: 1 });
+              steps.push(`${stepNum++}. ${text}`);
+            }
           }
           break;
         }
@@ -2161,10 +2239,10 @@ var TraceBugExtensionModule = (() => {
     if (steps.length === 0) {
       steps.push(hadError ? "1. (No user interactions recorded before the error)" : "1. (No user interactions recorded)");
     }
-    const summary = buildErrorSummary(errorMessage, errorStack, events);
+    const summary2 = buildErrorSummary(errorMessage, errorStack, events);
     return {
       reproSteps: steps.join("\n"),
-      errorSummary: summary
+      errorSummary: summary2
     };
   }
   function linkScreenshots(steps, stepTs, shots) {
@@ -2200,8 +2278,8 @@ var TraceBugExtensionModule = (() => {
   }
   function friendlyPageName(path) {
     if (path === "/") return "Home page";
-    const parts = path.split("/").filter(Boolean).map((p) => p.charAt(0).toUpperCase() + p.slice(1));
-    return parts.join(" ") + " page";
+    const parts = path.split("/").filter(Boolean).filter((p) => !isIdSegment(p)).map((p) => p.charAt(0).toUpperCase() + p.slice(1));
+    return parts.length ? parts.join(" ") + " page" : "Home page";
   }
   function shortenUrl(url) {
     try {
@@ -2251,13 +2329,14 @@ var TraceBugExtensionModule = (() => {
     }
     return parts.join("\n");
   }
-  var TYPING_BOUNDARY;
+  var USER_ACTION_TYPES, TYPING_BOUNDARY;
   var init_repro_generator = __esm({
     "src/repro-generator.ts"() {
       "use strict";
       init_checks();
       init_url_hygiene();
       init_request_status();
+      USER_ACTION_TYPES = /* @__PURE__ */ new Set(["click", "input", "select_change", "form_submit", "route_change", "assertion"]);
       TYPING_BOUNDARY = /* @__PURE__ */ new Set([
         "click",
         "input",
@@ -3635,28 +3714,29 @@ var TraceBugExtensionModule = (() => {
     return null;
   }
   function buildEventLabel(event) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h;
+    var _a2, _b, _c, _d, _e, _f, _g;
     switch (event.type) {
       case "click": {
         const el = event.data.element;
-        const target = ((_a2 = el == null ? void 0 : el.text) == null ? void 0 : _a2.trim()) || (el == null ? void 0 : el.id) || (el == null ? void 0 : el.ariaLabel) || (el == null ? void 0 : el.tag) || "element";
+        const text = ((el == null ? void 0 : el.text) || "").trim().split("\n")[0].trim();
+        const target = text || (el == null ? void 0 : el.id) || (el == null ? void 0 : el.ariaLabel) || (el == null ? void 0 : el.tag) || "element";
         return `click_${target}`;
       }
       case "input": {
-        const name = ((_b = event.data.element) == null ? void 0 : _b.name) || ((_c = event.data.element) == null ? void 0 : _c.id) || "field";
+        const name = ((_a2 = event.data.element) == null ? void 0 : _a2.name) || ((_b = event.data.element) == null ? void 0 : _b.id) || "field";
         return `enter_${name}`;
       }
       case "select_change": {
-        const name = ((_d = event.data.element) == null ? void 0 : _d.name) || "dropdown";
-        const val = ((_e = event.data.element) == null ? void 0 : _e.selectedText) || "";
+        const name = ((_c = event.data.element) == null ? void 0 : _c.name) || "dropdown";
+        const val = ((_d = event.data.element) == null ? void 0 : _d.selectedText) || "";
         return `select_${name}_${val}`;
       }
       case "form_submit":
-        return `submit_${((_f = event.data.form) == null ? void 0 : _f.id) || "form"}`;
+        return `submit_${((_e = event.data.form) == null ? void 0 : _e.id) || "form"}`;
       case "route_change":
         return `navigate_${event.data.to || "page"}`;
       case "api_request":
-        return `api_${(_g = event.data.request) == null ? void 0 : _g.method}_${(_h = event.data.request) == null ? void 0 : _h.statusCode}`;
+        return `api_${(_f = event.data.request) == null ? void 0 : _f.method}_${(_g = event.data.request) == null ? void 0 : _g.statusCode}`;
       case "error":
       case "unhandled_rejection":
         return "error_occurred";
@@ -5659,7 +5739,7 @@ var TraceBugExtensionModule = (() => {
         if (value.includes("\n")) {
           let indent = this.raw(node2, null, "indent");
           if (indent.length) {
-            for (let step = 0; step < depth; step++) value += indent;
+            for (let step2 = 0; step2 < depth; step2++) value += indent;
           }
         }
         return value;
@@ -8205,30 +8285,30 @@ var TraceBugExtensionModule = (() => {
         let token, type;
         let length = tokens.length;
         let value = "";
-        let clean2 = true;
+        let clean3 = true;
         let next, prev;
         for (let i2 = 0; i2 < length; i2 += 1) {
           token = tokens[i2];
           type = token[0];
           if (type === "space" && i2 === length - 1 && !customProperty) {
-            clean2 = false;
+            clean3 = false;
           } else if (type === "comment") {
             prev = tokens[i2 - 1] ? tokens[i2 - 1][0] : "empty";
             next = tokens[i2 + 1] ? tokens[i2 + 1][0] : "empty";
             if (!SAFE_COMMENT_NEIGHBOR[prev] && !SAFE_COMMENT_NEIGHBOR[next]) {
               if (value.slice(-1) === ",") {
-                clean2 = false;
+                clean3 = false;
               } else {
                 value += token[1];
               }
             } else {
-              clean2 = false;
+              clean3 = false;
             }
           } else {
             value += token[1];
           }
         }
-        if (!clean2) {
+        if (!clean3) {
           let raw = tokens.reduce((all, i2) => all + i2[1], "");
           node2.raws[prop2] = { raw, value };
         }
@@ -9745,7 +9825,7 @@ var TraceBugExtensionModule = (() => {
         if (value.includes("\n")) {
           let indent = this.raw(node2, null, "indent");
           if (indent.length) {
-            for (let step = 0; step < depth; step++) value += indent;
+            for (let step2 = 0; step2 < depth; step2++) value += indent;
           }
         }
         return value;
@@ -12291,30 +12371,30 @@ var TraceBugExtensionModule = (() => {
         let token, type;
         let length = tokens.length;
         let value = "";
-        let clean2 = true;
+        let clean3 = true;
         let next, prev;
         for (let i2 = 0; i2 < length; i2 += 1) {
           token = tokens[i2];
           type = token[0];
           if (type === "space" && i2 === length - 1 && !customProperty) {
-            clean2 = false;
+            clean3 = false;
           } else if (type === "comment") {
             prev = tokens[i2 - 1] ? tokens[i2 - 1][0] : "empty";
             next = tokens[i2 + 1] ? tokens[i2 + 1][0] : "empty";
             if (!SAFE_COMMENT_NEIGHBOR[prev] && !SAFE_COMMENT_NEIGHBOR[next]) {
               if (value.slice(-1) === ",") {
-                clean2 = false;
+                clean3 = false;
               } else {
                 value += token[1];
               }
             } else {
-              clean2 = false;
+              clean3 = false;
             }
           } else {
             value += token[1];
           }
         }
-        if (!clean2) {
+        if (!clean3) {
           let raw = tokens.reduce((all, i2) => all + i2[1], "");
           node2.raws[prop2] = { raw, value };
         }
@@ -16104,7 +16184,7 @@ var TraceBugExtensionModule = (() => {
       }
       return el;
     }
-    function step(context2) {
+    function step2(context2) {
       const time = now();
       let value;
       let currentX;
@@ -16116,7 +16196,7 @@ var TraceBugExtensionModule = (() => {
       currentY = context2.startY + (context2.y - context2.startY) * value;
       context2.method.call(context2.scrollable, currentX, currentY);
       if (currentX !== context2.x || currentY !== context2.y) {
-        w.requestAnimationFrame(step.bind(w, context2));
+        w.requestAnimationFrame(step2.bind(w, context2));
       }
     }
     function smoothScroll(el, x, y) {
@@ -16136,7 +16216,7 @@ var TraceBugExtensionModule = (() => {
         startY = el.scrollTop;
         method = scrollElement;
       }
-      step({
+      step2({
         scrollable,
         method,
         startTime: startTime2,
@@ -23681,7 +23761,7 @@ var TraceBugExtensionModule = (() => {
   function lastUserActionBefore(events, index2) {
     const end = index2 >= 0 ? index2 : events.length - 1;
     for (let i2 = end; i2 >= 0; i2--) {
-      if (USER_ACTION_TYPES.includes(events[i2].type)) return events[i2];
+      if (USER_ACTION_TYPES2.includes(events[i2].type)) return events[i2];
     }
     return null;
   }
@@ -23830,7 +23910,8 @@ var TraceBugExtensionModule = (() => {
   }
   function friendlyPage(path) {
     if (!path || path === "/") return "Home Page";
-    const parts = path.split("/").filter(Boolean);
+    const parts = path.split("/").filter(Boolean).filter((p) => !isIdSegment(p));
+    if (!parts.length) return "Home Page";
     return parts.map((p) => capitalize(p)).join(" ") + " Page";
   }
   function capitalize(str) {
@@ -23842,14 +23923,14 @@ var TraceBugExtensionModule = (() => {
   function shortenUrl2(url) {
     return shortDisplayPath(url);
   }
-  var USER_ACTION_TYPES, PLACEHOLDER_TITLES;
+  var USER_ACTION_TYPES2, PLACEHOLDER_TITLES;
   var init_title_generator = __esm({
     "src/title-generator.ts"() {
       "use strict";
       init_url_hygiene();
       init_repro_generator();
       init_request_status();
-      USER_ACTION_TYPES = ["click", "input", "select_change", "form_submit", "route_change"];
+      USER_ACTION_TYPES2 = ["click", "input", "select_change", "form_submit", "route_change"];
       PLACEHOLDER_TITLES = ["Empty Session \u2014 No User Interactions", "Screenshot Capture \u2014 No User Interactions"];
     }
   });
@@ -25116,6 +25197,12 @@ var TraceBugExtensionModule = (() => {
       const status = firstNet.status === 0 ? "Network Error" : String(firstNet.status);
       const method = firstNet.method ? firstNet.method + " " : "";
       const actionPhrase = click ? ` after clicking '${clickLabel(click)}'` : "";
+      if (firstNet.status === 0) {
+        return {
+          hint: `API ${method}${endpoint} failed with ${status}${actionPhrase} (status 0: the browser never completed it; usually an ad blocker or privacy extension, being offline, or CORS)`,
+          confidence: "medium"
+        };
+      }
       return {
         hint: `API ${method}${endpoint} failed with ${status}${actionPhrase}`,
         confidence: "high"
@@ -25813,8 +25900,8 @@ var TraceBugExtensionModule = (() => {
       md += `### Recent Actions
 
 `;
-      for (const step of report.sessionSteps) {
-        md += `1. ${step}
+      for (const step2 of report.sessionSteps) {
+        md += `1. ${step2}
 `;
       }
       md += `
@@ -26108,8 +26195,8 @@ ${report.summary}
     if (report.sessionSteps && report.sessionSteps.length > 0) {
       desc += `h3. Recent Actions
 `;
-      for (const step of report.sessionSteps) {
-        desc += `# ${step}
+      for (const step2 of report.sessionSteps) {
+        desc += `# ${step2}
 `;
       }
       desc += `
@@ -26408,8 +26495,8 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
       html += `<h2>Recent Actions</h2>
 <ol style="margin:6px 0 12px 22px;font-size:12px;line-height:1.7">
 `;
-      for (const step of report.sessionSteps) {
-        html += `<li>${escapeHtml2(step)}</li>
+      for (const step2 of report.sessionSteps) {
+        html += `<li>${escapeHtml2(step2)}</li>
 `;
       }
       html += `</ol>
@@ -27776,9 +27863,9 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
       ctx.fillRect(nx, ny, nw, nh);
       ctx.strokeStyle = "#1f1f1f";
       ctx.lineWidth = 1;
-      const step = 8;
+      const step2 = 8;
       ctx.beginPath();
-      for (let i2 = -nh; i2 < nw; i2 += step) {
+      for (let i2 = -nh; i2 < nw; i2 += step2) {
         ctx.moveTo(nx + i2, ny);
         ctx.lineTo(nx + i2 + nh, ny + nh);
       }
@@ -30497,8 +30584,8 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
         }
       }
     }
-    const hasActions = steps.some((s2) => s2.trimStart().startsWith("await"));
-    if (!hasActions) return null;
+    const hasActions2 = steps.some((s2) => s2.trimStart().startsWith("await"));
+    if (!hasActions2) return null;
     let origin = "http://localhost:3000";
     let startPath = ((_e = events[0]) == null ? void 0 : _e.page) || "/";
     try {
@@ -30533,21 +30620,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     lines.push(`const BASE_URL = process.env.BASE_URL || ${q(origin)};`);
     lines.push(``);
     lines.push(`test(${q(title)}, async ({ page }) => {`);
-    if (failure.kind === "network") {
-      lines.push(`  // Captured failure: ${failure.display}`);
-      lines.push(`  const failedRequests: string[] = [];`);
-      lines.push(`  page.on('response', (r) => {`);
-      lines.push(`    if (r.status() >= 400) failedRequests.push(\`\${r.request().method()} \${r.url()} \u2192 \${r.status()}\`);`);
-      lines.push(`  });`);
-      lines.push(`  page.on('requestfailed', (r) => {`);
-      lines.push(`    failedRequests.push(\`\${r.method()} \${r.url()} \u2192 \${r.failure()?.errorText ?? 'FAILED'}\`);`);
-      lines.push(`  });`);
-    } else {
-      lines.push(failure.kind === "console" ? `  // Captured failure: ${failure.display}` : `  // No single captured failure \u2014 asserting the flow completes without page errors.`);
-      lines.push(`  const pageErrors: string[] = [];`);
-      lines.push(`  page.on('pageerror', (e) => pageErrors.push(e.message));`);
-      lines.push(`  page.on('console', (m) => { if (m.type() === 'error') pageErrors.push(m.text()); });`);
-    }
+    lines.push(...failureSetup(failure));
     lines.push(``);
     lines.push(`  await page.goto(BASE_URL + ${q(startPath)});`);
     lines.push(...steps);
@@ -30555,19 +30628,43 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     lines.push(`  // Give in-flight requests/errors a moment to land before asserting.`);
     lines.push(`  await page.waitForLoadState('networkidle').catch(() => {});`);
     lines.push(``);
-    lines.push(`  // Original bug is gone`);
-    if (failure.kind === "network") {
-      lines.push(`  const stillFailing = failedRequests.filter((f) => f.includes(${q(failure.needle)}));`);
-      lines.push(`  expect(stillFailing, 'Bug reproduced \u2014 this request failed during capture and is still failing').toEqual([]);`);
-    } else if (failure.kind === "console") {
-      lines.push(`  const stillFailing = pageErrors.filter((e) => e.includes(${q(failure.needle)}));`);
-      lines.push(`  expect(stillFailing, 'Bug reproduced \u2014 this error was captured and is still thrown').toEqual([]);`);
-    } else {
-      lines.push(`  expect(pageErrors, 'The captured flow should complete without page errors').toEqual([]);`);
-    }
+    lines.push(...failureAssert(failure));
     lines.push(`});`);
     lines.push(``);
     return lines.join("\n");
+  }
+  function failureSetup(failure) {
+    if (failure.kind === "network") {
+      return [
+        `  // Captured failure: ${failure.display}`,
+        `  const failedRequests: string[] = [];`,
+        `  page.on('response', (r) => {`,
+        `    if (r.status() >= 400) failedRequests.push(\`\${r.request().method()} \${r.url()} \u2192 \${r.status()}\`);`,
+        `  });`,
+        `  page.on('requestfailed', (r) => {`,
+        `    failedRequests.push(\`\${r.method()} \${r.url()} \u2192 \${r.failure()?.errorText ?? 'FAILED'}\`);`,
+        `  });`
+      ];
+    }
+    return [
+      failure.kind === "console" ? `  // Captured failure: ${failure.display}` : `  // No single captured failure \u2014 asserting the flow completes without page errors.`,
+      `  const pageErrors: string[] = [];`,
+      `  page.on('pageerror', (e) => pageErrors.push(e.message));`,
+      `  page.on('console', (m) => { if (m.type() === 'error') pageErrors.push(m.text()); });`
+    ];
+  }
+  function failureAssert(failure) {
+    const out = [`  // Original bug is gone`];
+    if (failure.kind === "network") {
+      out.push(`  const stillFailing = failedRequests.filter((f) => f.includes(${q(failure.needle)}));`);
+      out.push(`  expect(stillFailing, 'Bug reproduced \u2014 this request failed during capture and is still failing').toEqual([]);`);
+    } else if (failure.kind === "console") {
+      out.push(`  const stillFailing = pageErrors.filter((e) => e.includes(${q(failure.needle)}));`);
+      out.push(`  expect(stillFailing, 'Bug reproduced \u2014 this error was captured and is still thrown').toEqual([]);`);
+    } else {
+      out.push(`  expect(pageErrors, 'The captured flow should complete without page errors').toEqual([]);`);
+    }
+    return out;
   }
   function playwrightTestFilename(report) {
     const slug = (clean(report.title) || "tracebug-bug").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "tracebug-bug";
@@ -31030,9 +31127,9 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
       return { total: total2, piece: (i2) => blobPieceBase64(blob2.slice(i2 * VIDEO_PIECE_BYTES, (i2 + 1) * VIDEO_PIECE_BYTES)) };
     }
     const b64 = (src.dataUrl || "").replace(/^data:[^,]*,/, "");
-    const step = VIDEO_PIECE_BYTES / 3 * 4;
-    const total = Math.max(1, Math.ceil(b64.length / step));
-    return { total, piece: async (i2) => b64.slice(i2 * step, (i2 + 1) * step) };
+    const step2 = VIDEO_PIECE_BYTES / 3 * 4;
+    const total = Math.max(1, Math.ceil(b64.length / step2));
+    return { total, piece: async (i2) => b64.slice(i2 * step2, (i2 + 1) * step2) };
   }
   async function saveTicketVideo(id, src, onProgress) {
     let pieces;
@@ -31968,11 +32065,11 @@ ${issueSignatureSlack()}`;
       });
       h.addEventListener("keydown", (e2) => {
         if (busy) return;
-        const step = e2.shiftKey ? 1 : 0.1;
+        const step2 = e2.shiftKey ? 1 : 0.1;
         const cur = which === "start" ? start : end;
         let next = null;
-        if (e2.key === "ArrowLeft" || e2.key === "ArrowDown") next = cur - step;
-        else if (e2.key === "ArrowRight" || e2.key === "ArrowUp") next = cur + step;
+        if (e2.key === "ArrowLeft" || e2.key === "ArrowDown") next = cur - step2;
+        else if (e2.key === "ArrowRight" || e2.key === "ArrowUp") next = cur + step2;
         else if (e2.key === "Home") next = 0;
         else if (e2.key === "End") next = duration;
         if (next === null) return;
@@ -32675,8 +32772,8 @@ ${issueSignatureSlack()}`;
     function evenSample(arr, n2) {
       if (arr.length <= n2) return arr;
       const out = [];
-      const step = arr.length / n2;
-      for (let i2 = 0; i2 < n2; i2++) out.push(arr[Math.floor(i2 * step)]);
+      const step2 = arr.length / n2;
+      for (let i2 = 0; i2 < n2; i2++) out.push(arr[Math.floor(i2 * step2)]);
       return out;
     }
     void findClosestScreenshot;
@@ -33088,6 +33185,510 @@ ${issueSignatureSlack()}`;
     }
   });
 
+  // src/locator.ts
+  var init_locator = __esm({
+    "src/locator.ts"() {
+      "use strict";
+    }
+  });
+
+  // src/test-steps.ts
+  function clean2(s2) {
+    return (s2 || "").replace(/\s+/g, " ").trim();
+  }
+  function firstLine(s2) {
+    return clean2((s2 || "").trim().split("\n")[0]).slice(0, 60);
+  }
+  function locatorOf(el) {
+    if (!el) return null;
+    const out = {};
+    for (const k of LOCATOR_KEYS) {
+      const v2 = el[k];
+      if (k === "id" && looksGeneratedId(v2)) continue;
+      if (typeof v2 === "string" && v2) out[k] = v2.slice(0, 300);
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  function nameOf(loc) {
+    if (!loc) return "element";
+    return firstLine(loc.label || loc.ariaLabel || loc.text) || loc.name || (loc.id ? "#" + loc.id : "") || loc.tag || "element";
+  }
+  function stepLabel(s2) {
+    var _a2, _b;
+    const el = nameOf(s2.target);
+    const v2 = (s2.value || "").slice(0, 40);
+    switch (s2.kind) {
+      case "click":
+        return `Click "${el}"`;
+      case "type":
+        return s2.askAtRun ? `Type in "${el}" (asked at run)` : `Type "${v2}" in "${el}"`;
+      case "check":
+        return `Check "${el}"`;
+      case "uncheck":
+        return `Uncheck "${el}"`;
+      case "select":
+        return s2.askAtRun ? `Select in "${el}" (asked at run)` : `Select "${v2}" in "${el}"`;
+      case "navigate": {
+        let p = s2.url || "/";
+        try {
+          p = new URL(p).pathname;
+        } catch (e2) {
+        }
+        return `Go to ${p}`;
+      }
+      case "wait_url":
+        return `Wait for ${s2.url || "/"}`;
+      case "assert": {
+        const e2 = (_a2 = s2.assert) == null ? void 0 : _a2.expected;
+        switch ((_b = s2.assert) == null ? void 0 : _b.kind) {
+          case "contains":
+            return `Check "${el}" contains "${e2}"`;
+          case "text":
+            return `Check "${el}" is "${e2}"`;
+          case "value":
+            return `Check "${el}" value is "${e2}"`;
+          default:
+            return `Check "${el}" is visible`;
+        }
+      }
+    }
+    return s2.kind;
+  }
+  function step(s2) {
+    return { ...s2, label: stepLabel(s2) };
+  }
+  function stepsFromEvents(events, origin) {
+    var _a2, _b, _c, _d;
+    const sorted = [...events].sort((a2, b) => a2.timestamp - b.timestamp);
+    const steps = [];
+    const typed = /* @__PURE__ */ new Map();
+    let lastActionAt = -Infinity;
+    let page = ((_a2 = sorted[0]) == null ? void 0 : _a2.page) || "";
+    const push = (s2) => {
+      const prev = steps[steps.length - 1];
+      if (prev && prev.kind === s2.kind && prev.label === s2.label && prev.value === s2.value && s2.kind === "click") return;
+      steps.push(s2);
+    };
+    const actions = collapseTyping(sorted);
+    const sameEl = (a2, b) => !!a2 && !!b && (!!a2.selector && a2.selector === b.selector || !!a2.id && a2.id === b.id || !!a2.name && a2.name === b.name);
+    const togglesBox = (i2) => {
+      var _a3, _b2;
+      const el = (_a3 = actions[i2].data) == null ? void 0 : _a3.element;
+      for (let j = i2 + 1; j < actions.length && actions[j].timestamp - actions[i2].timestamp < 1e3; j++) {
+        const n2 = actions[j];
+        const nel = (_b2 = n2.data) == null ? void 0 : _b2.element;
+        if (n2.type === "input" && ((nel == null ? void 0 : nel.type) === "checkbox" || (nel == null ? void 0 : nel.type) === "radio")) return sameEl(el, nel) || (el == null ? void 0 : el.tag) === "label";
+        if (n2.type === "click") return false;
+      }
+      return false;
+    };
+    for (let idx = 0; idx < actions.length; idx++) {
+      const ev = actions[idx];
+      if (ev.page && ev.page !== page) {
+        const path = ev.page;
+        if (ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
+          steps.push(step({ kind: "wait_url", url: path }));
+        } else {
+          steps.push(step({ kind: "navigate", url: origin + path }));
+        }
+        page = path;
+      }
+      const el = ((_b = ev.data) == null ? void 0 : _b.element) || void 0;
+      switch (ev.type) {
+        case "click": {
+          const target = locatorOf(el);
+          if (!target || togglesBox(idx)) break;
+          for (const f2 of ((_c = ev.data) == null ? void 0 : _c.fields) || []) {
+            if (!(f2 == null ? void 0 : f2.name) || typed.get(f2.name) === f2.value) continue;
+            const fieldTarget = { name: f2.name, ...f2.selector ? { selector: f2.selector } : {} };
+            steps.push(f2.value === REDACTED5 ? step({ kind: "type", target: fieldTarget, askAtRun: true }) : step({ kind: "type", target: fieldTarget, value: f2.value }));
+            typed.set(f2.name, f2.value);
+          }
+          const at = el == null ? void 0 : el.clickAt;
+          const spot = at && typeof at.x === "number" && typeof at.y === "number" && isFinite(at.x) && isFinite(at.y) ? { at: { x: Math.max(0, Math.round(at.x)), y: Math.max(0, Math.round(at.y)) } } : {};
+          push(step({ kind: "click", target, ...spot }));
+          lastActionAt = ev.timestamp;
+          break;
+        }
+        case "input": {
+          const target = locatorOf(el);
+          if (!target) break;
+          const value = typeof (el == null ? void 0 : el.value) === "string" ? el.value : "";
+          if (target.type === "checkbox" || target.type === "radio") {
+            steps.push(step({ kind: value !== "unchecked" ? "check" : "uncheck", target }));
+          } else if (value === REDACTED5) {
+            steps.push(step({ kind: "type", target, askAtRun: true }));
+          } else if (value) {
+            steps.push(step({ kind: "type", target, value }));
+            if (target.name) typed.set(target.name, value);
+          }
+          lastActionAt = ev.timestamp;
+          break;
+        }
+        case "select_change": {
+          const target = locatorOf(el);
+          const option = firstLine(typeof (el == null ? void 0 : el.selectedText) === "string" ? el.selectedText : "");
+          if (!target || !option) break;
+          steps.push(step({ kind: "select", target, value: option }));
+          lastActionAt = ev.timestamp;
+          break;
+        }
+        case "form_submit":
+          lastActionAt = ev.timestamp;
+          break;
+        case "assertion": {
+          const target = locatorOf(el);
+          const check = ((_d = ev.data) == null ? void 0 : _d.check) || {};
+          if (!target || !check.kind) break;
+          if (check.kind !== "visible" && !check.expected) break;
+          steps.push(step({
+            kind: "assert",
+            target,
+            assert: check.kind === "visible" ? { kind: "visible" } : { kind: check.kind, expected: check.expected }
+          }));
+          break;
+        }
+      }
+    }
+    while (steps.length && steps[steps.length - 1].kind === "wait_url" && steps.length > 1) steps.pop();
+    return steps;
+  }
+  function testFromSession(session, now = Date.now(), failure) {
+    var _a2, _b, _c;
+    const events = session.events || [];
+    let origin = "";
+    try {
+      origin = new URL(((_a2 = session.environment) == null ? void 0 : _a2.url) || "").origin;
+    } catch (e2) {
+    }
+    if (!origin || origin === "null") return null;
+    const steps = stepsFromEvents(events, origin);
+    if (!steps.some((s2) => s2.kind !== "wait_url" && s2.kind !== "navigate")) return null;
+    const firstPage = ((_b = events.slice().sort((a2, b) => a2.timestamp - b.timestamp)[0]) == null ? void 0 : _b.page) || "/";
+    const firstClick = steps.find((s2) => s2.kind === "click");
+    let startUrl = origin + firstPage;
+    try {
+      const env = new URL(((_c = session.environment) == null ? void 0 : _c.url) || "");
+      if (env.origin === origin && env.pathname === firstPage && env.search && !/REDACTED/i.test(env.search)) startUrl = origin + firstPage + env.search;
+    } catch (e2) {
+    }
+    return {
+      id: "tst_" + now.toString(36) + Math.random().toString(36).slice(2, 8),
+      name: firstClick ? `${firstClick.label} on ${firstPage}` : `Test on ${firstPage}`,
+      origin,
+      startUrl,
+      steps,
+      fromSessionId: session.sessionId,
+      ...failure && (failure.kind === "network" || failure.kind === "console") && failure.needle ? { failure: { kind: failure.kind, needle: failure.needle, display: failure.display } } : {}
+    };
+  }
+  function testCounts(steps) {
+    return {
+      steps: steps.length,
+      checks: steps.filter((s2) => s2.kind === "assert").length,
+      asked: steps.filter((s2) => s2.askAtRun).length
+    };
+  }
+  function hasActions(steps) {
+    return steps.some((s2) => s2.kind !== "wait_url" && s2.kind !== "navigate" && s2.kind !== "assert");
+  }
+  function removeStep(steps, i2) {
+    return steps.filter((_, j) => j !== i2);
+  }
+  function editStepValue(steps, i2, patch2) {
+    return steps.map((s2, j) => {
+      var _a2, _b, _c, _d;
+      if (j !== i2 || s2.kind !== "type" && s2.kind !== "select") return s2;
+      const next = { kind: s2.kind, target: s2.target };
+      const ask = (_b = (_a2 = patch2.askAtRun) != null ? _a2 : s2.askAtRun) != null ? _b : false;
+      if (ask) next.askAtRun = true;
+      else next.value = (_d = (_c = patch2.value) != null ? _c : s2.value) != null ? _d : "";
+      return step(next);
+    });
+  }
+  function destructiveStep(steps) {
+    for (const s2 of steps) {
+      if (s2.kind === "click" && DESTRUCTIVE_RE.test(nameOf(s2.target))) return s2.label;
+    }
+    return null;
+  }
+  function startUrlOnSite(input2, origin) {
+    const v2 = input2.trim();
+    if (!v2) return null;
+    try {
+      const u2 = new URL(v2, origin + "/");
+      if (u2.protocol !== "http:" && u2.protocol !== "https:") return null;
+      return u2.origin === origin ? u2.href : null;
+    } catch (e2) {
+      return null;
+    }
+  }
+  var REDACTED5, CAUSED_NAV_MS, LOCATOR_KEYS;
+  var init_test_steps = __esm({
+    "src/test-steps.ts"() {
+      "use strict";
+      init_repro_generator();
+      init_playwright_test();
+      init_stable_id();
+      init_locator();
+      REDACTED5 = "[REDACTED]";
+      CAUSED_NAV_MS = 3e3;
+      LOCATOR_KEYS = ["tag", "text", "id", "testId", "ariaLabel", "role", "name", "type", "selector", "label"];
+    }
+  });
+
+  // src/test-store-client.ts
+  function usesTestStore() {
+    return isExtensionMode();
+  }
+  async function saveTestToStore(test) {
+    let plain;
+    try {
+      plain = JSON.parse(JSON.stringify(test));
+    } catch (e2) {
+      return { ok: false, code: "bad_test", error: "The test can't be stored." };
+    }
+    try {
+      const res = await rpcCall("tb:tests:save", { test: plain }, RPC_TIMEOUT_MS2);
+      if (res && typeof res === "object" && "ok" in res) return res;
+      return { ok: false, code: "transport", error: "No answer from the extension." };
+    } catch (err) {
+      return { ok: false, code: "transport", error: (err == null ? void 0 : err.message) || "No answer from the extension." };
+    }
+  }
+  async function findTestFromSession(sessionId) {
+    if (!sessionId || !usesTestStore()) return null;
+    try {
+      const res = await rpcCall("tb:tests:list", {}, RPC_TIMEOUT_MS2);
+      if (!res || !res.ok || !Array.isArray(res.tests)) return null;
+      const hit = res.tests.find((t2) => t2 && t2.fromSessionId === sessionId && typeof t2.id === "string");
+      return hit ? hit.id : null;
+    } catch (e2) {
+      return null;
+    }
+  }
+  var RPC_TIMEOUT_MS2;
+  var init_test_store_client = __esm({
+    "src/test-store-client.ts"() {
+      "use strict";
+      init_ext_rpc();
+      init_ext_transport();
+      RPC_TIMEOUT_MS2 = 2e4;
+    }
+  });
+
+  // src/ui/save-test.ts
+  function summary(test) {
+    const c2 = testCounts(test.steps);
+    const parts = [`${c2.steps} step${c2.steps === 1 ? "" : "s"}`, `${c2.checks} check${c2.checks === 1 ? "" : "s"}`];
+    if (c2.asked) parts.push(`${c2.asked} value${c2.asked === 1 ? "" : "s"} asked at each run`);
+    return parts.join(" \xB7 ");
+  }
+  function openSaveTestDialog(modal, root2, initial, opts = {}) {
+    var _a2;
+    (_a2 = modal.querySelector(`#${DIALOG_ID}`)) == null ? void 0 : _a2.remove();
+    let test = { ...initial, steps: [...initial.steps] };
+    const box2 = document.createElement("div");
+    box2.id = DIALOG_ID;
+    box2.className = "tb-qb-confirm";
+    const addCheckBtn = opts.addCheck ? opts.canAddCheck === false ? `<button type="button" class="tb-qb-btn tb-qb-btn-ghost" data-st="add-check" disabled title="Open the page this bug was captured on to add a check">+ Add a check</button>` : `<button type="button" class="tb-qb-btn tb-qb-btn-ghost" data-st="add-check" title="Pick an element on the page and say what it should show; the check runs after the last step">+ Add a check</button>` : "";
+    setInnerHTML(box2, `
+    <div class="tb-qb-confirm-card tb-qb-test-card" role="dialog" aria-modal="true" aria-labelledby="tb-qb-st-title">
+      <h3 id="tb-qb-st-title">Save as test</h3>
+      <p>Replay runs these steps again after a fix and tells you if the checks pass. Change a value, or remove any step you don't want replayed.</p>
+      <label class="tb-qb-test-name">Name <input type="text" data-st="name" maxlength="120"></label>
+      <label class="tb-qb-test-name">Start page <input type="text" data-st="start" maxlength="2000" spellcheck="false"></label>
+      <ol class="tb-qb-test-steps" data-st="steps"></ol>
+      <div class="tb-qb-test-sum"><span data-st="sum"></span>${addCheckBtn}</div>
+      <div class="tb-qb-test-note" data-st="note" hidden></div>
+      <div class="tb-qb-test-err" data-st="err" role="alert" hidden></div>
+      <div class="tb-qb-confirm-actions">
+        <button type="button" class="tb-qb-btn" data-st="cancel">Cancel</button>
+        <button type="button" class="tb-qb-btn tb-qb-btn-primary" data-st="save">Save test</button>
+      </div>
+    </div>`);
+    const $ = (k) => box2.querySelector(`[data-st="${k}"]`);
+    const nameInput = $("name");
+    nameInput.value = test.name;
+    const startInput = $("start");
+    startInput.value = test.startUrl;
+    startInput.title = `A page on ${test.origin}`;
+    const startOk = () => !!startUrlOnSite(startInput.value, test.origin);
+    const syncSave = () => {
+      const save = $("save");
+      save.disabled = !hasActions(test.steps) || !startOk();
+      save.title = !hasActions(test.steps) ? "Keep at least one click, typed value or choice to replay" : !startOk() ? `The start page must be on ${test.origin}` : "";
+      startInput.setAttribute("aria-invalid", startOk() ? "false" : "true");
+    };
+    const render2 = () => {
+      const ol = $("steps");
+      ol.textContent = "";
+      test.steps.forEach((s2, i2) => {
+        var _a3;
+        const li = document.createElement("li");
+        li.className = "tb-qb-test-step" + (s2.kind === "assert" ? " is-check" : "");
+        const label = document.createElement("span");
+        label.className = "tb-qb-test-label";
+        label.textContent = s2.label;
+        li.appendChild(label);
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "tb-qb-test-rm";
+        rm.dataset.i = String(i2);
+        rm.setAttribute("aria-label", `Remove step ${i2 + 1}`);
+        rm.title = "Remove this step";
+        rm.textContent = "\u2715";
+        li.appendChild(rm);
+        if (s2.kind === "type" || s2.kind === "select") {
+          const row = document.createElement("div");
+          row.className = "tb-qb-test-edit";
+          const input2 = document.createElement("input");
+          input2.type = "text";
+          input2.dataset.st = "value";
+          input2.dataset.i = String(i2);
+          input2.setAttribute("aria-label", `Value for step ${i2 + 1}`);
+          input2.value = (_a3 = s2.value) != null ? _a3 : "";
+          input2.disabled = !!s2.askAtRun;
+          input2.placeholder = s2.askAtRun ? "Asked at each run" : "";
+          const ask = document.createElement("label");
+          const boxEl = document.createElement("input");
+          boxEl.type = "checkbox";
+          boxEl.dataset.st = "ask";
+          boxEl.dataset.i = String(i2);
+          boxEl.checked = !!s2.askAtRun;
+          ask.append(boxEl, " Ask at each run");
+          row.append(input2, ask);
+          li.appendChild(row);
+        }
+        ol.appendChild(li);
+      });
+      $("sum").textContent = summary(test);
+      const notes = [];
+      if (!testCounts(test.steps).checks) notes.push("No checks yet: Replay can only tell that the steps run and the captured error is gone. Use <b>+ Add a check</b>, or press <b>Check</b> on the recording bar next time, to say what the page should show.");
+      const risky = destructiveStep(test.steps);
+      if (risky) notes.push(`This test includes <b>${escapeHtml(risky)}</b>. Replay asks before running it; use a test site, not production.`);
+      if (test.steps.some((s2) => (s2.kind === "type" || s2.kind === "select") && !s2.askAtRun && initial.steps.some((o2) => o2.askAtRun && o2.target === s2.target))) {
+        notes.push("A value TraceBug hid at capture (such as a password) is now saved with the test. Keep <b>Ask at each run</b> on for real passwords.");
+      }
+      const note = $("note");
+      note.hidden = !notes.length;
+      setInnerHTML(note, notes.map((n2) => `<p>${n2}</p>`).join(""));
+      syncSave();
+    };
+    const close = () => {
+      var _a3;
+      box2.remove();
+      try {
+        (_a3 = modal.querySelector('[data-action="save-test"]')) == null ? void 0 : _a3.focus();
+      } catch (e2) {
+      }
+    };
+    startInput.addEventListener("input", syncSave);
+    box2.addEventListener("input", (e2) => {
+      var _a3;
+      const t2 = e2.target;
+      if (t2.dataset.st !== "value") return;
+      const i2 = Number(t2.dataset.i);
+      test = { ...test, steps: editStepValue(test.steps, i2, { value: t2.value }) };
+      const label = (_a3 = $("steps").children[i2]) == null ? void 0 : _a3.querySelector(".tb-qb-test-label");
+      if (label) label.textContent = test.steps[i2].label;
+    });
+    box2.addEventListener("change", (e2) => {
+      const t2 = e2.target;
+      if (t2.dataset.st !== "ask") return;
+      test = { ...test, steps: editStepValue(test.steps, Number(t2.dataset.i), t2.checked ? { askAtRun: true } : { askAtRun: false, value: "" }) };
+      render2();
+    });
+    box2.addEventListener("click", async (e2) => {
+      var _a3;
+      const t2 = e2.target;
+      if (e2.target === box2 || t2.closest('[data-st="cancel"]')) {
+        close();
+        return;
+      }
+      const rm = t2.closest(".tb-qb-test-rm");
+      if (rm) {
+        test = { ...test, steps: removeStep(test.steps, Number(rm.dataset.i)) };
+        render2();
+        return;
+      }
+      const add = t2.closest('[data-st="add-check"]');
+      if (add && !add.disabled && opts.addCheck) {
+        const started = opts.addCheck((ev) => {
+          const added = ev ? stepsFromEvents([ev], test.origin).filter((s2) => s2.kind === "assert") : [];
+          if (added.length) test = { ...test, steps: [...test.steps, ...added] };
+          render2();
+          try {
+            $("add-check").focus();
+          } catch (e3) {
+          }
+        });
+        if (!started) {
+          $("err").hidden = false;
+          $("err").textContent = "Couldn't start the element picker on this page.";
+        }
+        return;
+      }
+      if (t2.closest('[data-st="save"]')) {
+        const btn = $("save");
+        const err = $("err");
+        const startUrl = startUrlOnSite(startInput.value, test.origin);
+        if (!startUrl) {
+          err.hidden = false;
+          err.textContent = `The start page must be on ${test.origin}.`;
+          return;
+        }
+        err.hidden = true;
+        btn.disabled = true;
+        btn.textContent = "Saving\u2026";
+        const res = await saveTestToStore({ ...test, name: nameInput.value.trim() || test.name, startUrl });
+        if (!res.ok) {
+          btn.disabled = false;
+          btn.textContent = "Save test";
+          err.hidden = false;
+          err.textContent = res.code === "storage_full" ? "Extension storage is full. Delete old tickets or tests in Home, then try again." : `Couldn't save the test: ${res.error}`;
+          return;
+        }
+        close();
+        try {
+          (_a3 = opts.onSaved) == null ? void 0 : _a3.call(opts, res.test.id);
+        } catch (e3) {
+        }
+        const hash = "#test/" + encodeURIComponent(res.test.id);
+        showActionToast("\u2713 Saved as test", "Open in Home", () => {
+          try {
+            window.dispatchEvent(new CustomEvent("tracebug-open-home", { detail: hash }));
+          } catch (e3) {
+          }
+        }, root2);
+      }
+    });
+    box2.addEventListener("keydown", (e2) => {
+      if (e2.key === "Escape") {
+        e2.stopPropagation();
+        close();
+      }
+    });
+    render2();
+    modal.appendChild(box2);
+    try {
+      nameInput.focus();
+      nameInput.select();
+    } catch (e2) {
+    }
+  }
+  var DIALOG_ID;
+  var init_save_test = __esm({
+    "src/ui/save-test.ts"() {
+      "use strict";
+      init_test_steps();
+      init_test_store_client();
+      init_helpers();
+      init_toast();
+      DIALOG_ID = "tb-qb-save-test";
+    }
+  });
+
   // src/exporters/har-export.ts
   function buildHar(report, creatorVersion = "0.0.0") {
     const env = report.environment;
@@ -33284,6 +33885,14 @@ ${issueSignatureSlack()}`;
   });
 
   // src/exporters/ai-prompt.ts
+  function endpointKey(url) {
+    try {
+      const u2 = new URL(url, "http://relative.local");
+      return u2.origin + u2.pathname;
+    } catch (e2) {
+      return url;
+    }
+  }
   function generateAIPrompt(report, options = {}) {
     var _a2, _b, _c, _d, _e, _f;
     const { includeTask = true, projectName, screenshotsAttached = false } = options;
@@ -33348,7 +33957,14 @@ ${issueSignatureSlack()}`;
     const allFailures = report.networkErrors || [];
     const realFailures = allFailures.filter((f2) => !isNoiseRequest(f2.url));
     const noiseOmitted = allFailures.length - realFailures.length;
-    const failures = realFailures.slice(0, MAX_NETWORK_FAILURES);
+    const grouped = /* @__PURE__ */ new Map();
+    for (const f2 of realFailures) {
+      const key = `${f2.method || ""} ${endpointKey(f2.url)} ${f2.status}`;
+      const g = grouped.get(key);
+      if (g) g.count++;
+      else grouped.set(key, { f: f2, count: 1 });
+    }
+    const failures = [...grouped.values()].slice(0, MAX_NETWORK_FAILURES);
     const allRequests = report.networkRequests || [];
     const recentSuccess = allRequests.filter((r2) => r2.status >= 200 && r2.status < 400 && !isStaticResource(r2.url)).slice(-MAX_NETWORK_CONTEXT);
     if (failures.length > 0 || recentSuccess.length > 0) {
@@ -33356,18 +33972,19 @@ ${issueSignatureSlack()}`;
 ## Network`);
       if (failures.length > 0) {
         lines.push(`**Failures:**`);
-        failures.forEach((f2) => {
+        failures.forEach(({ f: f2, count: count2 }) => {
+          const times = count2 > 1 ? ` (\xD7${count2})` : "";
           const responseBit = f2.response ? ` \u2014 ${truncate3(f2.response, 120).replace(/\n/g, " ")}` : "";
-          lines.push(`- ${f2.method || "\u2014"} ${truncate3(f2.url, 120)} \u2192 ${f2.status}${responseBit}`);
+          lines.push(`- ${f2.method ? f2.method + " " : ""}${truncate3(f2.url, 120)} \u2192 ${f2.status}${f2.method ? "" : METHOD_UNKNOWN}${times}${responseBit}`);
         });
       }
       if (noiseOmitted > 0) {
-        lines.push(`_(${noiseOmitted} failed page-asset request${noiseOmitted === 1 ? "" : "s"}, e.g. favicon or images, omitted)_`);
+        lines.push(`_(${noiseOmitted} failed page-asset or analytics request${noiseOmitted === 1 ? "" : "s"}, e.g. favicon, images or telemetry, omitted)_`);
       }
       if (recentSuccess.length > 0) {
         lines.push(`**Recent successful calls (for context):**`);
         recentSuccess.forEach((r2) => {
-          lines.push(`- ${r2.method || "\u2014"} ${truncate3(r2.url, 120)} \u2192 ${r2.status}`);
+          lines.push(`- ${r2.method ? r2.method + " " : ""}${truncate3(r2.url, 120)} \u2192 ${r2.status}${r2.method ? "" : METHOD_UNKNOWN}`);
         });
       }
     }
@@ -33611,7 +34228,7 @@ ${renderMarkdownLite(md)}
       }
     }, 3e4);
   }
-  var MAX_CONSOLE_ERRORS, MAX_NETWORK_FAILURES, MAX_NETWORK_CONTEXT, MAX_USER_ACTIONS, MAX_LINE, MAX_REPORTER_NOTES, URL_PREFILL_LIMIT, CLAUDE_CODE_PROMPT_MAX, CLAUDE_APP_PROMPT_MAX, PASTE_PROMPT, CLAUDE_CODE_HINT, AI_HTML_CSS;
+  var MAX_CONSOLE_ERRORS, MAX_NETWORK_FAILURES, MAX_NETWORK_CONTEXT, MAX_USER_ACTIONS, MAX_LINE, METHOD_UNKNOWN, MAX_REPORTER_NOTES, URL_PREFILL_LIMIT, CLAUDE_CODE_PROMPT_MAX, CLAUDE_APP_PROMPT_MAX, PASTE_PROMPT, CLAUDE_CODE_HINT, AI_HTML_CSS;
   var init_ai_prompt = __esm({
     "src/exporters/ai-prompt.ts"() {
       "use strict";
@@ -33624,6 +34241,7 @@ ${renderMarkdownLite(md)}
       MAX_NETWORK_CONTEXT = 3;
       MAX_USER_ACTIONS = 10;
       MAX_LINE = 240;
+      METHOD_UNKNOWN = " (method unknown)";
       MAX_REPORTER_NOTES = 1500;
       URL_PREFILL_LIMIT = 6e3;
       CLAUDE_CODE_PROMPT_MAX = 5e3;
@@ -34485,7 +35103,7 @@ ${vars}
       md += `### Recent Actions
 
 `;
-      for (const step of report.sessionSteps) md += `1. ${step}
+      for (const step2 of report.sessionSteps) md += `1. ${step2}
 `;
       md += `
 `;
@@ -34575,8 +35193,8 @@ _Reported via [TraceBug](https://github.com/prashantsinghmangat/tracebug-ai)_`;
     lines.push("");
     if (report.sessionSteps && report.sessionSteps.length > 0) {
       lines.push(`*Recent actions:*`);
-      for (const step of report.sessionSteps.slice(0, 5)) {
-        lines.push(`\u2022 ${step}`);
+      for (const step2 of report.sessionSteps.slice(0, 5)) {
+        lines.push(`\u2022 ${step2}`);
       }
       lines.push("");
     }
@@ -35151,20 +35769,20 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     const env = (session == null ? void 0 : session.environment) || captureEnvironment();
     const flow = session ? generateFlowSummary(session.events) : "";
     const errorMsg = (session == null ? void 0 : session.errorMessage) || "";
-    let summary = "";
+    let summary2 = "";
     let rootCauseLine = "";
     let networkLines = [];
     let recentSteps = [];
     try {
       if (session) {
         const report = prebuilt != null ? prebuilt : buildReport(session);
-        summary = report.summary;
+        summary2 = report.summary;
         rootCauseLine = formatRootCauseLine(report.rootCause);
         recentSteps = report.sessionSteps || [];
         networkLines = (report.networkErrors || []).slice(0, 3).map((n2) => {
           const status = n2.status === 0 ? "Network Error" : String(n2.status);
           const snippet = n2.response ? ` \u2014 ${n2.response.replace(/\s+/g, " ").slice(0, 80)}` : "";
-          return `- ${n2.method || "\u2014"} ${n2.url.slice(0, 60)} \u2192 ${status}${snippet}`;
+          return `- ${n2.method ? n2.method + " " : ""}${n2.url.slice(0, 60)} \u2192 ${status}${n2.method ? "" : " (method unknown)"}${snippet}`;
         });
       }
     } catch (e2) {
@@ -35173,8 +35791,8 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     if (rootCauseLine) {
       lines.push(`> ${rootCauseLine}`, "");
     }
-    if (summary) {
-      lines.push(`**Summary:** ${summary}`, "");
+    if (summary2) {
+      lines.push(`**Summary:** ${summary2}`, "");
     }
     lines.push(errorMsg ? `**Error:** ${errorMsg}` : `**Bug on:** ${window.location.pathname}`, "");
     if (recentSteps.length > 0) {
@@ -35200,7 +35818,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     return lines.join("\n");
   }
   function _openModal(root2, data) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s2, _t, _u, _v, _w, _x, _y, _z, _A, _B, _C, _D, _E, _F, _G, _H, _I, _J, _K, _L, _M, _N, _O, _P, _Q, _R;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s2, _t, _u, _v, _w, _x, _y, _z, _A, _B, _C, _D, _E, _F, _G, _H, _I, _J, _K, _L, _M, _N, _O, _P, _Q, _R, _S, _T, _U;
     _isOpen = true;
     const primary = data.screenshots[0] || null;
     const screenshots2 = data.screenshots;
@@ -35219,12 +35837,12 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     const ssCount = screenshots2.length;
     const ssCountLabel = ssCount === 0 ? "No screenshots" : `${ssCount} screenshot${ssCount === 1 ? "" : "s"} attached`;
     const video = !data.suppressVideo ? getSessionVideo(data.currentSession) : null;
-    const unattached = !data.suppressVideo && !video ? getUnattachedVideo(data.currentSession, getCachedSessions()) : null;
-    const userPriority = (_b = (_a2 = data.currentSession) == null ? void 0 : _a2.priority) != null ? _b : null;
-    const consoleCount = (_e = (_d = (_c = data.report) == null ? void 0 : _c.consoleErrors) == null ? void 0 : _d.length) != null ? _e : 0;
-    const networkCount = (_k = (_j = (_g = (_f = data.report) == null ? void 0 : _f.networkRequests) == null ? void 0 : _g.length) != null ? _j : (_i = (_h = data.report) == null ? void 0 : _h.networkErrors) == null ? void 0 : _i.length) != null ? _k : 0;
-    const actionsCount = (_n = (_m = (_l = data.report) == null ? void 0 : _l.sessionSteps) == null ? void 0 : _m.length) != null ? _n : 0;
-    const annotationsCount = ((_q = (_p = (_o = data.currentSession) == null ? void 0 : _o.annotations) == null ? void 0 : _p.length) != null ? _q : 0) + _getElementAnnotationCount();
+    const unattached = !data.suppressVideo && !video && !_dismissedUnattached.has(((_a2 = data.currentSession) == null ? void 0 : _a2.sessionId) || "") ? getUnattachedVideo(data.currentSession, getCachedSessions()) : null;
+    const userPriority = (_c = (_b = data.currentSession) == null ? void 0 : _b.priority) != null ? _c : null;
+    const consoleCount = (_f = (_e = (_d = data.report) == null ? void 0 : _d.consoleErrors) == null ? void 0 : _e.length) != null ? _f : 0;
+    const networkCount = (_l = (_k = (_h = (_g = data.report) == null ? void 0 : _g.networkRequests) == null ? void 0 : _h.length) != null ? _k : (_j = (_i = data.report) == null ? void 0 : _i.networkErrors) == null ? void 0 : _j.length) != null ? _l : 0;
+    const actionsCount = (_o = (_n = (_m = data.report) == null ? void 0 : _m.sessionSteps) == null ? void 0 : _n.length) != null ? _o : 0;
+    const annotationsCount = ((_r = (_q = (_p = data.currentSession) == null ? void 0 : _p.annotations) == null ? void 0 : _q.length) != null ? _r : 0) + _getElementAnnotationCount();
     const redactionLine = data.report ? formatRedactionSummary(summarizeRedactions(data.report)) : null;
     setInnerHTML(modal, `
     <!-- Header -->
@@ -35235,7 +35853,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
         <div class="tb-qb-sub">${ssCountLabel} \xB7 ${data.timeline.length} event${data.timeline.length === 1 ? "" : "s"}</div>
       </div>
       <select data-action="set-priority" class="tb-qb-priority" aria-label="Priority" title="Priority \u2014 your triage call. The auto value is derived from severity and is only a suggestion; it is not exported unless you pick one.">
-        <option value="" disabled hidden${userPriority ? "" : " selected"}>${((_r = data.report) == null ? void 0 : _r.priority) ? `Priority (auto: ${priorityLabel(data.report.priority)})` : "Priority"}</option>
+        <option value="" disabled hidden${userPriority ? "" : " selected"}>${((_s2 = data.report) == null ? void 0 : _s2.priority) ? `Priority (auto: ${priorityLabel(data.report.priority)})` : "Priority"}</option>
         ${["high", "medium", "low"].map((p) => `<option value="${p}"${userPriority === p ? " selected" : ""}>${priorityLabel(p)}</option>`).join("")}
       </select>
       ${usesTicketStore() ? `<button data-action="open-home" class="tb-qb-theme-toggle" aria-label="Open Home" title="Home: every ticket you saved"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg></button>` : ""}
@@ -35266,6 +35884,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
 
         ${unattached ? `
           <div class="tb-qb-unattached" data-tb-unattached role="note">
+            <button type="button" class="tb-qb-unattached-x" data-action="dismiss-unattached" title="Hide this note (the recording stays kept aside)" aria-label="Hide this note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
             <div><strong>A recording isn't attached to this ticket.</strong> It started at ${escapeHtml(new Date(unattached.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}, before this capture (${_formatVideoTime(unattached.durationMs)} \xB7 ${_formatBytes(unattached.sizeBytes)}), so it was kept aside, not lost.</div>
             <div class="tb-qb-unattached-row"><button type="button" class="tb-qb-btn tb-qb-btn-primary" data-action="attach-recording">Attach to this ticket</button><button type="button" class="tb-qb-btn" data-action="download-unattached">Download it</button></div>
           </div>` : ""}
@@ -35406,10 +36025,11 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
     <!-- Footer: export actions -->
     <div class="tb-qb-footer">
       <div class="tb-qb-actions">
-        <button data-action="save-ticket" class="tb-qb-btn tb-qb-btn-save${((_s2 = data.currentSession) == null ? void 0 : _s2.saved) || ((_t = data.currentSession) == null ? void 0 : _t.inStore) ? " tb-qb-btn-saved" : ""}" title="Save this ticket to your Saved Tickets list">
-          ${((_u = data.currentSession) == null ? void 0 : _u.saved) || ((_v = data.currentSession) == null ? void 0 : _v.inStore) ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Saved` : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save Ticket`}
+        <button data-action="save-ticket" class="tb-qb-btn tb-qb-btn-save${((_t = data.currentSession) == null ? void 0 : _t.saved) || ((_u = data.currentSession) == null ? void 0 : _u.inStore) ? " tb-qb-btn-saved" : ""}" title="Save this ticket to your Saved Tickets list">
+          ${((_v = data.currentSession) == null ? void 0 : _v.saved) || ((_w = data.currentSession) == null ? void 0 : _w.inStore) ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Saved` : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save Ticket`}
         </button>
         ${_primarySendHtml()}
+        ${usesTestStore() ? `<button data-action="save-test" data-tb-test-footer class="tb-qb-btn" title="Keep these steps and checks as a test you can Replay after every fix (Home \u2192 Tests)">${_ic("replay")} Save as test</button>` : ""}
         <button data-action="ai-prompt" class="tb-qb-btn tb-qb-btn-ai" title="Turn this bug into a structured AI prompt and open it in Claude / ChatGPT to get a fix">${_ic("sparkles")} Fix with AI</button>
         <button data-action="export-replay" class="tb-qb-btn" title="Bundle the whole session into one offline .html you can share (full interactive replay \u2014 best for handing to a developer or an MCP-connected coding agent, not for pasting into a chat)">${_ic("fileCode")} Export replay (.html)<span style="opacity:.55;font-weight:400;margin-left:5px">\xB7 ${_formatBytes(_estimateHtmlExportBytes(data.report))}</span></button>
         <button data-action="export-har" class="tb-qb-btn" title="Export captured network activity as a standard .har file (opens in DevTools, Charles, Postman)">${_ic("network")} Export HAR</button>
@@ -35420,8 +36040,9 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
         <div class="tb-qb-more">
           <button data-action="more-toggle" class="tb-qb-btn tb-qb-more-btn" aria-haspopup="true" aria-expanded="false" title="More export options">More \u25BE</button>
           <div class="tb-qb-more-menu" data-open="false" role="menu">
+            ${usesTestStore() ? `<button data-action="save-test" data-tb-test-more class="tb-qb-more-item" role="menuitem" title="Keep these steps and checks as a test you can Replay after every fix (Home \u2192 Tests)">${_ic("replay")} Save as test</button>` : ""}
             <button data-action="export-zip" class="tb-qb-more-item" role="menuitem" title="Same offline replay, wrapped in a .zip \u2014 GitHub issues accept .zip attachments by drag-and-drop but reject .html">${_ic("fileCode")} Download .zip (attach to GitHub)</button>
-            <button data-action="export-spec" class="tb-qb-more-item" role="menuitem" title="A runnable Playwright test that replays this session and asserts the captured failure is gone \u2014 fails until the bug is fixed, passes after">${_ic("fileCode")} Download failing test (.spec.ts)</button>
+            <button data-action="export-spec" class="tb-qb-more-item" role="menuitem" title="A runnable Playwright test that replays this session, checks what you said each element should show (Check), and asserts the captured failure is gone \u2014 fails until the bug is fixed, passes after">${_ic("fileCode")} Download failing test (.spec.ts)</button>
             <button data-action="download-md" class="tb-qb-more-item" role="menuitem" title="Save a compact .md bug report \u2014 upload it to any AI agent or chat (no MCP needed)">${_ic("fileText")} Download report (.md)</button>
             <button data-action="export-ai-html" class="tb-qb-more-item" role="menuitem" title="Save a tiny text-only .html bug report \u2014 small enough to upload straight into a chat (Claude / ChatGPT), no MCP needed">${_ic("sparkles")} AI report (.html) \u2014 for chat</button>
             ${screenshots2.length ? `<button data-action="download-screenshots" class="tb-qb-more-item" role="menuitem" title="Download the screenshot${screenshots2.length === 1 ? "" : "s"} as image file${screenshots2.length === 1 ? "" : "s"} to attach next to the report">${_ic("image")} Download screenshot${screenshots2.length === 1 ? "" : "s"}</button>` : ""}
@@ -35588,7 +36209,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       if (descTa == null ? void 0 : descTa.hidden) showDescEdit();
       else showDescView();
     });
-    (_w = modal.querySelector('[data-action="discard-draft"]')) == null ? void 0 : _w.addEventListener("click", (e2) => {
+    (_x = modal.querySelector('[data-action="discard-draft"]')) == null ? void 0 : _x.addEventListener("click", (e2) => {
       var _a3, _b2;
       const titleEl = modal.querySelector("#tb-qb-title");
       const descEl = modal.querySelector("#tb-qb-desc");
@@ -35689,18 +36310,18 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       _bgHintAt = now;
       showToast("Your ticket stays open. Use \u2715 (or Esc) to close it.", root2);
     });
-    (_x = modal.querySelector('[data-action="open-home"]')) == null ? void 0 : _x.addEventListener("click", () => {
+    (_y = modal.querySelector('[data-action="open-home"]')) == null ? void 0 : _y.addEventListener("click", () => {
       try {
         window.dispatchEvent(new CustomEvent("tracebug-open-home"));
       } catch (e2) {
       }
     });
-    (_y = modal.querySelector('[data-action="theme-toggle"]')) == null ? void 0 : _y.addEventListener("click", () => {
+    (_z = modal.querySelector('[data-action="theme-toggle"]')) == null ? void 0 : _z.addEventListener("click", () => {
       _cycleTheme();
       const btn = modal.querySelector('[data-action="theme-toggle"]');
       if (btn) setInnerHTML(btn, _themeIcon());
     });
-    (_z = modal.querySelector('[data-action="set-priority"]')) == null ? void 0 : _z.addEventListener("change", (e2) => {
+    (_A = modal.querySelector('[data-action="set-priority"]')) == null ? void 0 : _A.addEventListener("change", (e2) => {
       var _a3, _b2;
       const val = e2.target.value;
       const sid = (_a3 = data.currentSession) == null ? void 0 : _a3.sessionId;
@@ -35715,8 +36336,8 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       const open = force !== void 0 ? force : helpEl.style.display === "none";
       helpEl.style.display = open ? "flex" : "none";
     };
-    (_A = modal.querySelector('[data-action="help-toggle"]')) == null ? void 0 : _A.addEventListener("click", () => toggleHelp());
-    (_B = modal.querySelector('[data-action="help-close"]')) == null ? void 0 : _B.addEventListener("click", () => toggleHelp(false));
+    (_B = modal.querySelector('[data-action="help-toggle"]')) == null ? void 0 : _B.addEventListener("click", () => toggleHelp());
+    (_C = modal.querySelector('[data-action="help-close"]')) == null ? void 0 : _C.addEventListener("click", () => toggleHelp(false));
     helpEl == null ? void 0 : helpEl.addEventListener("click", (e2) => {
       if (e2.target === helpEl) toggleHelp(false);
     });
@@ -35779,7 +36400,7 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
         hideCloseConfirm();
         return;
       }
-      const child = document.getElementById("tb-ai-popover") || document.getElementById("tb-mcp-handoff") || document.getElementById("tb-ai-config") || document.getElementById("tb-int-config") || document.getElementById("tb-share-consent");
+      const child = document.getElementById("tb-ai-popover") || document.getElementById("tb-mcp-handoff") || document.getElementById("tb-ai-config") || document.getElementById("tb-int-config") || document.getElementById("tb-share-consent") || document.getElementById("tb-qb-save-test");
       if (child) {
         child.remove();
         return;
@@ -35990,7 +36611,7 @@ ${description}` : ""}`;
         if (moreMenu.dataset.open === "true" && !moreMenu.contains(e2.target) && e2.target !== moreBtn) setMoreOpen(false);
       });
     }
-    (_C = modal.querySelector('[data-action="export-no-video"]')) == null ? void 0 : _C.addEventListener("click", async () => {
+    (_D = modal.querySelector('[data-action="export-no-video"]')) == null ? void 0 : _D.addEventListener("click", async () => {
       var _a3, _b2;
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
@@ -36019,7 +36640,7 @@ ${report.steps}` : userDesc : void 0,
         showToast("Couldn't build the export \u2014 try again", root2);
       }
     });
-    (_D = modal.querySelector('[data-action="toggle-issue-signature"]')) == null ? void 0 : _D.addEventListener("click", (e2) => {
+    (_E = modal.querySelector('[data-action="toggle-issue-signature"]')) == null ? void 0 : _E.addEventListener("click", (e2) => {
       e2.stopPropagation();
       const next = !issueSignatureEnabled();
       setIssueSignature(next);
@@ -36029,7 +36650,7 @@ ${report.steps}` : userDesc : void 0,
       if (label) label.textContent = next ? "Issue credit: on" : "Issue credit: off";
       showToast(next ? "Issue credit on" : "Issue credit off - issues carry no TraceBug line", root2);
     });
-    (_E = modal.querySelector('[data-action="toggle-export-footer"]')) == null ? void 0 : _E.addEventListener("click", (e2) => {
+    (_F = modal.querySelector('[data-action="toggle-export-footer"]')) == null ? void 0 : _F.addEventListener("click", (e2) => {
       e2.stopPropagation();
       const next = !showExportFooter();
       setShowExportFooter(next);
@@ -36039,7 +36660,7 @@ ${report.steps}` : userDesc : void 0,
       if (label) label.textContent = next ? "Export footer: on" : "Export footer: off";
       showToast(next ? "Export footer on" : "Export footer off - exports carry no TraceBug line", root2);
     });
-    (_F = modal.querySelector('[data-action="export-replay"]')) == null ? void 0 : _F.addEventListener("click", async () => {
+    (_G = modal.querySelector('[data-action="export-replay"]')) == null ? void 0 : _G.addEventListener("click", async () => {
       var _a3, _b2, _c2;
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
@@ -36092,7 +36713,87 @@ ${report.steps}` : userDesc : void 0,
         }
       }
     });
-    (_G = modal.querySelector('[data-action="export-spec"]')) == null ? void 0 : _G.addEventListener("click", () => {
+    const openSaveTest = () => {
+      var _a3;
+      if (!data.currentSession) {
+        showToast("Nothing to save yet \u2014 capture something first", root2);
+        return;
+      }
+      try {
+        const report = buildReport(data.currentSession);
+        const failure = pickPrimaryFailure(report);
+        const test = testFromSession(data.currentSession, Date.now(), failure);
+        if (!test) {
+          showToast("No clicks or typing in this capture to replay", root2);
+          return;
+        }
+        const title = getDraft().title.trim();
+        if (title) test.name = title.slice(0, 120);
+        const sessionId = data.currentSession.sessionId;
+        const lastPage = ((_a3 = [...data.currentSession.events].reverse().find((e2) => e2.page)) == null ? void 0 : _a3.page) || "";
+        openSaveTestDialog(modal, root2, test, {
+          canAddCheck: !lastPage || lastPage === window.location.pathname,
+          // Same picker as the Actions tab's + Add a check: the ticket hides
+          // while the tester picks; the check is kept on the capture too.
+          onSaved: showOpenTest,
+          addCheck: (done) => {
+            const prevModal = modal.style.display;
+            const prevOverlay = overlay.style.display;
+            modal.style.display = "none";
+            overlay.style.display = "none";
+            let ev = null;
+            const started = activateCheckPicker({
+              sink: (check) => {
+                ev = addSessionCheck(sessionId, check);
+                return !!ev;
+              },
+              onDone: () => {
+                modal.style.display = prevModal;
+                overlay.style.display = prevOverlay;
+                redrawActions();
+                done(ev);
+              }
+            });
+            if (!started) {
+              modal.style.display = prevModal;
+              overlay.style.display = prevOverlay;
+            }
+            return started;
+          }
+        });
+      } catch (err) {
+        console.warn("[TraceBug] Save as test failed:", err);
+        showToast("Couldn't build a test from this capture", root2);
+      }
+    };
+    const showOpenTest = (id) => {
+      const foot = modal.querySelector("[data-tb-test-footer]");
+      if (foot) {
+        foot.dataset.testId = id;
+        foot.title = "Open the test saved from this capture in TraceBug Home (Replay it there)";
+        setInnerHTML(foot, `${_ic("replay")} Open test in Home`);
+      }
+      const more = modal.querySelector("[data-tb-test-more]");
+      if (more) setInnerHTML(more, `${_ic("replay")} Save as a new test`);
+    };
+    modal.querySelectorAll('[data-action="save-test"]').forEach((b) => b.addEventListener("click", () => {
+      const id = b.dataset.testId;
+      if (!id) {
+        openSaveTest();
+        return;
+      }
+      try {
+        window.dispatchEvent(new CustomEvent("tracebug-open-home", { detail: "#test/" + encodeURIComponent(id) }));
+      } catch (e2) {
+      }
+    }));
+    const savedFrom = (_H = data.currentSession) == null ? void 0 : _H.sessionId;
+    if (savedFrom && usesTestStore()) {
+      void findTestFromSession(savedFrom).then((id) => {
+        if (id && modal.isConnected) showOpenTest(id);
+      });
+    }
+    (_I = modal.querySelector('[data-action="export-spec"]')) == null ? void 0 : _I.addEventListener("click", () => {
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
         return;
@@ -36158,7 +36859,7 @@ ${report.steps}` : userDesc : void 0,
         }
       }
     });
-    (_H = modal.querySelector('[data-action="export-zip"]')) == null ? void 0 : _H.addEventListener("click", async () => {
+    (_J = modal.querySelector('[data-action="export-zip"]')) == null ? void 0 : _J.addEventListener("click", async () => {
       var _a3, _b2, _c2;
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
@@ -36203,7 +36904,7 @@ ${report.steps}` : userDesc : void 0,
         }
       }
     });
-    (_I = modal.querySelector('[data-action="export-har"]')) == null ? void 0 : _I.addEventListener("click", () => {
+    (_K = modal.querySelector('[data-action="export-har"]')) == null ? void 0 : _K.addEventListener("click", () => {
       var _a3, _b2;
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
@@ -36223,7 +36924,7 @@ ${report.steps}` : userDesc : void 0,
         showToast("HAR export failed", root2);
       }
     });
-    (_J = modal.querySelector('[data-action="download-md"]')) == null ? void 0 : _J.addEventListener("click", () => {
+    (_L = modal.querySelector('[data-action="download-md"]')) == null ? void 0 : _L.addEventListener("click", () => {
       var _a3, _b2;
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
@@ -36243,7 +36944,7 @@ ${report.steps}` : userDesc : void 0,
         showToast("Report export failed", root2);
       }
     });
-    (_K = modal.querySelector('[data-action="export-ai-html"]')) == null ? void 0 : _K.addEventListener("click", () => {
+    (_M = modal.querySelector('[data-action="export-ai-html"]')) == null ? void 0 : _M.addEventListener("click", () => {
       if (!data.currentSession) {
         showToast("Nothing to export yet \u2014 capture something first", root2);
         return;
@@ -36270,7 +36971,7 @@ ${report.steps}` : userDesc : void 0,
         showToast(`\u2713 Downloading ${screenshots2.length} screenshot${screenshots2.length === 1 ? "" : "s"}`, root2);
       });
     });
-    (_L = modal.querySelector('[data-action="ai-prompt"]')) == null ? void 0 : _L.addEventListener("click", async (e2) => {
+    (_N = modal.querySelector('[data-action="ai-prompt"]')) == null ? void 0 : _N.addEventListener("click", async (e2) => {
       var _a3;
       if (!data.currentSession) {
         showToast("Nothing to share yet \u2014 capture something first", root2);
@@ -36296,7 +36997,7 @@ ${report.steps}` : userDesc : void 0,
         showToast("Couldn't build the AI prompt \u2014 try again", root2);
       }
     });
-    (_M = modal.querySelector(".tb-qb-tabstrip")) == null ? void 0 : _M.addEventListener("click", (e2) => {
+    (_O = modal.querySelector(".tb-qb-tabstrip")) == null ? void 0 : _O.addEventListener("click", (e2) => {
       var _a3, _b2, _c2;
       const btn = (_b2 = (_a3 = e2.target).closest) == null ? void 0 : _b2.call(_a3, "[data-tab]");
       if (!btn) return;
@@ -36504,7 +37205,7 @@ ${keep}` : ""));
         }
       });
     });
-    (_N = modal.querySelector('[data-action="annotate-primary"]')) == null ? void 0 : _N.addEventListener("click", () => {
+    (_P = modal.querySelector('[data-action="annotate-primary"]')) == null ? void 0 : _P.addEventListener("click", () => {
       var _a3, _b2;
       const ssId = (_b2 = (_a3 = modal.querySelector('[data-action="annotate-primary"]')) == null ? void 0 : _a3.dataset) == null ? void 0 : _b2.ssId;
       const target = screenshots2.find((s2) => s2.id === ssId) || screenshots2[0];
@@ -36535,7 +37236,7 @@ ${keep}` : ""));
         });
       });
     });
-    (_O = modal.querySelector('[data-action="add-screenshot"]')) == null ? void 0 : _O.addEventListener("click", async () => {
+    (_Q = modal.querySelector('[data-action="add-screenshot"]')) == null ? void 0 : _Q.addEventListener("click", async () => {
       const prevModal = modal.style.display;
       const prevOverlay = overlay.style.display;
       modal.style.display = "none";
@@ -36559,7 +37260,7 @@ ${keep}` : ""));
     });
     const _ifr = { win: null, origin: "" };
     let _ifrFramePending = null;
-    (_P = modal.querySelector('[data-action="grab-frame"]')) == null ? void 0 : _P.addEventListener("click", async () => {
+    (_R = modal.querySelector('[data-action="grab-frame"]')) == null ? void 0 : _R.addEventListener("click", async () => {
       if (_ifr.win) {
         const data2 = await new Promise((resolve) => {
           _ifrFramePending = resolve;
@@ -36892,7 +37593,7 @@ ${keep}` : ""));
         if (!_blockedShown && videoEl.readyState === 0) showBlockedNotice();
       }, 2500);
     }
-    (_Q = modal.querySelector('[data-action="attach-recording"]')) == null ? void 0 : _Q.addEventListener("click", () => {
+    (_S = modal.querySelector('[data-action="attach-recording"]')) == null ? void 0 : _S.addEventListener("click", () => {
       var _a3;
       const v2 = getLastVideoRecording();
       const sid = (_a3 = data.currentSession) == null ? void 0 : _a3.sessionId;
@@ -36902,7 +37603,12 @@ ${keep}` : ""));
       refreshQuickBugCapture(root2).catch(() => {
       });
     });
-    (_R = modal.querySelector('[data-action="download-unattached"]')) == null ? void 0 : _R.addEventListener("click", () => {
+    (_T = modal.querySelector('[data-action="dismiss-unattached"]')) == null ? void 0 : _T.addEventListener("click", () => {
+      var _a3, _b2;
+      _dismissedUnattached.add(((_a3 = data.currentSession) == null ? void 0 : _a3.sessionId) || "");
+      (_b2 = modal.querySelector("[data-tb-unattached]")) == null ? void 0 : _b2.remove();
+    });
+    (_U = modal.querySelector('[data-action="download-unattached"]')) == null ? void 0 : _U.addEventListener("click", () => {
       const v2 = getLastVideoRecording();
       if (v2) downloadVideoRecording(v2, _videoFilename(v2));
     });
@@ -38088,6 +38794,8 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     #${MODAL_ID} .tb-qb-grab-frame:hover { filter:brightness(1.25); transform:translateY(-1px); }
     #${MODAL_ID} .tb-qb-grab-frame svg { flex-shrink:0; }
     #${MODAL_ID} .tb-qb-video { display:block; width:100%; max-height:380px; background:#000; }
+    #${MODAL_ID} .tb-qb-unattached-x { float:right; margin:-4px -6px 0 8px; display:inline-flex; padding:4px; border:0; border-radius:6px; background:transparent; color:var(--tb-text-secondary,#9aa0aa); cursor:pointer; }
+    #${MODAL_ID} .tb-qb-unattached-x:hover { background:var(--tb-border,rgba(255,255,255,0.08)); color:var(--tb-text-primary,#e0e0e0); }
     #${MODAL_ID} .tb-qb-unattached { margin:10px 0; padding:10px 12px; border-radius:10px; border:1px solid var(--tb-border-hover,#3a3a5e); background:var(--tb-bg-secondary,rgba(255,255,255,0.04)); font-size:12.5px; line-height:1.5; }
     #${MODAL_ID} .tb-qb-unattached-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
     #${MODAL_ID} .tb-qb-img { display:block; max-width:100%; max-height:380px; width:auto; margin:0 auto; }
@@ -38473,6 +39181,23 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     #${MODAL_ID} .tb-qb-confirm-card h3 { margin:0 0 8px; font-size:16px; font-weight:600; }
     #${MODAL_ID} .tb-qb-confirm-card p { margin:0 0 16px; font-size:13px; line-height:1.5; color:var(--tb-text-secondary); }
     #${MODAL_ID} .tb-qb-confirm-actions { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+    #${MODAL_ID} .tb-qb-test-card { max-width:520px; width:100%; max-height:calc(100% - 48px); display:flex; flex-direction:column; }
+    #${MODAL_ID} .tb-qb-test-name { display:flex; flex-direction:column; gap:4px; font-size:12px; font-weight:600; color:var(--tb-text-secondary); margin-bottom:10px; }
+    #${MODAL_ID} .tb-qb-test-name input { font:inherit; font-weight:400; font-size:13px; color:var(--tb-text-primary); background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-sm); padding:7px 9px; }
+    #${MODAL_ID} .tb-qb-test-steps { margin:0 0 8px; padding:0 0 0 24px; overflow:auto; min-height:60px; max-height:320px; font-size:13px; }
+    #${MODAL_ID} .tb-qb-test-step { padding:4px 0; border-bottom:1px solid var(--tb-border-subtle); }
+    #${MODAL_ID} .tb-qb-test-step > span { display:inline-block; max-width:calc(100% - 32px); overflow-wrap:anywhere; vertical-align:middle; }
+    #${MODAL_ID} .tb-qb-test-step.is-check > span { color:var(--tb-accent,#FF5C6C); }
+    #${MODAL_ID} .tb-qb-test-rm { float:right; background:none; border:0; color:var(--tb-text-secondary); cursor:pointer; padding:2px 6px; border-radius:4px; }
+    #${MODAL_ID} .tb-qb-test-rm:hover, #${MODAL_ID} .tb-qb-test-rm:focus-visible { color:var(--tb-text-primary); background:var(--tb-bg-secondary); }
+    #${MODAL_ID} .tb-qb-test-sum { font-size:12px; color:var(--tb-text-secondary); margin-bottom:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    #${MODAL_ID} .tb-qb-test-edit { display:flex; align-items:center; gap:8px; margin-top:4px; font-size:12px; color:var(--tb-text-secondary); }
+    #${MODAL_ID} .tb-qb-test-edit input[type="text"] { flex:1; min-width:0; font:inherit; font-size:12px; color:var(--tb-text-primary); background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-sm); padding:4px 7px; }
+    #${MODAL_ID} .tb-qb-test-edit input:disabled { opacity:.6; }
+    #${MODAL_ID} .tb-qb-test-edit label { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+    #${MODAL_ID} .tb-qb-test-name input[aria-invalid="true"] { border-color:var(--tb-accent,#FF5C6C); }
+    #${MODAL_ID} .tb-qb-test-note p, #${MODAL_ID} .tb-qb-test-err { font-size:12px; margin:0 0 8px; }
+    #${MODAL_ID} .tb-qb-test-err { color:var(--tb-accent,#FF5C6C); }
     #${MODAL_ID} .tb-qb-help { position:absolute; inset:0; background:rgba(0,0,0,0.6); backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; z-index:10; padding:24px; }
     #${MODAL_ID} .tb-qb-help-card { background:var(--tb-bg-primary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); padding:24px 28px; max-width:420px; width:100%; box-shadow:var(--tb-shadow-md); }
     #${MODAL_ID} .tb-qb-help-title { font-size:14px; font-weight:600; margin-bottom:16px; color:var(--tb-text-primary); letter-spacing:-0.01em; }
@@ -38494,8 +39219,8 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
   function _ownWheelScroll(el) {
     el.addEventListener("wheel", (e2) => {
       const before = el.scrollTop;
-      const step = e2.deltaMode === 1 ? 16 : e2.deltaMode === 2 ? el.clientHeight : 1;
-      el.scrollTop = before + e2.deltaY * step;
+      const step2 = e2.deltaMode === 1 ? 16 : e2.deltaMode === 2 ? el.clientHeight : 1;
+      el.scrollTop = before + e2.deltaY * step2;
       if (el.scrollTop !== before) {
         e2.preventDefault();
         e2.stopPropagation();
@@ -38828,7 +39553,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     }
     document.addEventListener("keydown", onKey4);
   }
-  var _githubRepo, MODAL_ID, DRAFT_KEY, EXPORT_FOOTER_KEY, THEME_PREF_KEY, _isOpen, EXPORT_WARN_BYTES, GITHUB_ATTACHMENT_CAP, ATTACH_FILE_CAP, ATTACH_TOTAL_CAP, _draftCleared, _LU, CON_ICONS, _lastActiveFeedTs;
+  var _githubRepo, MODAL_ID, DRAFT_KEY, EXPORT_FOOTER_KEY, THEME_PREF_KEY, _isOpen, _dismissedUnattached, EXPORT_WARN_BYTES, GITHUB_ATTACHMENT_CAP, ATTACH_FILE_CAP, ATTACH_TOTAL_CAP, _draftCleared, _LU, CON_ICONS, _lastActiveFeedTs;
   var init_quick_bug = __esm({
     "src/ui/quick-bug.ts"() {
       "use strict";
@@ -38861,6 +39586,9 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       init_html_replay();
       init_zip_export();
       init_playwright_test();
+      init_test_steps();
+      init_test_store_client();
+      init_save_test();
       init_har_export();
       init_agent_setup();
       init_ai_prompt();
@@ -38882,6 +39610,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       EXPORT_FOOTER_KEY = "tracebug_show_export_footer";
       THEME_PREF_KEY = "tracebug_theme_pref";
       _isOpen = false;
+      _dismissedUnattached = /* @__PURE__ */ new Set();
       EXPORT_WARN_BYTES = 20 * 1024 * 1024;
       GITHUB_ATTACHMENT_CAP = "25 MB";
       ATTACH_FILE_CAP = 20 * 1024 * 1024;
@@ -38901,6 +39630,8 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
         wifi: '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>',
         signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/><path d="M22 4v16"/>',
         plug: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
+        // Save as test: a play-in-circle (Replay).
+        replay: '<circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/>',
         sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
         fileCode: '<path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/>',
         network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
@@ -40587,8 +41318,8 @@ Response: ${match.response.slice(0, 160)}` : "";
   // src/audit/run.ts
   function bound(s2, max) {
     if (s2 == null) return void 0;
-    const clean2 = sanitizeTokenShapes(redactUrlsInText(String(s2)));
-    return clean2.length > max ? clean2.slice(0, max - 1) + "\u2026" : clean2;
+    const clean3 = sanitizeTokenShapes(redactUrlsInText(String(s2)));
+    return clean3.length > max ? clean3.slice(0, max - 1) + "\u2026" : clean3;
   }
   function boundEvidence(e2) {
     var _a2;
@@ -40924,9 +41655,9 @@ Response: ${match.response.slice(0, 160)}` : "";
     const name = normName(authorName(el));
     if (!name) return false;
     const text = ((_b = (_a2 = el.innerText) != null ? _a2 : el.textContent) != null ? _b : "").trim();
-    const firstLine = normName(text.split(/\n+/).map((l2) => l2.trim()).find(Boolean) || "");
-    if (!firstLine) return true;
-    return name.includes(firstLine) || ` ${name} `.includes(` ${normName(text)} `);
+    const firstLine2 = normName(text.split(/\n+/).map((l2) => l2.trim()).find(Boolean) || "");
+    if (!firstLine2) return true;
+    return name.includes(firstLine2) || ` ${name} `.includes(` ${normName(text)} `);
   }
   function contrastFix(metrics) {
     var _a2, _b;
@@ -43924,10 +44655,10 @@ Response: ${match.response.slice(0, 160)}` : "";
   async function revealAndRerun(root2) {
     const startY = window.scrollY, startX = window.scrollX;
     setBody(`<div class="tb-au-empty" role="status"><span class="tb-au-spin" aria-hidden="true"></span>Scrolling through the page so hidden content appears\u2026</div>`);
-    const step = Math.max(200, Math.round(window.innerHeight * 0.8));
+    const step2 = Math.max(200, Math.round(window.innerHeight * 0.8));
     const max = Math.min(document.documentElement.scrollHeight, 6e4);
     const wait = (ms) => new Promise((r2) => setTimeout(r2, ms));
-    for (let y = 0; y < max; y += step) {
+    for (let y = 0; y < max; y += step2) {
       window.scrollTo(0, y);
       await wait(140);
     }
@@ -44264,6 +44995,18 @@ Response: ${match.response.slice(0, 160)}` : "";
     _onSessionStart = onStart;
     _onSessionEnd = onEnd;
   }
+  function setEventsCaptureHandlers(start, stop) {
+    _eventsCapture = { start, stop };
+  }
+  function syncTrackButton(active) {
+    _isTracking = active;
+    const btn = _trackBtn;
+    if (!btn) return;
+    setInnerHTML(btn, _trackIconSvg(active));
+    btn.classList.toggle("tb-active", active);
+    btn.style.color = active ? "var(--tb-success, #22c55e)" : "var(--tb-btn-text, #aaa)";
+    btn.title = active ? "Stop capturing & file a ticket" : "Track session (events only, no video)";
+  }
   function setNewCaptureHandler(fn) {
     _onNewCapture = fn;
   }
@@ -44390,7 +45133,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     toolbar.appendChild(trackBtn);
     try {
       const activeId = getActiveSessionId();
-      if (!_isTracking && activeId && getActiveCaptureMode() === "events" && getTrackedSessionId() === activeId) {
+      if (_isTracking || activeId && getActiveCaptureMode() === "events" && getTrackedSessionId() === activeId) {
         _isTracking = true;
         setInnerHTML(trackBtn, _trackIconSvg(true));
         trackBtn.classList.add("tb-active");
@@ -44599,6 +45342,11 @@ Response: ${match.response.slice(0, 160)}` : "";
     }
   }
   async function _toggleSessionTracking(root2, btn, showToast3) {
+    if (_isTracking && _eventsCapture) {
+      syncTrackButton(false);
+      await _eventsCapture.stop();
+      return;
+    }
     if (_isTracking) {
       _isTracking = false;
       setTrackedSessionId(null);
@@ -44620,6 +45368,10 @@ Response: ${match.response.slice(0, 160)}` : "";
     }
     if (isVideoRecording()) {
       showToast3("Recording already tracks the session \u2014 hit Stop to file its ticket", root2);
+      return;
+    }
+    if (_eventsCapture) {
+      if (await _eventsCapture.start()) syncTrackButton(true);
       return;
     }
     _isTracking = true;
@@ -45416,7 +46168,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       _panelEl.style.right = _panelOpen ? "0" : "-480px";
     }
   }
-  var TOOLBAR_ID2, SETTINGS_ID, DRAG_POS_KEY, TOOLBAR_BASE_STYLE_ID, TOOLBAR_POS_STYLE_ID, _onSessionStart, _onSessionEnd, _onNewCapture, _panelEl, _panelOpen, _toolbar, _position, _isMobile, _fabExpanded, _isTracking, _trackBtn, _ticketListLoading, _ticketStoreUnreachable, _openingHome;
+  var TOOLBAR_ID2, SETTINGS_ID, DRAG_POS_KEY, TOOLBAR_BASE_STYLE_ID, TOOLBAR_POS_STYLE_ID, _onSessionStart, _onSessionEnd, _onNewCapture, _panelEl, _panelOpen, _toolbar, _position, _isMobile, _fabExpanded, _eventsCapture, _isTracking, _trackBtn, _ticketListLoading, _ticketStoreUnreachable, _openingHome;
   var init_compact_toolbar = __esm({
     "src/compact-toolbar.ts"() {
       "use strict";
@@ -45451,6 +46203,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       _position = "right";
       _isMobile = false;
       _fabExpanded = false;
+      _eventsCapture = null;
       _isTracking = false;
       _trackBtn = null;
       _ticketListLoading = false;
@@ -47975,8 +48728,8 @@ First element: \`${exampleSnippet}\``,
     }
     const counts = {};
     for (const i2 of issues) counts[i2.severity] = (counts[i2.severity] || 0) + 1;
-    const summary = ["critical", "serious", "moderate", "minor"].filter((s2) => counts[s2]).map((s2) => `${counts[s2]} ${s2}`).join(" \xB7 ");
-    subtitle.textContent = `${issues.length} issue${issues.length === 1 ? "" : "s"} \xB7 ${summary}`;
+    const summary2 = ["critical", "serious", "moderate", "minor"].filter((s2) => counts[s2]).map((s2) => `${counts[s2]} ${s2}`).join(" \xB7 ");
+    subtitle.textContent = `${issues.length} issue${issues.length === 1 ? "" : "s"} \xB7 ${summary2}`;
     setInnerHTML(body, issues.map((issue) => _issueRowHtml(issue)).join(""));
     body.querySelectorAll("[data-tb-issue-id]").forEach((row) => {
       var _a2, _b, _c;
@@ -48994,17 +49747,17 @@ First element: \`${exampleSnippet}\``,
       let label = el.tagName.toLowerCase();
       if (el.id) label += `#${el.id}`;
       else if (typeof el.className === "string" && el.className.trim()) label += `.${el.className.trim().split(/\s+/)[0]}`;
-      let summary = "";
+      let summary2 = "";
       let hints = [];
       try {
         const ev = captureStyleEvidence(el);
-        summary = formatStyleSummary(ev);
+        summary2 = formatStyleSummary(ev);
         hints = (_a2 = ev.spacing) != null ? _a2 : [];
       } catch (e2) {
       }
       const component = captureComponentInfo(el);
       const compLine = component ? formatComponentLine(component) : "";
-      tip.textContent = [label, compLine, summary, ...hints.map((h) => `\u26A0 ${h}`)].filter(Boolean).join("\n");
+      tip.textContent = [label, compLine, summary2, ...hints.map((h) => `\u26A0 ${h}`)].filter(Boolean).join("\n");
       tip.style.display = "block";
       const tw = tip.offsetWidth;
       const th = tip.offsetHeight;
@@ -49415,6 +50168,7 @@ First element: \`${exampleSnippet}\``,
           } catch (e2) {
           }
         });
+        setEventsCaptureHandlers(() => this.startEventsCapture(), () => this.stopEventsCapture());
         this.cleanups.push(mountDashboard(this.config.toolbarPosition, this.config.shortcuts));
       } catch (err) {
         console.warn("[TraceBug] Dashboard mount failed:", err);
@@ -49900,6 +50654,10 @@ First element: \`${exampleSnippet}\``,
           },
           getCounts: () => this._captureCounts()
         });
+        try {
+          syncTrackButton(true);
+        } catch (e2) {
+        }
       }
     }
     /** Drop a capture the worker no longer recognises: clear the per-origin
@@ -49982,6 +50740,10 @@ First element: \`${exampleSnippet}\``,
         getCounts: () => this._captureCounts()
       });
       try {
+        syncTrackButton(true);
+      } catch (e2) {
+      }
+      try {
         const warning2 = eventsCaptureFidelityWarning() || framesCaptureWarning();
         if (warning2) {
           showActionToast(warning2.message, "Stop", () => {
@@ -50014,6 +50776,10 @@ First element: \`${exampleSnippet}\``,
         console.warn("[TraceBug] Failed to collect the DOM replay:", err);
       }
       hideRecordingHUD();
+      try {
+        syncTrackButton(false);
+      } catch (e2) {
+      }
       try {
         this._endActiveSession();
       } catch (e2) {

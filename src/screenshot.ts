@@ -329,11 +329,14 @@ export function lastActionEvent(events: TraceBugEvent[] | null | undefined): Tra
   return null;
 }
 
-function buildEventLabel(event: TraceBugEvent): string {
+export function buildEventLabel(event: TraceBugEvent): string {
   switch (event.type) {
     case "click": {
       const el = event.data.element;
-      const target = el?.text?.trim() || el?.id || el?.ariaLabel || el?.tag || "element";
+      // First line only, as the repro step names it (repro-generator
+      // describeElement): a card's text ran on into the episode title.
+      const text = (el?.text || "").trim().split("\n")[0].trim();
+      const target = text || el?.id || el?.ariaLabel || el?.tag || "element";
       return `click_${target}`;
     }
     case "input": {

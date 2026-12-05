@@ -203,6 +203,28 @@ async function run(name) {
     check("no page errors", errors.length === 0, errors.join(" | "));
   } catch (e) {
     check("flow completes", false, String(e.message || e).split("\n")[0]);
+  }
+
+  // ── 4. The toolbar's track button runs the same events capture ─────────
+  // It used to arm a bare session with no recording bar, so there was no way
+  // to take a screenshot, draw or add a check while tracking from the toolbar.
+  const tp = await browser.newPage({ viewport: { width: 1100, height: 700 } });
+  try {
+    await tp.goto(`${ORIGIN}/cart`, { waitUntil: "load" });
+    await tp.waitForSelector("#tracebug-toolbar-track-btn", { timeout: 10000 });
+    await tp.click("#tracebug-toolbar-track-btn");
+    const barUp = await tp.waitForSelector(`${HUD} [data-tb-hud="shot"]`, { timeout: 8000 }).then(() => true, () => false);
+    check("toolbar track opens the recording bar", barUp);
+    check("the bar has Screenshot and Check", barUp && await tp.isVisible(`${HUD} [data-tb-hud="check"]`));
+    check("track button shows it is capturing",
+      (await tp.getAttribute("#tracebug-toolbar-track-btn", "class"))?.includes("tb-active"));
+    await tp.click("#add");
+    await tp.click(`${HUD} [data-tb-hud="stop"]`);
+    check("the bar's Stop files the ticket", await tp.waitForSelector(MODAL, { timeout: 8000 }).then(() => true, () => false));
+    check("track button is idle again",
+      !(await tp.getAttribute("#tracebug-toolbar-track-btn", "class"))?.includes("tb-active"));
+  } catch (e) {
+    check("toolbar track flow completes", false, String(e.message || e).split("\n")[0]);
   } finally {
     await browser.close();
   }

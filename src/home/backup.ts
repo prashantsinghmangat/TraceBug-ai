@@ -20,7 +20,10 @@ export interface BackupTicket {
   issue?: { url: string; ref?: string };
   video?: BackupVideo;
 }
-export interface BackupFile { format: string; version: number; exportedAt: number; tickets: BackupTicket[] }
+/** A saved test as the test store keeps it (ADR 013). Its past runs aren't backed up. */
+export type BackupTest = Record<string, unknown> & { id: string; origin: string; startUrl: string; steps: unknown[] };
+/** `tests` arrived after version 1 shipped; it is optional, and older TraceBug ignores it. */
+export interface BackupFile { format: string; version: number; exportedAt: number; tickets: BackupTicket[]; tests?: BackupTest[] }
 
 export function backupFilename(now: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
@@ -36,14 +39,15 @@ function isOrigin(o: unknown): o is string {
  * Check a parsed file. Returns the tickets that look right and how many were
  * left out; an error when it isn't a TraceBug backup at all.
  */
-export function readBackup(parsed: unknown): { ok: true; tickets: BackupTicket[]; skipped: number } | { ok: false; error: string } {
+export function readBackup(parsed: unknown): { ok: true; tickets: BackupTicket[]; tests: BackupTest[]; skipped: number } | { ok: false; error: string } {
   const f = parsed as Partial<BackupFile> | null;
   if (!f || typeof f !== "object" || f.format !== BACKUP_FORMAT) return { ok: false, error: "This isn't a TraceBug backup file." };
   if (typeof f.version !== "number" || f.version > BACKUP_VERSION) return { ok: false, error: "This backup was made by a newer TraceBug. Update the extension first." };
-  if (!Array.isArray(f.tickets)) return { ok: false, error: "The backup has no tickets." };
+  const hasTests = Array.isArray(f.tests) && f.tests.length > 0;
+  if (!Array.isArray(f.tickets) && !hasTests) return { ok: false, error: "The backup has no tickets or tests." };
   const tickets: BackupTicket[] = [];
   let skipped = 0;
-  for (const t of f.tickets) {
+  for (const t of f.tickets || []) {
     const ok = t && typeof t === "object" && isOrigin(t.origin) && t.ticket && typeof t.ticket === "object"
       && typeof t.ticket.sessionId === "string" && t.ticket.sessionId.length > 0 && t.ticket.sessionId.length <= 128;
     if (!ok) { skipped++; continue; }
@@ -53,7 +57,14 @@ export function readBackup(parsed: unknown): { ok: true; tickets: BackupTicket[]
       : undefined;
     tickets.push({ origin: t.origin, ticket: t.ticket, status: typeof t.status === "string" ? t.status : undefined, issue: t.issue, video });
   }
-  return { ok: true, tickets, skipped };
+  // Tests: the shape only; the test store checks every field again on save.
+  const tests: BackupTest[] = [];
+  for (const t of (Array.isArray(f.tests) ? f.tests : []) as Partial<BackupTest>[]) {
+    const ok = t && typeof t === "object" && typeof t.id === "string" && t.id.length > 0 && t.id.length <= 128
+      && isOrigin(t.origin) && typeof t.startUrl === "string" && Array.isArray(t.steps) && t.steps.length > 0;
+    if (ok) tests.push(t as BackupTest); else skipped++;
+  }
+  return { ok: true, tickets, tests, skipped };
 }
 
 /** Base64 pieces for the worker (whole base64: a multiple of 4 characters). */
@@ -64,13 +75,21 @@ export function base64Pieces(b64: string, pieceChars = 8 * 1024 * 1024): string[
   return out.length ? out : [""];
 }
 
-export interface RestoreCounts { restored: number; withVideo: number; kept: number; failed: number; skipped: number }
+export interface RestoreCounts {
+  restored: number; withVideo: number; kept: number; failed: number; skipped: number;
+  /** Saved tests: restored, already here (kept as they are), and refused by the store. */
+  tests?: { restored: number; kept: number; failed: number };
+}
 
 export function restoreSummary(c: RestoreCounts): string {
   const parts: string[] = [];
   parts.push(`Restored ${c.restored} ticket${c.restored === 1 ? "" : "s"}${c.withVideo ? ` (${c.withVideo} with video)` : ""}`);
   if (c.kept) parts.push(`${c.kept} already here (kept as they are)`);
   if (c.failed) parts.push(`${c.failed} couldn't be restored`);
+  const t = c.tests;
+  if (t && (t.restored || t.kept || t.failed)) {
+    parts.push(`${t.restored} test${t.restored === 1 ? "" : "s"} restored${t.kept ? `, ${t.kept} already here` : ""}${t.failed ? `, ${t.failed} couldn't be restored` : ""}`);
+  }
   if (c.skipped) parts.push(`${c.skipped} unreadable, left out`);
   return parts.join(" · ");
 }

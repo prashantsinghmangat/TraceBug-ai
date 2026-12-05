@@ -6,10 +6,43 @@ All notable changes to TraceBug are documented here.
 
 ## [2.0.0] - 2026-12-01
 
-**Home: your bugs in one place, never uploaded.** The extension gets a home page with every ticket saved in this browser, from every site, each one opening into Console, Network, Actions and an Agent tab that hands it to Claude Code, Cursor, VS Code, Codex or Windsurf. Saved tickets move out of the website's storage into TraceBug's own. Site Audits, connections, usage, an optional account and a getting-started list live there too. Inspect also learns React: it names the component and the file and line behind an element. No account is needed for any of it, and nothing leaves your browser unless you send it.
+**Home: your bugs in one place, never uploaded.** The extension gets a home page with every ticket saved in this browser, from every site, each one opening into Console, Network, Actions and an Agent tab that hands it to Claude Code, Cursor, VS Code, Codex or Windsurf. Saved tickets move out of the website's storage into TraceBug's own. Site Audits, connections, usage, an optional account and a getting-started list live there too. Captures can become **saved tests** that **Replay** in Chrome and Edge after a fix: a pass proves the bug is gone, and a failure goes straight to your AI agent. Inspect also learns React: it names the component and the file and line behind an element. No account is needed for any of it, and nothing leaves your browser unless you send it.
 
 ### Added
 
+- **Saved tests.** Turn a capture into a test you can run again. **Save as test** on the ticket, or on a saved
+  capture in Home, keeps its clicks, typing, choices and checks; **Record a test** in Home → Tests records a new
+  flow. You review the steps first: drop one, change a typed value or the start page, or add a check. Passwords and
+  other hidden fields are never stored: they are asked at each run. Tests live in Home → **Tests**, never uploaded.
+  There you rename a test, edit or remove steps, **+ Add a step** (a click, typing, a check, a page), or export it
+  as a Playwright test. Once a ticket is saved as a test, its button reads **Open test in Home**.
+  Steps find their element again more often: ids a chart library or framework makes up on each load are left out
+  (older tests with one still work), a step whose position on the page moved still finds it when only one element
+  fits, chart parts are named after their label, a click lands on the spot you clicked, and the start page keeps
+  the page's query (`?wcmmode=disabled`). The test also remembers the error the capture caught, so it stays red
+  while that error happens. Home's backup now includes saved tests, and Restore brings them back.
+- **Replay a saved test (Chrome and Edge).** Press **Replay** on a test in Home. TraceBug opens the start page in a
+  new tab and does each step for real: it clicks, types and picks, then checks what you said the page should show.
+  You see each step as it runs, and you can Stop. A stopped run says why: you pressed Stop, Chrome's debugging bar
+  was cancelled, or the replay tab was closed or taken over by another debugger. Replay keeps working when another
+  extension adds its own frame to the page (Chrome otherwise takes the debugger away): it removes those frames in
+  the replay tab and re-attaches. The result is **Passed** (**Passed (no checks)** when the test checks nothing
+  on the page, so a run that only clicked through isn't mistaken for proof), or **Failed at step N** with what was
+  expected and what the page showed, the console errors and failed requests seen during the run, and a screenshot.
+  Steps are ticked up to the one that failed. Run it as often as you like; the last 20 runs are kept. Replay asks
+  for "asked at each run" values before the first run and keeps them only in that tab, or until the browser closes
+  if you tick Remember. It warns before a test that
+  pays, deletes or sends. Replay needs one new permission in Chrome and Edge, `debugger`: Chrome
+  shows it when you install or update (Chrome doesn't let extensions ask for it later), and TraceBug uses it only
+  while a replay you started runs, on the tab that replay opens. While a replay runs, Chrome shows "TraceBug started debugging this browser"; Cancel on that
+  bar stops it. Firefox has no such API: there Home offers the Playwright export instead.
+- **Send a failed run to AI.** A failed run in Home (not a stopped one) has **Send to AI** (Claude Code, the Claude app, claude.ai,
+  ChatGPT, or Copy prompt for Cursor and others) and **Export run (.html)**. The prompt names the step that failed,
+  what was expected and what the page showed, every step with ✓/✗, and the errors seen during the run, and asks the
+  agent to fix the app, never the check. Claude Code gets the run as a file in Downloads: the MCP server lists it as
+  `kind: "test-run"`, and `get_bug_report` starts with the failing step (screenshot, console errors, failed requests
+  and the Playwright test work as for a bug report). Values asked at run are never in it. After the fix, press
+  Replay: a pass confirms it.
 - **Screenshots are tied to the step they show.** A screenshot from the recording bar (or the toolbar while
   tracking) is named after your last action, such as `02_click_Pay.png`, and the repro steps in the ticket, the
   export, GitHub and Jira issues and the AI prompt end that step with "→ screenshot 02_click_Pay.png". An
@@ -116,6 +149,15 @@ All notable changes to TraceBug are documented here.
   by side. The footer is a row of icons, which also fixes the popup's right edge being cut off (seven text links
   were wider than the popup). The theme button moved to Settings, and the tip box shows only when TraceBug is
   loaded on the tab or no shortcut is set; the shortcut tip is now on the Screenshot button's tooltip.
+- **The toolbar's Track button is the same capture as Events only.** It opens the floating recording bar
+  (screenshot, draw, blur, Check), records the DOM replay, and its Stop files the ticket. Before, it tracked
+  events with no bar, so you could not take a screenshot or add a check while tracking.
+- **Clearer reports when a request is blocked.** A request that never completed (status 0) is no longer called
+  the root cause with high confidence; the hint says it is usually an ad blocker, being offline or CORS. Analytics
+  calls a site sends through its own domain (Statsig's `/v1/rgstr`) count as noise. The same failed request
+  repeated is one step and one network line with a count (×18), and page names leave out IDs ("C page", not
+  "C 6b1107e7-… page"). Screenshot names use an element's first line, as its step does, and a request with no
+  recorded method reads "(method unknown)".
 
 ### Changed (Site Audit and AI agents)
 

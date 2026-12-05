@@ -50,7 +50,7 @@ import {
 } from "./storage";
 import { captureStorageSnapshot, setCookieValueCapture } from "./storage-capture";
 import { generateReproSteps } from "./repro-generator";
-import { mountDashboard, setRecordingState, updateRecordingState, setSessionLifecycleHandlers, setNewCaptureHandler } from "./dashboard";
+import { mountDashboard, setRecordingState, updateRecordingState, setSessionLifecycleHandlers, setNewCaptureHandler, setEventsCaptureHandlers, syncTrackButton } from "./dashboard";
 import {
   collectClicks,
   collectInputs,
@@ -553,6 +553,8 @@ class TraceBugSDK {
       // Each screenshot/region capture starts a fresh session so every toolbar
       // click produces an independent ticket, not an accumulation.
       setNewCaptureHandler(() => { try { this._startActiveSession(); } catch {} });
+      // The toolbar's track button runs the same events capture as the popup.
+      setEventsCaptureHandlers(() => this.startEventsCapture(), () => this.stopEventsCapture());
       this.cleanups.push(mountDashboard(this.config!.toolbarPosition, this.config!.shortcuts));
     } catch (err) {
       console.warn('[TraceBug] Dashboard mount failed:', err);
@@ -1228,6 +1230,7 @@ class TraceBugSDK {
         onStop: () => { this.stopEventsCapture().catch(() => {}); },
         getCounts: () => this._captureCounts(),
       });
+      try { syncTrackButton(true); } catch {}
     }
   }
 
@@ -1301,6 +1304,7 @@ class TraceBugSDK {
       onStop: () => { this.stopEventsCapture().catch(() => {}); },
       getCounts: () => this._captureCounts(),
     });
+    try { syncTrackButton(true); } catch {}
     // Say what this capture cannot show, NOW, while the user can still do
     // something about it — see src/replay-fidelity.ts. Two gaps qualify:
     // canvas content (not recorded, by choice) and anything inside an embedded
@@ -1342,6 +1346,7 @@ class TraceBugSDK {
       console.warn("[TraceBug] Failed to collect the DOM replay:", err);
     }
     hideRecordingHUD();
+    try { syncTrackButton(false); } catch {}
     try { this._endActiveSession(); } catch {}
     if (!this.config?.enableDashboard) return;
     const root = document.getElementById("tracebug-root");

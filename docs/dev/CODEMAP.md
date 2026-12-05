@@ -222,6 +222,26 @@ the same step.
   `adoptStoredSession` (`inStore` working copies); migration of page-saved tickets `src/ticket-migration.ts`
   `migrateSavedTicketsToStore` (run on toolbar mount). Tests `tests/ticket-store.test.ts`, `ticket-store-client.test.ts`, `ticket-migration.test.ts`;
   real extension `e2e/ext-ticket-store.e2e.mjs` (gate `e2e:tickets`; swaps worker `handleTicketMessage` to fake failures).
+- **Saved tests** (ADR 013, 2.0.0): extension IndexedDB `tracebug-tests` (separate from tickets): stores
+  `tests` (index `origin`) + `test_runs` (index `testId`, newest 20 per test). `tracebug-extension/test-store.js`
+  (`TBTestStore`: `createTestStore` core + `idbBackend`/`memoryBackend`, `cleanTest` validation). Worker
+  `handleTestMessage` (`tb:tests:save|list` from a page, own site via `ticketCaller`; Home adds `get|delete|runs` and
+  edits an existing test under its stored site, or creates one with `create: true` from a capture's **Save as test**,
+  `saveAsTestButton` in `src/home/tests.ts`); relay type in content-script `TICKET_RPC_TYPES`. Session → steps:
+  `src/test-steps.ts` (`stepsFromEvents`, `testFromSession`, `stepLabel`, `editStepValue`/`removeStep`, self-contained
+  `resolveTarget` for Replay's `Runtime.evaluate`, `destructiveStep`, `manualStep`/`insertStep` for Home's + Add a step).
+  Made-up ids/classes left out of selectors: `src/stable-id.ts` (`looksGeneratedId`/`looksGeneratedClass`; `src/locator.ts`
+  has an inlined copy plus the stale-id and shifted-`nth-of-type` fallbacks). Ticket button `save-test` (footer + More ▾) in `quick-bug.ts` →
+  `src/ui/save-test.ts` review → `src/test-store-client.ts`. Home `src/home/tests.ts` (`#tests`, `#test/<id>`; routes in
+  `model.ts`). Export `playwrightFromTest` / `savedTestFilename` in `exporters/playwright-test.ts`. Tests
+  `tests/test-store.test.ts`, `test-steps.test.ts`, `saved-test-spec.test.ts`; e2e `e2e/ext-saved-tests.e2e.mjs` (gate `e2e:saved-tests`).
+  **Replay:** engine `src/replay/engine.ts` (`runTest(test, cdp, opts)`; waits, settle, failure re-check) + in-page
+  functions `src/replay/page-fns.ts` (sent as source with `resolveTarget` from `src/locator.ts`), bundled by tsup to
+  `tracebug-extension/tracebug-replay.js` (`TraceBugReplay`, Chrome only). Worker `handleReplayMessage` / `startReplay` /
+  `runReplay` in `background.js` (`tb:replay:start|stop|status`; broadcasts `tb:replay:progress|done`). Home
+  `src/home/replay-ui.ts` (asked values: memory + opt-in `chrome.storage.session` `tb_replay_values`, `askedSig`; failed run: `runActions` → Send to AI / Export run via `src/exporters/test-run-export.ts`;
+  MCP reads it as `kind: "test-run"`, `testRunGuide` in `cli/mcp-server.ts`). `debugger` is a required permission in the Chrome build (`chromeManifest()` adds it, `manifest.json` lists it; Chrome refuses it as optional); Firefox never declares it.
+  Tests `tests/replay-engine.test.ts`; e2e `e2e/ext-replay.e2e.mjs` (gate `e2e:replay`; harness copy makes `debugger` required).
 - **Home page** (ADR 011, v2.0): `tracebug-extension/home.html` + generated `tracebug-home.js` (tsup entry `src/home/index.ts`;
   never edit the built file). `src/home/model.ts` (filters/search/sort/routes, pure), `src/home/app.ts` (render, `tb:tickets:*`
   from an extension page = every site; `#capture/<id>` detail; export via `buildReport` + `exportSessionAsHtml`). Ways in:

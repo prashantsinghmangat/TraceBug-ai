@@ -13,7 +13,10 @@
 // ahead of background.js in manifest background.scripts instead — hence the
 // guard. Either way the globals exist before the first message arrives.
 if (typeof importScripts === "function" && typeof TraceBugProviderBridge === "undefined") {
-  try { importScripts("tracebug-provider-api.js", "provider-bridge.js", "page-support.js", "diagnostics.js", "ticket-store.js"); } catch (e) {
+  try { importScripts("tracebug-provider-api.js", "provider-bridge.js", "page-support.js", "diagnostics.js", "ticket-store.js", "test-store.js");
+    // Replay (ADR 013): Chrome / Edge only. Firefox has no debugger API and
+    // no importScripts in its event page, so it never reaches this line.
+    importScripts("tracebug-replay.js"); } catch (e) {
     console.error("[TraceBug] failed to load provider scripts", e);
   }
 }
@@ -1265,9 +1268,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // script, which can't open extension pages itself. A new tab each time: the
   // worker has no "tabs" permission to find an open one, and won't ask for it.
   if (message.type === "TB_OPEN_HOME") {
-    // After Save, the page names the ticket. Only "#capture/<encoded id>"
-    // passes (encodeURIComponent's alphabet); anything else opens the list.
-    const hash = typeof message.hash === "string" && /^#capture\/[A-Za-z0-9%._~!*'()-]{1,400}$/.test(message.hash) ? message.hash : "";
+    // After Save, the page names the ticket ("#capture/<encoded id>") or the
+    // saved test ("#test/<encoded id>"), in encodeURIComponent's alphabet;
+    // anything else opens the list.
+    const hash = typeof message.hash === "string" && /^#(capture|test)\/[A-Za-z0-9%._~!*'()-]{1,400}$/.test(message.hash) ? message.hash : "";
     try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html") + hash }); } catch {}
     sendResponse({ ok: true });
     return true;
@@ -1456,6 +1460,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     handleTicketMessage(message, sender)
       .then((res) => sendResponse(res))
       .catch(() => sendResponse({ ok: false, code: "failed", error: "The ticket store is unavailable." }));
+    return true;
+  }
+
+  // ADR 013: saved tests, same scoping as tickets.
+  if (typeof message.type === "string" && message.type.indexOf("tb:tests:") === 0) {
+    handleTestMessage(message, sender)
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false, code: "failed", error: "The test store is unavailable." }));
+    return true;
+  }
+
+  // ADR 013: Replay a saved test. Home only.
+  if (typeof message.type === "string" && message.type.indexOf("tb:replay:") === 0) {
+    handleReplayMessage(message, sender)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, code: "failed", error: (err && err.message) || "Replay failed to start." }));
     return true;
   }
 
@@ -3662,6 +3682,322 @@ async function handleTicketMessage(message, sender) {
     }
   }
   return { ok: false, code: "rejected", error: "Unsupported request type." };
+}
+
+// ── Saved tests (ADR 013) ───────────────────────────────────────────────────
+// Same callers as tickets (ticketCaller): a page saves and lists its own
+// site's tests; Home lists, reads, edits and deletes any site's. An edit from
+// Home is saved under the test's stored site, never one the message names for
+// an existing test (test-store.js refuses an id that belongs to another site).
+const TEST_PAGE_VERBS = ["tb:tests:save", "tb:tests:list"];
+const TEST_EXT_VERBS = ["tb:tests:list", "tb:tests:get", "tb:tests:save", "tb:tests:delete", "tb:tests:runs", "tb:tests:record"];
+let _testStore = null;
+
+function testStore() {
+  if (_testStore) return _testStore;
+  const s = typeof TBTestStore !== "undefined" ? TBTestStore : null;
+  if (!s) return null;
+  _testStore = s.createTestStore(s.idbBackend());
+  return _testStore;
+}
+
+async function handleTestMessage(message, sender) {
+  const store = testStore();
+  if (!store) return { ok: false, code: "unavailable", error: "The test store is unavailable." };
+  const caller = ticketCaller(sender);
+  if (!caller) return { ok: false, code: "rejected", error: "Rejected." };
+  const verbs = caller.ext ? TEST_EXT_VERBS : TEST_PAGE_VERBS;
+  if (verbs.indexOf(message.type) === -1) return { ok: false, code: "rejected", error: "Unsupported request type." };
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  let scope = caller.ext ? null : caller.origin;
+  if (caller.ext && typeof data.origin === "string" && data.origin) {
+    if (!TBTestStore.isOrigin(data.origin)) return { ok: false, code: "bad_origin", error: "Not allowed." };
+    scope = data.origin;
+  }
+  switch (message.type) {
+    case "tb:tests:list": return store.listTests(scope);
+    case "tb:tests:get": return store.getTest(data.id, scope);
+    case "tb:tests:delete": return store.removeTest(data.id, scope);
+    case "tb:tests:runs": return store.listRuns(data.id, scope);
+    case "tb:tests:record": return startTestRecording(data.url);
+    case "tb:tests:save": {
+      if (!caller.ext) return store.saveTest(caller.origin, data.test);
+      // Home edits an existing test only, under its stored site.
+      const id = data.test && typeof data.test.id === "string" ? data.test.id : "";
+      const cur = await store.getTest(id, null);
+      // Save as test on a capture in Home: a new test, asked for by name (create), never over an existing one.
+      if (data.create === true) {
+        if (cur.ok) return { ok: false, code: "conflict", error: "That test already exists." };
+        const origin = data.test && typeof data.test.origin === "string" ? data.test.origin : "";
+        if (!TBTestStore.isOrigin(origin)) return { ok: false, code: "bad_origin", error: "Not allowed." };
+        return store.saveTest(origin, data.test);
+      }
+      if (!cur.ok) return cur;
+      return store.saveTest(cur.test.origin, data.test);
+    }
+  }
+  return { ok: false, code: "rejected", error: "Unsupported request type." };
+}
+
+// ── Record a test from Home (ADR 013) ───────────────────────────────────────
+// Home's "Record a test": open the start page in a new tab and start an
+// events-only capture there, as the popup's Capture Bug does. Home has no
+// activeTab grant on that tab, so it first asks for access to that one site
+// (from the click); without it, Home tells the tester to start the capture
+// from the toolbar icon instead. The tester stops the capture and chooses
+// Save as test in the ticket as usual.
+const RECORD_LOAD_MS = 30000;
+
+function waitTabComplete(tabId, ms) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { chrome.tabs.onUpdated.removeListener(onUpd); } catch {}
+      resolve(ok);
+    };
+    const onUpd = (id, info) => { if (id === tabId && info.status === "complete") finish(true); };
+    const timer = setTimeout(() => finish(false), ms);
+    chrome.tabs.onUpdated.addListener(onUpd);
+    chrome.tabs.get(tabId).then((t) => { if (t && t.status === "complete" && t.url && t.url !== "about:blank") finish(true); }).catch(() => finish(false));
+  });
+}
+
+async function startTestRecording(rawUrl) {
+  let u;
+  try { u = new URL(String(rawUrl || "")); } catch { return { ok: false, code: "bad_url", error: "Enter the full address of the page, starting with https://." }; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return { ok: false, code: "bad_url", error: "Recording works on http(s) pages only." };
+  let access = false;
+  try { access = await chrome.permissions.contains({ origins: [u.origin + "/*"] }); } catch {}
+  const tab = await chrome.tabs.create({ url: u.href, active: true });
+  if (!access) return { ok: true, started: false, tabId: tab.id };
+  const loaded = await waitTabComplete(tab.id, RECORD_LOAD_MS);
+  if (!loaded) return { ok: true, started: false, tabId: tab.id };
+  try {
+    await handleComboAction({ type: "TB_START_RECORDING", tabId: tab.id, video: false }, null);
+    return { ok: true, started: true, tabId: tab.id };
+  } catch (e) {
+    return { ok: true, started: false, tabId: tab.id, error: String((e && e.message) || e).slice(0, 200) };
+  }
+}
+
+// ── Replay a saved test (ADR 013) ───────────────────────────────────────────
+// Home asks; the worker opens the test's start page in a new tab, attaches the
+// debugger (required in the Chrome build; Chrome refuses it as optional), runs the
+// steps with the engine in tracebug-replay.js, keeps the run (newest 20 per
+// test) and detaches. One replay at a time. Values asked at run live only in
+// this function's memory for the run: never stored, never in a progress
+// message. Chrome's "started debugging this browser" bar shows meanwhile; its
+// Cancel detaches, which stops the run.
+const REPLAY_MAX_SHOT_CHARS = 2 * 1024 * 1024;
+let _replay = null;
+
+// The debugger API exists only in the Chrome / Edge build. Every use goes through this one accessor, behind
+// replayAvailable(): Firefox (no such API) never reaches a call.
+function debuggerApi() {
+  return typeof chrome !== "undefined" && chrome.debugger ? chrome.debugger : null;
+}
+
+function replayAvailable() {
+  const d = debuggerApi();
+  return !!d && typeof d.attach === "function" && typeof TraceBugReplay !== "undefined";
+}
+
+function replayState() {
+  if (!_replay) return null;
+  return { testId: _replay.testId, index: _replay.index, total: _replay.total, label: _replay.label, startedAt: _replay.startedAt };
+}
+
+function broadcastReplay(type, extra) {
+  try {
+    const p = chrome.runtime.sendMessage(Object.assign({ type }, extra));
+    if (p && typeof p.catch === "function") p.catch(() => {});
+  } catch {}
+}
+
+async function handleReplayMessage(message, sender) {
+  const caller = ticketCaller(sender);
+  if (!caller || !caller.ext) return { ok: false, code: "rejected", error: "Rejected." };
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  switch (message.type) {
+    case "tb:replay:status": return { ok: true, available: replayAvailable(), running: replayState() };
+    case "tb:replay:stop":
+      if (_replay && (!data.id || data.id === _replay.testId)) { _replay.stop = true; if (!_replay.why) _replay.why = "user"; }
+      return { ok: true };
+    case "tb:replay:start": return startReplay(data, sender);
+  }
+  return { ok: false, code: "rejected", error: "Unsupported request type." };
+}
+
+async function startReplay(data, sender) {
+  if (!replayAvailable()) return { ok: false, code: "no_permission", error: "Replay isn't available in this browser." };
+  if (_replay) return { ok: false, code: "busy", error: "A replay is already running." };
+  const store = testStore();
+  if (!store) return { ok: false, code: "unavailable", error: "The test store is unavailable." };
+  const got = await store.getTest(typeof data.id === "string" ? data.id : "", null);
+  if (!got.ok) return got;
+  const test = got.test;
+  if (!/^https?:\/\//.test(test.startUrl)) return { ok: false, code: "bad_test", error: "Replay opens http(s) pages only." };
+  // Only the asked-at-run steps take a value, and only a string.
+  const values = {};
+  const given = data.values && typeof data.values === "object" ? data.values : {};
+  test.steps.forEach((s, i) => {
+    if (s.askAtRun && typeof given[i] === "string") values[i] = given[i].slice(0, 2000);
+  });
+  const missing = test.steps.findIndex((s, i) => s.askAtRun && values[i] === undefined);
+  if (missing !== -1) return { ok: false, code: "missing_value", error: `Step ${missing + 1} needs a value.` };
+
+  // Claim the slot before the first await that could interleave a second start.
+  _replay = { testId: test.id, index: -1, total: test.steps.length, label: "Opening the start page", startedAt: Date.now(), stop: false, tabId: null };
+  let tab;
+  try {
+    tab = await chrome.tabs.create({ url: "about:blank", active: true });
+    _replay.tabId = tab.id;
+    await debuggerApi().attach({ tabId: tab.id }, "1.3");
+  } catch (e) {
+    _replay = null;
+    if (tab && tab.id) { try { await chrome.tabs.remove(tab.id); } catch {} }
+    return { ok: false, code: "attach_failed", error: "Replay couldn't control the new tab. Close DevTools on it if it is open, then try again." };
+  }
+  const homeTabId = sender && sender.tab ? sender.tab.id : null;
+  runReplay(test, tab.id, values, homeTabId);
+  return { ok: true, running: replayState() };
+}
+
+function replayStopMessage(why) {
+  switch (why) {
+    case "user": return "You pressed Stop.";
+    case "cancel": return "Chrome's debugging bar was cancelled (Cancel on “TraceBug started debugging this browser”).";
+    case "closed": return "The replay tab was closed.";
+    case "extension-frame": return "Another extension kept putting its own frame into the page, and Chrome won't let TraceBug control a tab that shows another extension's frame. Turn that extension off for this site (or replay in a profile without it), then press Replay again.";
+    case "taken": return "Another tool (DevTools or an extension) took over the replay tab's debugger.";
+  }
+  return "Stopped before the end.";
+}
+
+// Chrome takes the debugger away when a tab shows another extension's frame (Jam, ad blockers and password
+// managers inject them): onDetach "target_closed", and attaching again fails with "Cannot access a
+// chrome-extension:// URL of different extension" until the frame is gone. The engine's page guard removes
+// such frames, so the worker re-attaches, sets the session up again and carries on; a command that failed in
+// the gap is retried once.
+const REPLAY_REATTACH_MAX = 6;
+const REPLAY_REATTACH_TRIES = 8;
+
+async function runReplay(test, tabId, values, homeTabId) {
+  const target = { tabId };
+  const listeners = new Set();
+  const ownOrigin = chrome.runtime.getURL("").replace(/\/$/, "");
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  let detached = false;
+  let reattaching = null;
+  let reattaches = 0;
+  let lastAttachError = "";
+  const dbg = debuggerApi();
+  const emit = (method, params) => listeners.forEach((l) => { try { l(method, params); } catch {} });
+  const onEvent = (src, method, params) => {
+    if (src.tabId !== tabId) return;
+    emit(method, params);
+  };
+  const giveUp = (why) => {
+    detached = true;
+    if (_replay) { _replay.stop = true; if (!_replay.why) _replay.why = why; }
+  };
+  const setUp = async () => {
+    for (const m of ["Page.enable", "Runtime.enable", "Network.enable"]) await dbg.sendCommand(target, m, {});
+    const guard = TraceBugReplay.otherExtensionFrameGuard(ownOrigin);
+    await dbg.sendCommand(target, "Page.addScriptToEvaluateOnNewDocument", { source: guard });
+    await dbg.sendCommand(target, "Runtime.evaluate", { expression: guard });
+    // The load may have finished while detached: tell the engine so it doesn't wait for an event it missed.
+    const rs = await dbg.sendCommand(target, "Runtime.evaluate", { expression: "document.readyState", returnByValue: true });
+    if (rs && rs.result && rs.result.value === "complete") emit("Page.loadEventFired", {});
+  };
+  const reattach = async () => {
+    for (let i = 0; i < REPLAY_REATTACH_TRIES; i++) {
+      if (!_replay || _replay.stop) return false;
+      try { await chrome.tabs.get(tabId); } catch { giveUp("closed"); return false; }
+      try { await dbg.attach(target, "1.3"); await setUp(); return true; } catch (e) {
+        lastAttachError = String((e && e.message) || e);
+        await pause(250);
+      }
+    }
+    giveUp(/chrome-extension:\/\//.test(lastAttachError) ? "extension-frame" : "taken");
+    return false;
+  };
+  const onDetach = (src, reason) => {
+    if (src.tabId !== tabId) return;
+    if (reason === "canceled_by_user") { giveUp("cancel"); return; }
+    if (reattaching) return;
+    if (++reattaches > REPLAY_REATTACH_MAX) { giveUp("extension-frame"); return; }
+    reattaching = reattach().finally(() => { reattaching = null; });
+  };
+  dbg.onEvent.addListener(onEvent);
+  dbg.onDetach.addListener(onDetach);
+  const cdp = {
+    send: async (method, params) => {
+      for (let k = 0; ; k++) {
+        if (reattaching && !(await reattaching)) throw new Error("The debugger was detached.");
+        try { return await dbg.sendCommand(target, method, params || {}); } catch (e) {
+          const msg = String((e && e.message) || e);
+          // Attached, but Chrome refuses the tab while another extension's frame is in it.
+          if (/chrome-extension:\/\//.test(msg)) {
+            lastAttachError = msg;
+            if (k < 3) { await pause(300); continue; }
+            giveUp("extension-frame");
+            throw e;
+          }
+          await pause(80);
+          if (!detached && (reattaching || (k < 2 && reattaches))) continue;
+          throw e;
+        }
+      }
+    },
+    onEvent: (cb) => { listeners.add(cb); return () => listeners.delete(cb); },
+  };
+  let result;
+  try {
+    result = await TraceBugReplay.runTest(test, cdp, {
+      values,
+      ownOrigin,
+      shouldStop: () => !_replay || _replay.stop,
+      onProgress: (p) => {
+        if (!_replay) return;
+        _replay.index = p.index; _replay.total = p.total; _replay.label = p.label;
+        broadcastReplay("tb:replay:progress", { running: replayState() });
+      },
+    });
+    // A re-attach still in progress decides whether an error was really the debugger going away.
+    if (reattaching) await reattaching;
+    if (detached && result.result === "error") result = Object.assign({}, result, { result: "stopped" });
+    if (result.result === "stopped") result.message = replayStopMessage(_replay && _replay.why);
+    if (result.result === "failed" && !detached) {
+      try {
+        let shot = await cdp.send("Page.captureScreenshot", { format: "webp", quality: 60 });
+        let url = shot && shot.data ? "data:image/webp;base64," + shot.data : "";
+        if (url.length > REPLAY_MAX_SHOT_CHARS) {
+          shot = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 35 });
+          url = shot && shot.data ? "data:image/jpeg;base64," + shot.data : "";
+        }
+        if (url && url.length <= REPLAY_MAX_SHOT_CHARS) result.screenshot = url;
+      } catch {}
+    }
+  } catch (e) {
+    result = { result: "error", startedAt: _replay ? _replay.startedAt : Date.now(), durationMs: 0, message: String((e && e.message) || e).slice(0, 300), consoleErrors: [], failedRequests: [] };
+  } finally {
+    dbg.onEvent.removeListener(onEvent);
+    dbg.onDetach.removeListener(onDetach);
+    if (!detached) { try { await dbg.detach(target); } catch {} }
+  }
+  let saved = null;
+  try {
+    const store = testStore();
+    const r = store ? await store.addRun(test.id, result, null) : null;
+    saved = r && r.ok ? r.run : null;
+  } catch {}
+  _replay = null;
+  broadcastReplay("tb:replay:done", { testId: test.id, run: saved ? { id: saved.id, result: saved.result, failedStep: saved.failedStep } : { result: result.result } });
+  if (homeTabId != null) { try { await chrome.tabs.update(homeTabId, { active: true }); } catch {} }
 }
 
 // ── Site Audits log (ADR 011, Phase 5) ─────────────────────────────────────

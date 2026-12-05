@@ -1,6 +1,6 @@
 import SectionHeading from "@/components/SectionHeading";
 import {
-  Zap, Video, ScanLine, Camera, Mic, GitBranch, Users, Puzzle, ShieldCheck, ArrowRight, LayoutGrid,
+  Zap, Video, ScanLine, Camera, Mic, GitBranch, Users, Puzzle, ShieldCheck, ArrowRight, LayoutGrid, PlayCircle,
 } from "lucide-react";
 
 // Bento covering the full feature surface. Each cell has a distinct job — no
@@ -54,6 +54,11 @@ const FEATURES = [
   {
     Icon: LayoutGrid, title: "Home: every bug in one place",
     desc: "In the extension: every ticket you saved, from every site, on one page. Search it, open its console, network and actions, hand it to your AI agent or file a GitHub issue. Nothing is synced or uploaded.",
+    chip: "Extension",
+  },
+  {
+    Icon: PlayCircle, title: "Saved tests + Replay", span: "lg:col-span-3",
+    desc: "Save a captured bug as a test, then press Replay after the fix: TraceBug clicks and types through it again in a new tab and says Passed, or which step failed and why. A failed run goes straight to your AI agent. Chrome and Edge; Firefox exports a Playwright test.",
     chip: "Extension",
   },
 ];

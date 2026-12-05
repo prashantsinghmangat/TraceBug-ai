@@ -13,7 +13,8 @@
     "scripting",
     "alarms",
     "offscreen",
-    "tabCapture"
+    "tabCapture",
+    "debugger"
   ],
   "minimum_chrome_version": "116",
   "commands": {

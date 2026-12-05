@@ -97,6 +97,8 @@ in this browser, from every site, with its recording. Open one for Console, Netw
   moves those tickets to **Dev done** with the agent's note ([mcp.md](mcp.md)).
 - **Report a problem** sends TraceBug feedback as a GitHub issue or an email you send yourself, with scrubbed
   diagnostics shown first.
+- **Save as test** turns the ticket into a saved test; **Tests** lists them, and **Replay** runs one again in a new
+  tab after a fix (Chrome and Edge). Guide: [saved-tests.md](saved-tests.md).
 - **Usage** backs up and restores every ticket; **Connections** manages trackers and the coding-agent setup lines.
 
 ## How It Works
@@ -126,9 +128,9 @@ recording alive across page reloads, navigation and tab switches. It was paused 
 
 ## Permissions
 
-Rebuilt from `tracebug-extension/build/manifest.base.json`. **A fresh install shows no
-permission warning at all** — everything that would trigger one is optional and asked for later,
-in context.
+Rebuilt from `tracebug-extension/build/manifest.base.json`. Site access is optional and asked for later, in
+context. Since 2.0.0 the Chrome and Edge build also includes `debugger` for Replay, which Chrome only allows at
+install, so installing or updating shows its warning.
 
 Required:
 
@@ -140,6 +142,7 @@ Required:
 | `scripting` | Inject the TraceBug SDK into the page when you start a capture |
 | `alarms` | Cancel an unanswered send-confirmation window after two minutes |
 | `offscreen` | Host the optional screen recording ("Record video too") so it survives moving between pages |
+| `debugger` | Chrome and Edge only (2.0.0+): **Replay** a saved test. Used only while a replay you started runs, on the tab that replay opens; Chrome shows "TraceBug started debugging this browser" meanwhile. Not in the Firefox build |
 | `tabCapture` | Record the current tab in **Tab** mode with no browser share picker (`chrome.tabCapture.getMediaStreamId`). Chrome shows it at install as "Read and change all your data on all websites". Chrome only, and only for a tab you opened TraceBug on |
 
 Optional host permissions — **not requested at install**, asked for only at the moment they are

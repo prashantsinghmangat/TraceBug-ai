@@ -15,11 +15,11 @@ import { generateBugTitle } from "./title-generator";
 import { isVoiceSupported, startVoiceRecording, stopVoiceRecording, isVoiceRecording, clearVoiceTranscripts } from "./voice-recorder";
 import { getElementAnnotations, getDrawRegions, removeAnnotationById, clearAllAnnotations, copyToClipboard } from "./annotation-store";
 import { isFailedRequest } from "./request-status";
-import { mountCompactToolbar, setToolbarRecordingState, updateToolbarRecordingState, setRenderPanel, setSessionLifecycleHandlers as setToolbarSessionLifecycleHandlers, setNewCaptureHandler, ToolbarPosition } from "./compact-toolbar";
+import { mountCompactToolbar, setToolbarRecordingState, updateToolbarRecordingState, setRenderPanel, setSessionLifecycleHandlers as setToolbarSessionLifecycleHandlers, setNewCaptureHandler, setEventsCaptureHandlers, syncTrackButton, ToolbarPosition } from "./compact-toolbar";
 import { showToast as showUnifiedToast, showActionToast } from "./ui/toast";
 import { shouldShowPageOnlyNotice, browserOwnsQuickCapture } from "./ext-transport";
 
-export { setToolbarSessionLifecycleHandlers as setSessionLifecycleHandlers, setNewCaptureHandler };
+export { setToolbarSessionLifecycleHandlers as setSessionLifecycleHandlers, setNewCaptureHandler, setEventsCaptureHandlers, syncTrackButton };
 import { showAnnotationBadges, clearAnnotationBadges } from "./element-annotate";
 import { addLogoPulse, cleanupOnboarding } from "./onboarding";
 import { showQuickBugCapture, isQuickBugOpen } from "./ui/quick-bug";

@@ -431,6 +431,16 @@ try {
     const li = [...document.querySelectorAll('[data-home="grid"] li')].find((x) => x.querySelector(".card-title")?.textContent === "Login broken on A");
     return li?.querySelector(".issue-badge")?.textContent === "GitHub #12";
   }));
+  // A click on the card's trash ICON arms Delete and stays on the grid (the
+  // icon is swapped for text mid-click; the card must not open the ticket).
+  const hashBefore = await home.evaluate(() => location.hash);
+  await home.locator('[data-home="grid"] li', { hasText: "Login broken on A" }).locator('[data-action="delete"] svg').click();
+  await sleep(200);
+  const afterIcon = await home.evaluate(() => ({
+    hash: location.hash,
+    armed: [...document.querySelectorAll('[data-home="grid"] li')].find((x) => x.querySelector(".card-title")?.textContent === "Login broken on A")?.querySelector('[data-action="delete"]')?.textContent,
+  }));
+  check("clicking the card's trash icon arms Delete, doesn't open the ticket", afterIcon.hash === hashBefore && afterIcon.armed === "Click again to delete", JSON.stringify(afterIcon));
 
   // ── Import agent fixes (ADR 012): MCP mark_fixed's file → Dev done + the note ──
   const tbMsg = (m) => home.evaluate((x) => chrome.runtime.sendMessage(x), m);
@@ -636,6 +646,10 @@ try {
   await sleep(400);
 
   // ── Back up and restore (owner, 2026-12-01) ────────────────────────────
+  // A saved test goes in the backup too.
+  const bkTest = await pageRpc(pA, "tb:tests:save", { test: { id: "tst_e2e_backup", name: "Backup me", startUrl: `${A}/cart`,
+    steps: [{ kind: "click", label: 'Click "Pay"', target: { tag: "button", text: "Pay" } }] } });
+  check("a test to back up is saved", !!bkTest?.ok, JSON.stringify(bkTest).slice(0, 160));
   await home.goto(`${HOME}#usage`, { waitUntil: "load" });
   await home.waitForSelector('[data-home="backup"]', { timeout: 8000 }).catch(() => {});
   const bdl = home.waitForEvent("download", { timeout: 20000 }).catch(() => null);
@@ -647,18 +661,25 @@ try {
   check("Back up downloads one file with every ticket, its site and status",
     !!backup && backup.format === "tracebug-backup" && backup.tickets.length >= 2 && !!inBackup && inBackup.status === "qa_ready" && [A, B].includes(inBackup.origin),
     JSON.stringify(backup && { n: backup.tickets.length, file: bfile && bfile.suggestedFilename(), st: inBackup && inBackup.status }));
+  check("the backup carries saved tests", Array.isArray(backup?.tests) && backup.tests.some((t) => t.id === "tst_e2e_backup" && t.origin === A),
+    JSON.stringify(backup?.tests?.map((t) => t.id)));
   check("the file is named for the day", !!bfile && /^tracebug-backup-\d{4}-\d{2}-\d{2}\.json$/.test(bfile.suggestedFilename()), bfile && bfile.suggestedFilename());
   // Lose a ticket, then restore the file.
   await home.evaluate((id) => chrome.runtime.sendMessage({ type: "tb:tickets:delete", data: { id } }), stId);
+  await home.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tests:delete", data: { id: "tst_e2e_backup" } }));
   await home.setInputFiles('[data-home="restore-file"]', bpath);
   await home.waitForFunction(() => /^Restored/.test(document.querySelector('[data-home="backup-status"]')?.textContent || ""), null, { timeout: 20000 }).catch(() => {});
   const rs = await home.evaluate(() => document.querySelector('[data-home="backup-status"]')?.textContent || "");
   const back = await home.evaluate((id) => chrome.runtime.sendMessage({ type: "tb:tickets:get", data: { id } }), stId);
   check("Restore brings the lost ticket back, with its status, and leaves the others as they are",
     /^Restored 1 ticket/.test(rs) && /already here/.test(rs) && back?.ok && back.meta.status === "qa_ready" && back.meta.origin === inBackup?.origin, JSON.stringify({ rs, st: back?.meta?.status }));
+  const testBack = await home.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tests:get", data: { id: "tst_e2e_backup" } }));
+  check("Restore brings the lost test back", /1 test restored/.test(rs) && testBack?.ok && testBack.test.name === "Backup me" && testBack.test.origin === A, JSON.stringify({ rs, ok: testBack?.ok }));
   await home.setInputFiles('[data-home="restore-file"]', bpath);
   await home.waitForFunction(() => /^Restored 0/.test(document.querySelector('[data-home="backup-status"]')?.textContent || ""), null, { timeout: 20000 }).catch(() => {});
-  check("restoring the same file again changes nothing", /^Restored 0 tickets/.test(await home.evaluate(() => document.querySelector('[data-home="backup-status"]')?.textContent || "")));
+  const rs2 = await home.evaluate(() => document.querySelector('[data-home="backup-status"]')?.textContent || "");
+  check("restoring the same file again changes nothing", /^Restored 0 tickets/.test(rs2) && /0 tests restored, \d+ already here/.test(rs2), rs2);
+  await home.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tests:delete", data: { id: "tst_e2e_backup" } }));
   const notBackup = (await import("node:path")).join((await import("node:os")).tmpdir(), "tb-not-a-backup.json");
   (await import("node:fs")).writeFileSync(notBackup, '{"hello":1}');
   await home.setInputFiles('[data-home="restore-file"]', notBackup);
@@ -713,6 +734,28 @@ try {
   await home.waitForFunction(() => !document.querySelector('[data-home="grid"] li[data-id="e2e_rep_1"]'), null, { timeout: 8000 }).catch(() => {});
   const gone = await home.evaluate(async () => (await chrome.runtime.sendMessage({ type: "tb:tickets:list" })).tickets.filter((t) => t.id.startsWith("e2e_rep_")).length);
   check("bulk delete removes them from Home and the store", gone === 0, String(gone));
+
+  // Save as test on a capture: a new test from its steps, then the button opens it.
+  const toSave = synthetic("e2e_tosave", "Pay is slow", A, { events: [
+    { id: "ev_pay", type: "click", timestamp: Date.now(), page: "/cart", data: { element: { tag: "button", text: "Pay", id: "pay", selector: "#pay" } } },
+  ] });
+  toSave.environment.url = `${A}/cart?lang=fr`;
+  await pageRpc(pA, "tb:tickets:save", { ticket: toSave });
+  await home.goto(`${HOME}#capture/e2e_tosave`, { waitUntil: "load" });
+  await home.waitForSelector('[data-action="save-as-test"]', { timeout: 8000 }).catch(() => {});
+  check("a capture offers Save as test", !!(await home.$('[data-action="save-as-test"]')));
+  await home.click('[data-action="save-as-test"]').catch(() => {});
+  await home.waitForFunction(() => location.hash.startsWith("#test/"), null, { timeout: 8000 }).catch(() => {});
+  const madeTest = await home.evaluate(async () => {
+    const id = decodeURIComponent(location.hash.replace("#test/", ""));
+    return (await chrome.runtime.sendMessage({ type: "tb:tests:get", data: { id } })).test || null;
+  });
+  check("Save as test makes a test and opens it", !!madeTest && madeTest.fromSessionId === "e2e_tosave" && madeTest.steps?.[0]?.label === 'Click "Pay"', JSON.stringify(madeTest)?.slice(0, 200));
+  check("the test starts on the captured page, query kept", madeTest?.startUrl === `${A}/cart?lang=fr`, madeTest?.startUrl);
+  await home.goto(`${HOME}#capture/e2e_tosave`, { waitUntil: "load" });
+  await home.waitForSelector('[data-action="open-test-from-capture"]', { timeout: 8000 }).catch(() => {});
+  check("once saved, the capture opens its test instead", !!(await home.$('[data-action="open-test-from-capture"]')) && !(await home.$('[data-action="save-as-test"]')));
+  if (madeTest) await home.evaluate((id) => chrome.runtime.sendMessage({ type: "tb:tests:delete", data: { id } }), madeTest.id);
 
   // Rename + more exports (a ticket of their own: renaming counts as a change).
   await home.goto(`${HOME}#capture/e2e_rename`, { waitUntil: "load" });
@@ -952,7 +995,7 @@ try {
     current: document.querySelector('.nav-item[aria-current="page"]')?.dataset.section,
   }));
   check("Settings shows Home's sections in its sidebar",
-    setNav.home.join() === "home.html,home.html#audits,home.html#connections,home.html#usage,home.html#account,home.html#share,home.html#help" && setNav.current === "integrations", JSON.stringify(setNav));
+    setNav.home.join() === "home.html,home.html#tests,home.html#audits,home.html#connections,home.html#usage,home.html#account,home.html#share,home.html#help" && setNav.current === "integrations", JSON.stringify(setNav));
   check("Settings no longer has its own Account section", !setNav.account);
   await set.goto(`chrome-extension://${extId}/options.html#account`, { waitUntil: "load" });
   await set.waitForURL(/home\.html#account$/, { timeout: 5000 }).catch(() => {});

@@ -26,11 +26,12 @@ import {
   agentPrompt, firstShotAttachment, issueLink,
   type DetailTab, type ConsoleFilter, type NetworkFilter, type IssueAttachment,
 } from "./detail";
+import { renderTests, renderTest, saveAsTestButton } from "./tests";
 import { renderAudits, renderConnections, renderUsage, renderAccount, renderShare, renderHelp, renderChecklist, setChecklistFlag } from "./sections";
 import { openIssuePanel, panelCapable } from "./issue-panel";
 import { icon, mark } from "./icons";
 import { renderMarkdownView } from "../ui/md-view";
-import { ask, send, h, safeHttpUrl, announce, section, copyRow, type Child } from "./dom";
+import { ask, send, h, safeHttpUrl, announce, section, copyRow, dropMenu, iconButton, type Child } from "./dom";
 import {
   DEFAULT_FILTER, SORTS, statusCounts, repeatGroups, errorKey, type CaptureSort, STATUSES, statusOf, statusLabel, type TicketStatus, filterCaptures, siteOptions, statsLine, formatWhen, formatSize, displayTitle,
   hostOf, captureTime, parseRoute, captureHash, type CaptureFilter, type DateRange,
@@ -38,7 +39,7 @@ import {
 
 const THEME_KEY = "tracebug_popup_theme";
 const DEMO_URL = "https://tracebug.dev/try.html?utm_source=home";
-const SECTION_TITLES = { audits: "Site Audits", connections: "Connections", usage: "Usage", account: "Account", share: "Share TraceBug", help: "Report a problem" } as const;
+const SECTION_TITLES = { tests: "Tests", audits: "Site Audits", connections: "Connections", usage: "Usage", account: "Account", share: "Share TraceBug", help: "Report a problem" } as const;
 
 // ── State ───────────────────────────────────────────────────────────────────
 interface State {
@@ -105,18 +106,6 @@ async function loadTicketVideo(id: string, v: NonNullable<TicketMeta["video"]>):
 }
 
 /** Resolves to the file name, or "" if the export failed. */
-/**
- * A button with an icon and a label. `labelVisible: false` keeps the label for
- * screen readers (and the tooltip) only, for icon-only buttons.
- */
-function iconButton(glyph: SVGSVGElement, label: string, attrs: Record<string, string>, labelVisible = true): HTMLButtonElement {
-  const b = h("button", { type: "button", title: label, ...attrs });
-  b.appendChild(glyph);
-  b.appendChild(h("span", { class: labelVisible ? "btn-label" : "sr-only", text: label }));
-  if (!labelVisible) b.classList.add("icon-only");
-  return b;
-}
-
 /** Show a short status in a button, then put its icon and label back. */
 function swapLabel(btn: HTMLButtonElement, text: string): () => void {
   const kids = Array.from(btn.childNodes);
@@ -469,9 +458,13 @@ function renderCard(m: TicketMeta, groups: Map<string, number> = new Map()): HTM
   );
   // Anywhere on the card opens it, except its buttons and links (and a text
   // selection the user is making).
+  // Read the path the click took, not e.target's ancestors now: Delete and
+  // Export swap their icon for text on click, so a click on the icon leaves
+  // e.target detached from its button by the time it bubbles here.
   li.addEventListener("click", (e) => {
-    const t = e.target as HTMLElement;
-    if (t.closest("button, a, input, label, select")) return;
+    const path = e.composedPath();
+    const upTo = path.indexOf(li);
+    if (path.slice(0, upTo < 0 ? path.length : upTo).some((n) => n instanceof Element && n.matches("button, a, input, label, select"))) return;
     if (String(window.getSelection?.() || "")) return;
     location.hash = captureHash(m.id);
   });
@@ -554,7 +547,7 @@ async function renderCapture(id: string, tab: string | undefined): Promise<void>
         h("span", { class: "muted" }, hostOf(meta.origin), " · ", formatWhen(captureTime(meta), Date.now()), " · ", statsLine(meta)),
         h("span", { "data-home": "issue-slot" }, issueBadge(meta))),
     ),
-    h("div", { class: "actions" }, exportBtn, moreExports(d), issueBtn, agentBtn, shareBtn, openSite, delBtn),
+    h("div", { class: "actions" }, exportBtn, moreExports(d), issueBtn, agentBtn, saveAsTestButton(ticket, report), shareBtn, openSite, delBtn),
   ));
   content.appendChild(h("div", { class: "note", "data-home": "issue-note", hidden: true }));
 
@@ -1000,40 +993,6 @@ function renameButton(d: Detail): HTMLElement {
   return btn;
 }
 
-interface MenuItem { label: string; sub?: string; action: string; run: () => void }
-
-/** A button that opens a small menu (Escape and outside clicks close it). */
-function dropMenu(btn: HTMLButtonElement, items: MenuItem[], hint?: string): HTMLElement {
-  btn.setAttribute("aria-haspopup", "menu");
-  btn.setAttribute("aria-expanded", "false");
-  const menu = h("div", { class: "menu", role: "menu", hidden: true });
-  for (const it of items) {
-    const b = h("button", { type: "button", role: "menuitem", class: "menu-item", "data-action": it.action },
-      h("span", { text: it.label }), it.sub ? h("span", { class: "menu-sub", text: it.sub }) : null);
-    b.addEventListener("click", () => { close(); it.run(); });
-    menu.appendChild(b);
-  }
-  if (hint) menu.appendChild(h("p", { class: "menu-hint", text: hint }));
-  const wrap = h("div", { class: "menu-wrap" }, btn, menu);
-  const onDoc = (e: MouseEvent) => { if (!wrap.contains(e.target as Node)) close(); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); btn.focus(); } };
-  function close() {
-    menu.hidden = true;
-    btn.setAttribute("aria-expanded", "false");
-    document.removeEventListener("mousedown", onDoc);
-    document.removeEventListener("keydown", onKey);
-  }
-  btn.addEventListener("click", () => {
-    if (!menu.hidden) { close(); return; }
-    menu.hidden = false;
-    btn.setAttribute("aria-expanded", "true");
-    (menu.querySelector("button") as HTMLElement | null)?.focus();
-    document.addEventListener("mousedown", onDoc);
-    document.addEventListener("keydown", onKey);
-  });
-  return wrap;
-}
-
 /**
  * Send to agent (owner, 2026-12-01: open the app, like Jam). Claude Code gets
  * the replay saved to Downloads and a short prompt naming it, so the agent
@@ -1299,7 +1258,7 @@ function refreshDetailIssue(): void {
 // ── Router and boot ─────────────────────────────────────────────────────────
 async function route(focus = true): Promise<void> {
   const r = parseRoute(location.hash);
-  const nav = r.view === "capture" ? "captures" : r.view;
+  const nav = r.view === "capture" ? "captures" : r.view === "test" ? "tests" : r.view;
   document.querySelectorAll<HTMLElement>("[data-nav]").forEach((a) => {
     if (a.dataset.nav === nav) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -1308,10 +1267,17 @@ async function route(focus = true): Promise<void> {
   if (r.view === "capture") {
     document.title = "TraceBug Home — capture";
     await renderCapture(r.id, r.tab);
+  } else if (r.view === "test") {
+    detail = null;
+    document.title = "TraceBug Home — test";
+    const id = r.id;
+    await renderTest(content, id, () => { const n = parseRoute(location.hash); return n.view === "test" && n.id === id; });
+    focus = false; // renderTest focuses the test's title
   } else if (r.view !== "captures") {
     detail = null;
     document.title = `TraceBug Home — ${SECTION_TITLES[r.view]}`;
-    if (r.view === "audits") await renderAudits(content, current("audits"));
+    if (r.view === "tests") await renderTests(content, current("tests"));
+    else if (r.view === "audits") await renderAudits(content, current("audits"));
     else if (r.view === "connections") renderConnections(content);
     else if (r.view === "usage") await renderUsage(content, current("usage"), () => { void loadTickets(); });
     else if (r.view === "share") renderShare(content);
@@ -1337,7 +1303,8 @@ async function refresh(): Promise<void> {
 function refreshSection(): void {
   const v = parseRoute(location.hash).view;
   const current = () => parseRoute(location.hash).view === v;
-  if (v === "audits") void renderAudits(content, current);
+  if (v === "tests") void renderTests(content, current);
+  else if (v === "audits") void renderAudits(content, current);
   else if (v === "usage") void renderUsage(content, current, () => { void loadTickets(); });
   else if (v === "account") void renderAccount(content, current);
 }

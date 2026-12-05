@@ -139,6 +139,23 @@ export default defineConfig([
     outDir: "tracebug-extension",
     outExtension: () => ({ js: ".js" }),
   },
+  // ── Replay engine for the background worker (ADR 013) ─────────────────
+  // Saved tests replay through chrome.debugger in the worker. The engine and
+  // the in-page functions it sends (src/replay/) are bundled here as an IIFE
+  // publishing `TraceBugReplay`; background.js loads it with importScripts on
+  // Chrome only. Not minified: the page functions are sent as source text
+  // (fn.toString()), so they must stay self-contained and readable.
+  {
+    entry: { "tracebug-replay": "src/replay/worker.ts" },
+    format: ["iife"],
+    globalName: "TraceBugReplay",
+    dts: false,
+    clean: false,
+    splitting: false,
+    sourcemap: false,
+    outDir: "tracebug-extension",
+    outExtension: () => ({ js: ".js" }),
+  },
   // ── Home page bundle (ADR 011) ────────────────────────────────────────
   // home.html is an extension page (CSP script-src 'self'), so its logic is a
   // separate generated file. It reuses the report builder and the .html

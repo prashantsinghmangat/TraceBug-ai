@@ -16,6 +16,7 @@ overview and [CHANGELOG.md](../CHANGELOG.md) for what changed.
 | [bug-reporting.md](bug-reporting.md) | The Quick Bug modal and Saved Tickets. |
 | [ticket-flow.md](ticket-flow.md) | Capture → review → export, step by step (incl. all export formats). |
 | [annotate-and-draw.md](annotate-and-draw.md) | Inspect mode (style evidence), element annotation, draw mode, and click-to-blur redaction. |
+| [saved-tests.md](saved-tests.md) | **Saved tests and Replay**: save a capture as a test, replay it in Chrome/Edge after a fix, send a failed run to your agent. |
 | [site-audit.md](site-audit.md) | **Site Audit** — score a page for accessibility, layout, phone width, performance, SEO and errors, then fix it with your agent. |
 | [chrome-extension.md](chrome-extension.md) | Using TraceBug as a browser extension. |
 

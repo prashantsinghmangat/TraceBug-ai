@@ -87,6 +87,7 @@ Review the ticket, then export:
   • Export for AI (.html) — tiny text-only report to paste into a chat
   • Download report (.md) · .zip (GitHub-attachable) · failing test (.spec.ts)
   • Export HAR · file a real GitHub/Linear/Slack/Jira issue
+  • Save as test → Replay it after the fix (extension, Chrome/Edge)
   ↓
 Complete report includes:
   - Auto-generated title + smart summary + root-cause hint (high/medium/low confidence)
@@ -150,6 +151,28 @@ screenshot gallery. The **extension** runs on Chromium browsers and Firefox 128+
 Safari build — on Safari, use the npm SDK).
 
 ## Features
+
+### ▶️ Saved Tests + Replay — Prove the Fix in One Click (v2.0, extension)
+
+Turn a captured bug into a test, then run it again after the fix. A pass proves the bug is gone.
+
+- **Save as test** on a ticket (or on a saved capture in Home) keeps the clicks, typing, choices and the checks you
+  made with **Check** on the recording bar. **Record a test** in Home → Tests records a new flow from scratch.
+- In Home → **Tests** you rename a test, change the start page or a typed value, remove or **+ Add a step**, and
+  export it as a Playwright `.spec.ts`. Passwords and other hidden values are never stored: Replay asks for them.
+- **Replay** (Chrome and Edge) opens the start page in a new tab and does each step for real. The result is
+  **Passed**, or **Failed at step N** with expected vs got, the console errors, failed requests and a screenshot.
+- A failed run goes to your agent with **Send to AI** (Claude Code, Claude, ChatGPT, Copy prompt). Claude Code reads
+  the saved run over MCP (`kind: "test-run"`). After the fix, press Replay again.
+- Firefox has no debugger API for extensions: keep the tests there and run the Playwright export.
+
+Guide: [docs/saved-tests.md](docs/saved-tests.md) · design: [ADR 013](docs/adr/013-replay-in-the-browser.md).
+
+### 🏠 Home — Every Bug in One Place (v2.0, extension)
+
+Every ticket saved in this browser, from every site, on one page: search it, open its Console, Network and Actions,
+hand it to your agent, file a GitHub, Jira or Linear issue, make a share link, or save it as a test. Saved tests,
+Site Audits, connections and usage live there too. Nothing is synced or uploaded.
 
 ### 🩺 Site Audit — Score a Page, Then Let Your Agent Fix It (v1.12)
 
@@ -631,6 +654,7 @@ Nothing runs on a page until you pick an action; there is no per-site switch to 
 - **Capture Screenshot** — visible area or a cropped region, with an editor for boxes, arrows, text and blur
 - **Audit this page** — score the page and get fixes for your AI ([guide](docs/site-audit.md))
 - **Tickets** — tickets you saved on the current site · **Inspect** — attach an element's computed styles
+- **Home** — every saved ticket from every site, your saved tests and Replay ([guide](docs/saved-tests.md))
 - **Compact toolbar on page** — same toolbar as the npm SDK
 - **CSP-safe** — uses `chrome.scripting.executeScript` with `world: "MAIN"` to bypass Content Security Policy restrictions
 

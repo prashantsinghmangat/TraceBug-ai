@@ -68,6 +68,27 @@ export function setSessionLifecycleHandlers(
   _onSessionEnd = onEnd;
 }
 
+/** The SDK's events capture (TraceBug.startEventsCapture / stopEventsCapture):
+ *  the popup's "Events only". With it set, the track button runs that same
+ *  capture, with the floating recording bar (screenshot, draw, blur, check),
+ *  the DOM replay and the worker's REC badge, instead of a bare session. */
+let _eventsCapture: { start: () => Promise<boolean>; stop: () => Promise<void> } | null = null;
+export function setEventsCaptureHandlers(start: () => Promise<boolean>, stop: () => Promise<void>): void {
+  _eventsCapture = { start, stop };
+}
+
+/** Keep the track button in step with an events capture started or stopped
+ *  elsewhere (the recording bar's Stop, the popup, a resume after a page load). */
+export function syncTrackButton(active: boolean): void {
+  _isTracking = active;
+  const btn = _trackBtn;
+  if (!btn) return;
+  setInnerHTML(btn, _trackIconSvg(active));
+  btn.classList.toggle("tb-active", active);
+  btn.style.color = active ? "var(--tb-success, #22c55e)" : "var(--tb-btn-text, #aaa)";
+  btn.title = active ? "Stop capturing & file a ticket" : "Track session (events only, no video)";
+}
+
 /** Called by the SDK so every screenshot/capture button starts a fresh session. */
 export function setNewCaptureHandler(fn: () => void): void {
   _onNewCapture = fn;
@@ -248,7 +269,9 @@ export function mountCompactToolbar(
   // Video sessions are excluded — the record button owns those.
   try {
     const activeId = getActiveSessionId();
-    if (!_isTracking && activeId && getActiveCaptureMode() === "events" && getTrackedSessionId() === activeId) {
+    // An events capture resumed before the toolbar mounted has already set
+    // _isTracking (syncTrackButton), with no button to draw on yet.
+    if (_isTracking || (activeId && getActiveCaptureMode() === "events" && getTrackedSessionId() === activeId)) {
       _isTracking = true;
       setInnerHTML(trackBtn, _trackIconSvg(true));
       trackBtn.classList.add("tb-active");
@@ -521,6 +544,11 @@ async function _toggleSessionTracking(
   btn: HTMLElement,
   showToast: (msg: string, root: HTMLElement) => void,
 ): Promise<void> {
+  if (_isTracking && _eventsCapture) {
+    syncTrackButton(false);
+    await _eventsCapture.stop();
+    return;
+  }
   if (_isTracking) {
     // Stop → finalize the session, then open the ticket for review. The
     // ticket is valid with events alone; screenshots can be added from the
@@ -542,6 +570,13 @@ async function _toggleSessionTracking(
 
   if (isVideoRecording()) {
     showToast("Recording already tracks the session — hit Stop to file its ticket", root);
+    return;
+  }
+
+  // The same capture as the popup's Events only: it shows the recording bar,
+  // and the bar's Stop (or this button) files the ticket.
+  if (_eventsCapture) {
+    if (await _eventsCapture.start()) syncTrackButton(true);
     return;
   }
 
