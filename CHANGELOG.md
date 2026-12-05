@@ -176,6 +176,9 @@ All notable changes to TraceBug are documented here.
 
 ### Fixed
 
+- **rrweb 2.3.1 (DOM recording and replay).** The PostCSS copy that rrweb builds into its own files is now 8.5.32
+  (was 8.4.38), past its published advisories, including the `</style>` escaping fix for replayed CSS. The recorder
+  also stops leaking observers on stop and no longer records iframes masked with `tb-block`.
 - **Long recordings play with their real length in Home and in the export.** A browser recording carries no length
   in its header, so both showed a live-style progress bar until the file had been scanned. They now find the length
   first and start at 0:00, like the ticket's player. The export's "Paused at the error" note now stays until you
