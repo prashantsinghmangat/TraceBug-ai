@@ -268,10 +268,10 @@ async function refreshPills() {
 }
 
 // ── Migration notice ────────────────────────────────────────────────────────
-// The content script records a notice when it finds an OLDER token in a site's
-// localStorage while extension storage already holds one. Keeping the existing
-// config is the safe choice, but silently dropping the other would lose work —
-// so name the site and tell the user they may need to re-enter it.
+// The content script records a notice when it finds config an older version
+// left in a site's localStorage. It is deleted, never imported (a page can plant
+// it, EXT-3), but silently dropping it would lose work — so name the site and
+// tell the user they may need to re-enter it.
 
 async function showMigrationNotices() {
   const r = await get([NOTICE_KEY]);

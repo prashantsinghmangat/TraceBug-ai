@@ -197,6 +197,13 @@ All notable changes to TraceBug are documented here.
   capture without video and are told why), and a mask that appears during a recording stops it and leaves the whole
   video out. Masking works from the moment it is applied; tickets and exports saved before this version are not
   changed.
+- **A page can't take a screenshot of itself through TraceBug.** The extension takes a screenshot for the page only
+  right after you click or type on it, or when you asked from the popup or the shortcut. Before, a page script
+  could get a picture of its own tab at any time, including embedded frames from other sites it can't read itself.
+- **Settings from versions before 1.11 are no longer imported from a site.** Those versions kept tracker tokens and
+  the AI key in the site's own storage, where the site could also write them, so a site could plant a tracker that
+  TraceBug would then send your bugs to. TraceBug now deletes them there and Settings names the site; re-enter
+  anything you still need in Settings.
 - **rrweb 2.3.1 (DOM recording and replay).** The PostCSS copy that rrweb builds into its own files is now 8.5.32
   (was 8.4.38), past its published advisories, including the `</style>` escaping fix for replayed CSS. The recorder
   also stops leaking observers on stop and no longer records iframes masked with `tb-block`.

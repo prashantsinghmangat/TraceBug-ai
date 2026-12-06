@@ -181,6 +181,15 @@ if (!arg("sdk") && BROWSERS.includes("chromium")) {
     const warnings = [];
     page.on("console", (m) => { if (/TraceBug/.test(m.text())) warnings.push(m.text().slice(0, 160)); });
     const tabs = await sw.evaluate(() => chrome.tabs.query({}).then((ts) => ts.map((t) => `${t.active ? "*" : ""}${(t.url || "").slice(0, 40)}`)));
+    // EXT-2: with no real input on the page for 5 s, a request the page makes
+    // itself gets no page pixels (the SDK falls back to its placeholder).
+    await page.waitForTimeout(5300);
+    const refused = await page.evaluate(() => window.__TraceBugExtension.takeScreenshot().then((s) => s && s.dataUrl, (e) => "err " + e));
+    const rpx = typeof refused === "string" && refused.startsWith("data:") ? await countPixels(page, refused) : null;
+    check("no real input: a page's own screenshot request gets no page pixels (EXT-2)",
+      !rpx || !(rpx.w === 900 && rpx.h === 560), rpx ? `${rpx.w}x${rpx.h}` : String(refused).slice(0, 60));
+    // The content script relays a page's screenshot request only after real input (EXT-2).
+    await page.keyboard.press("Shift");
     const shot = await page.evaluate(() => window.__TraceBugExtension.takeScreenshot().then((s) => s && s.dataUrl, (e) => "err " + e));
     check("captureVisibleTab screenshot taken", typeof shot === "string" && shot.startsWith("data:image/png"), String(shot).slice(0, 60));
     if (typeof shot === "string" && shot.startsWith("data:")) {

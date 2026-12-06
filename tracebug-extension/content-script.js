@@ -257,11 +257,11 @@ safeRun(function () {
 
 // ── One-time migration of page-stored secrets ───────────────────────────────
 // Before 1.11 the SDK wrote tokens into the HOST PAGE's localStorage, where any
-// script on that site could read them. Migration is lazy: whenever this script
-// runs on an origin that still holds them, move them into extension storage and
-// delete the page copy. The decision (including the keep-existing conflict rule
-// and the user notice) lives in secret-migration.js so it can be unit-tested;
-// this block is only the I/O.
+// script on that site could read them — and write them. Cleanup is lazy:
+// whenever this script runs on an origin that still holds them, record a notice
+// and delete the page copy. Nothing is imported (EXT-3: a page could plant a
+// tracker config). The decision lives in secret-migration.js so it can be
+// unit-tested; this block is only the I/O.
 safeRun(function () {
   if (!isExtAlive()) return;
 
@@ -300,8 +300,8 @@ safeRun(function () {
       var _ = chrome.runtime.lastError;
       var plan = M.planSecretMigration(pageInt, pageAi, pageAiLegacy, stored || {}, site);
 
-      // Delete the page copy only AFTER the write resolves, so a failed write
-      // can never destroy the user's only copy of a token.
+      // Delete the page copy only AFTER the notice write resolves, so the user
+      // is always told what was removed.
       var finish = function () {
         if (!plan.removeFromPage) return;
         if (pageInt) dropPage(LEGACY_INT);
@@ -314,8 +314,6 @@ safeRun(function () {
           if (!chrome.runtime.lastError) finish();
         });
       } else {
-        // Nothing to write: extension storage already had everything, so the
-        // page copies are purely redundant and must still go.
         finish();
       }
     });
@@ -352,7 +350,30 @@ window.addEventListener("tracebug-open-home", (e) => safeRun(() => {
 // The SDK dispatches this event when it detects it's in an extension context.
 // We route it to background.js which calls chrome.tabs.captureVisibleTab,
 // then send the result back to the page via another CustomEvent.
+//
+// The page can fire this event too, and the pixels go back to it — including
+// cross-origin iframes it could not otherwise read (EXT-2). So a request is
+// relayed only right after a REAL user input on this page (isTrusted: a page
+// script cannot forge one) or while TraceBug's own popup/shortcut has asked
+// for a screenshot (shotGrantUntil, set in the TB_CAPTURE_NOW handler below).
+var SHOT_INPUT_WINDOW_MS = 5000;
+var lastTrustedInputAt = 0;
+var shotGrantUntil = 0;
+["pointerdown", "pointerup", "keydown"].forEach(function (type) {
+  window.addEventListener(type, function (e) {
+    if (e.isTrusted) lastTrustedInputAt = Date.now();
+  }, { capture: true, passive: true });
+});
+function screenshotAllowed() {
+  var now = Date.now();
+  return now - lastTrustedInputAt < SHOT_INPUT_WINDOW_MS || now < shotGrantUntil;
+}
+
 window.addEventListener("tracebug-request-screenshot", () => safeRun(() => {
+  if (!screenshotAllowed()) {
+    dispatchToPage("tracebug-ext-screenshot-result", { dataUrl: null });
+    return;
+  }
   safeSendMessage({ type: "CAPTURE_SCREENSHOT" }, (result) => {
     dispatchToPage("tracebug-ext-screenshot-result", { dataUrl: (result && result.dataUrl) || null });
   });
@@ -1394,6 +1415,10 @@ if (isExtAlive()) {
 
       // ── New popup flow ───────────────────────────────────────────────────
       case "TB_CAPTURE_NOW":
+        // The user asked from the popup or the shortcut, not on the page, so
+        // the page has no input of its own yet: allow the capture through
+        // the chosen delay plus a margin (EXT-2, see screenshotAllowed).
+        shotGrantUntil = Date.now() + (Math.min(Number(message.delaySec) || 0, 60) * 1000) + 10000;
         dispatchToPage("tracebug-ext-action", {
           action: "capture-now",
           // Default false: a plain click keeps today's instant viewport

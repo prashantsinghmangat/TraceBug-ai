@@ -338,5 +338,5 @@ the same step.
   `buildVerifyPrompt` / prompt `verify_with_test` (`cli/mcp-server.ts`). Tests `tests/record-replay-checks.test.ts`;
   gate `e2e:record-replay` (picker in Chromium + Firefox, ticket add/remove, the generated spec run red → green).
 - **`chrome.storage.sync`**: `tracebug_redact` only — redaction rules.
-- **Legacy, migrated and deleted on sight** (`secret-migration.js`): page `tracebug_integrations`,
+- **Legacy, deleted on sight, never imported** (EXT-3; `secret-migration.js`, notice in Settings): page `tracebug_integrations`,
   `tracebug_ai_config`, `tracebug_ai_key`.

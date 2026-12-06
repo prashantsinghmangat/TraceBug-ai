@@ -179,7 +179,7 @@ tracebug-extension/
 ├── content-script.js   # Bridge between extension contexts and the page SDK
 ├── page-support.js     # Classifies restricted pages (webstore, PDF, file://)
 ├── diagnostics.js      # Copy-diagnostics report + the scrubber that keeps it private
-├── secret-migration.js # Moves pre-1.11 page-stored tokens into extension storage
+├── secret-migration.js # Deletes pre-1.11 page-stored tokens (never imports them)
 ├── tracebug-init.js    # Page-context bootstrapper (talks only to __TraceBugExtension)
 ├── tracebug-sdk-ext.js # Auto-built IIFE bundle, own global window.__TraceBugExtension (DO NOT EDIT)
 ├── popup.html          # Four-action popup
