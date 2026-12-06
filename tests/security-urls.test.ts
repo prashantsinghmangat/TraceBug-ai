@@ -247,3 +247,29 @@ describe("PRIV-8: rrweb snapshot attributes", () => {
     expect(at.href).toBe("https://app.example.test/cb?access_token=[REDACTED]&x=1");
   });
 });
+
+// Found by hand on try.html (2026-12-06): a hash-route token after a query, and a
+// field's form action (defaults to the page URL) kept the URL token.
+describe("URL token after a query, and form actions", () => {
+  it("masks a hash-route path token that follows a query", () => {
+    const u = "http://localhost:8080/try.html?token=SYNTHETIC123&page=2#/reset/" + LONG;
+    const r = redactUrl(u);
+    expect(r).not.toContain(LONG);
+    expect(r).not.toContain("SYNTHETIC123");
+    expect(r).toContain("page=2");
+    expect(r).toContain("#/reset/");
+    expect(redactUrl("/a?x=1#section")).toBe("/a?x=1#section");
+  });
+
+  it("buildReport masks element formAction and href on stored events", () => {
+    const sid = "sess-formaction";
+    const action = "http://localhost:8080/try.html?token=SYNTHETIC123&page=2#/reset/" + LONG;
+    appendEvent(sid, { id: "f1", sessionId: sid, timestamp: Date.now(), type: "input", page: "/try.html",
+      data: { element: { tag: "input", name: "email", formAction: action, href: action } } } as unknown as TraceBugEvent);
+    const session = getAllSessions().find((s) => s.sessionId === sid)!;
+    const text = JSON.stringify(buildReport(session));
+    expect(text).not.toContain(LONG);
+    expect(text).not.toContain("SYNTHETIC123");
+    expect(text).toContain("page=2");
+  });
+});

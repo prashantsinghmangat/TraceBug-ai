@@ -219,7 +219,8 @@ export function collectClicks(emit: Emit): () => void {
       const testId = t.getAttribute("data-testid");
       if (testId) el.testId = testId;
       const form = t.closest("form");
-      if (form) { el.formId = form.id || ""; el.formAction = form.action || ""; }
+      // form.action defaults to the page URL, query and all: mask it like every other URL.
+      if (form) { el.formId = form.id || ""; el.formAction = redactUrl(form.action || ""); }
       try {
         const fields = clickContextFields(t);
         if (fields.length) data.fields = fields;

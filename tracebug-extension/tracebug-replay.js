@@ -238,9 +238,11 @@ var TraceBugReplay = (() => {
       const start = url.search(/[?#]/);
       if (start === -1) return redactUrlHead(url);
       let rest = url.slice(start);
-      if (rest.startsWith("#/")) {
-        const q = rest.indexOf("?");
-        rest = "#" + redactPathTokens(q === -1 ? rest.slice(1) : rest.slice(1, q)) + (q === -1 ? "" : rest.slice(q));
+      const hash = rest.indexOf("#/");
+      if (hash !== -1) {
+        const frag = rest.slice(hash + 1);
+        const q = frag.indexOf("?");
+        rest = rest.slice(0, hash) + "#" + redactPathTokens(q === -1 ? frag : frag.slice(0, q)) + (q === -1 ? "" : frag.slice(q));
       }
       return redactUrlHead(url.slice(0, start)) + rest.replace(URL_PARAM_RE, (m, sep, key) => isSensitiveParamName(key) || isCustomSensitiveKey(key) ? `${sep}${key}=[REDACTED]` : m);
     } catch (e) {

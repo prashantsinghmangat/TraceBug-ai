@@ -155,9 +155,11 @@ var TraceBugHome = (() => {
       const start = url.search(/[?#]/);
       if (start === -1) return redactUrlHead(url);
       let rest = url.slice(start);
-      if (rest.startsWith("#/")) {
-        const q2 = rest.indexOf("?");
-        rest = "#" + redactPathTokens(q2 === -1 ? rest.slice(1) : rest.slice(1, q2)) + (q2 === -1 ? "" : rest.slice(q2));
+      const hash = rest.indexOf("#/");
+      if (hash !== -1) {
+        const frag = rest.slice(hash + 1);
+        const q2 = frag.indexOf("?");
+        rest = rest.slice(0, hash) + "#" + redactPathTokens(q2 === -1 ? frag : frag.slice(0, q2)) + (q2 === -1 ? "" : frag.slice(q2));
       }
       return redactUrlHead(url.slice(0, start)) + rest.replace(URL_PARAM_RE, (m, sep, key) => isSensitiveParamName(key) || isCustomSensitiveKey(key) ? `${sep}${key}=[REDACTED]` : m);
     } catch (e) {
@@ -2324,6 +2326,11 @@ var TraceBugHome = (() => {
       data = { ...d, from: typeof d.from === "string" ? redactUrl(d.from) : d.from, to: typeof d.to === "string" ? redactUrl(d.to) : d.to };
     } else if ((d == null ? void 0 : d.request) && typeof d.request.url === "string") {
       data = { ...d, request: { ...d.request, url: redactUrl(d.request.url) } };
+    } else if ((d == null ? void 0 : d.element) && (typeof d.element.formAction === "string" || typeof d.element.href === "string")) {
+      const el = { ...d.element };
+      if (typeof el.formAction === "string") el.formAction = redactUrl(el.formAction);
+      if (typeof el.href === "string") el.href = redactUrl(el.href);
+      data = { ...d, element: el };
     }
     return page === e.page && data === e.data ? e : { ...e, page, data };
   }

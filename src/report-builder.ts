@@ -150,6 +150,12 @@ function scrubEventUrls(e: TraceBugEvent): TraceBugEvent {
     data = { ...d, from: typeof d.from === "string" ? redactUrl(d.from) : d.from, to: typeof d.to === "string" ? redactUrl(d.to) : d.to };
   } else if (d?.request && typeof d.request.url === "string") {
     data = { ...d, request: { ...d.request, url: redactUrl(d.request.url) } };
+  } else if (d?.element && (typeof d.element.formAction === "string" || typeof d.element.href === "string")) {
+    // A clicked/typed element's form action (defaults to the page URL) and link.
+    const el = { ...d.element };
+    if (typeof el.formAction === "string") el.formAction = redactUrl(el.formAction);
+    if (typeof el.href === "string") el.href = redactUrl(el.href);
+    data = { ...d, element: el };
   }
   return page === e.page && data === e.data ? e : { ...e, page, data };
 }
