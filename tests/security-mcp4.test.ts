@@ -21,6 +21,7 @@ import {
   toolGetScreenshot, toolGetPlaywrightTest, toolResolveStack, toolGetFixContext, toolMarkFixed,
   parseReportFile, readFileStable,
 } from "../cli/mcp-server";
+import { toolGetFinding, toolCompareAudits } from "../cli/audit-tools";
 
 const MARK = "ZQXINJECT"; // letters only: survives every shape filter, so a filter is never the "fix"
 const m = (s = "") => `${s}${MARK}${s ? "" : ""}`;
@@ -76,14 +77,45 @@ function unlabelled(result: { untrustedFields?: string[] } & Record<string, unkn
   return markedPaths(result).filter((p) => !labels.some((u) => p === u || p.startsWith(`${u}.`) || p.startsWith(`${u}[]`)));
 }
 
+/** A saved test's Replay run with the marker in every field, including the
+ *  ones TraceBug writes as fixed values (result, kinds, statuses, numbers). */
+function hostileTestRunPayload(): BundlePayload {
+  const p = hostilePayload() as unknown as Record<string, unknown>;
+  p.testRun = {
+    testId: MARK, name: m("Checkout test "), site: `https://${MARK}.test`, startUrl: `https://shop.test/${MARK}`,
+    result: MARK, ranAt: MARK, durationMs: MARK, failedStepNumber: MARK, failedStepLabel: m("Pay "),
+    message: m("msg "), expected: m("exp "), actual: m("act "), recordedBug: m("bug "),
+    steps: [{ n: MARK, label: m("Click "), kind: MARK, status: MARK }],
+    consoleErrors: [m("ce ")], failedRequests: [m("fr ")], checks: MARK,
+  };
+  return p as unknown as BundlePayload;
+}
+
+/** A source map whose sources, names and file name carry the marker: the
+ *  searched folder can be someone else's repo or download. */
+function writeHostileMap(folder: string) {
+  fs.writeFileSync(path.join(folder, `${MARK}.js.map`), JSON.stringify({
+    version: 3, file: `${MARK}.js`, sources: [`src/${MARK}.ts`], names: [MARK], mappings: "AAAAA",
+  }));
+}
+
+// Everything lives in a folder whose NAME carries the marker, under report file
+// names that carry it too: whoever hands over a zip or a folder picks both.
+let root = "";
 let dir = "";
 let file = "";
+let runFile = "";
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-mcp4-"));
-  file = path.join(dir, "tracebug-hostile.html");
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "tb-mcp4-"));
+  dir = path.join(root, `reports-${MARK}`);
+  fs.mkdirSync(dir);
+  file = path.join(dir, `tracebug-${MARK}.html`);
+  runFile = path.join(dir, `tracebug-run-${MARK}.html`);
   fs.writeFileSync(file, buildReplayHtml(hostilePayload()), "utf8");
+  fs.writeFileSync(runFile, buildReplayHtml(hostileTestRunPayload()), "utf8");
+  writeHostileMap(dir);
 });
-afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
 describe("MCP-4: page-derived text is labelled in every bug tool", () => {
   it("get_fix_context labels the stack frames it returns (the original finding)", () => {
@@ -92,24 +124,90 @@ describe("MCP-4: page-derived text is labelled in every bug tool", () => {
     expect(r.untrustedFields).toEqual(expect.arrayContaining(["error.topFrames[].fn", "error.topFrames[].bundled"]));
   });
 
-  const tools: Array<[string, () => unknown]> = [
+  // Every bug tool, on a bug report and on a test-run report. The marked
+  // strings include TraceBug's own text (investigationGuide, nextStep, note,
+  // howToUse…): those are unlabelled, so any marker in them fails here.
+  const tools: Array<[string, (f: string) => unknown]> = [
     ["list_bug_reports", () => toolListBugReports(dir, { dir })],
-    ["get_bug_report", () => toolGetBugReport(dir, { file })],
-    ["get_console_errors", () => toolGetConsoleErrors(dir, { file })],
-    ["get_network_activity", () => toolGetNetworkActivity(dir, { file })],
-    ["get_repro_steps", () => toolGetReproSteps(dir, { file })],
-    ["get_screenshot", () => toolGetScreenshot(dir, { file, index: 0 })],
-    ["get_playwright_test", () => toolGetPlaywrightTest(dir, { file })],
-    ["resolve_stack", () => toolResolveStack(dir, { file, searchDir: dir })],
-    ["get_fix_context", () => toolGetFixContext(dir, { file, searchDir: dir })],
-    ["mark_fixed", () => toolMarkFixed(dir, { file, summary: "Fixed the total", files: ["src/cart.ts"] }, () => 1765000001000)],
+    ["get_bug_report", (f) => toolGetBugReport(dir, { file: f })],
+    ["get_console_errors", (f) => toolGetConsoleErrors(dir, { file: f })],
+    ["get_network_activity", (f) => toolGetNetworkActivity(dir, { file: f })],
+    ["get_repro_steps", (f) => toolGetReproSteps(dir, { file: f })],
+    ["get_screenshot", (f) => toolGetScreenshot(dir, { file: f, index: 0 })],
+    ["get_playwright_test", (f) => toolGetPlaywrightTest(dir, { file: f })],
+    ["resolve_stack", (f) => toolResolveStack(dir, { file: f, searchDir: dir })],
+    ["get_fix_context", (f) => toolGetFixContext(dir, { file: f, searchDir: dir })],
+    ["mark_fixed", (f) => toolMarkFixed(dir, { file: f, summary: "Fixed the total", files: ["src/cart.ts"] }, () => 1765000001000)],
   ];
   for (const [name, call] of tools) {
-    it(`${name}: no marked string outside untrustedFields`, () => {
-      const r = call() as { untrustedFields?: string[] } & Record<string, unknown>;
-      expect(unlabelled(r), `${name} returned page text at unlabelled paths`).toEqual([]);
-    });
+    for (const kind of ["bug report", "test run"] as const) {
+      it(`${name} (${kind}): no marked string outside untrustedFields`, () => {
+        const r = call(kind === "bug report" ? file : runFile) as { untrustedFields?: string[] } & Record<string, unknown>;
+        expect(unlabelled(r), `${name} returned report text at unlabelled paths`).toEqual([]);
+      });
+    }
   }
+
+  it("the map lookup really ran (map text and the map's path reach the result, labelled)", () => {
+    const r = toolResolveStack(dir, { file, searchDir: dir }) as unknown as { stacks: Array<{ frames: Array<{ original: string | null; mapFile: string | null }> }> };
+    const frame = r.stacks[0].frames[0];
+    expect(frame.original).toContain(MARK);
+    expect(frame.mapFile).toContain(MARK);
+  });
+
+  it("test-run fields TraceBug writes as fixed values are normalised, not passed on", () => {
+    const r = toolGetBugReport(dir, { file: runFile }) as unknown as { testRun: Record<string, unknown> & { steps: Array<Record<string, unknown>> } };
+    expect(r.testRun.result).toBe("error");
+    expect(r.testRun.ranAt).toBe("");
+    expect(r.testRun.durationMs).toBe(0);
+    expect(r.testRun.failedStepNumber).toBeNull();
+    expect(r.testRun.checks).toBeUndefined();
+    expect(r.testRun.steps[0]).toMatchObject({ n: 1, kind: "other", status: "not run" });
+    const listed = toolListBugReports(dir, { dir }) as unknown as { reports: Array<{ testRun: Record<string, unknown> | null }> };
+    const run = listed.reports.find((x) => x.testRun)!.testRun!;
+    expect(run.result).toBe("error");
+    expect(run.failedStepNumber).toBeNull();
+  });
+
+  it("error paths name no report file or folder: a lookup that finds nothing", () => {
+    let message = "";
+    try { toolGetBugReport(dir, { file: "no-such-report-anywhere" }); } catch (e) { message = String((e as Error).message); }
+    expect(message).toMatch(/Not a TraceBug export/);
+    expect(message).toMatch(/list_bug_reports/);
+    expect(message).not.toContain(MARK);
+  });
+
+  it("error paths name no report-derived id: get_finding with an unknown id", () => {
+    const run = { categories: [], findings: [{ id: `${MARK}-1`, fingerprint: MARK }, { id: `${MARK}-2`, fingerprint: MARK }] };
+    let message = "";
+    try { toolGetFinding(() => ({ payload: { audit: run as never, meta: { title: "a" } }, resolved: file }), { file, findingId: "nope" }); }
+    catch (e) { message = String((e as Error).message); }
+    expect(message).toMatch(/No finding/);
+    expect(message).not.toContain(MARK);
+  });
+
+  it("compare_audits: report file names only under `untrusted`; a crafted category name never reaches nextStep", () => {
+    const audit = (scannedAt: number, cats: Array<{ name: string; ran: boolean }>) =>
+      ({ url: "https://shop.test/", scannedAt, truncated: 0, categories: cats, findings: [] });
+    const before = audit(1765000000000, [{ name: "seo", ran: true }, { name: MARK, ran: true }]);
+    const after = audit(1765000100000, [{ name: "seo", ran: true }]);
+    const load = (f: string) => ({ payload: { audit: (f === "a" ? before : after) as never, meta: { title: "t" } }, resolved: path.join(dir, `tracebug-audit-${MARK}-${f}.html`) });
+    const r = toolCompareAudits(load, { before: "a", after: "b" }) as unknown as Record<string, unknown> & { untrusted: Record<string, string>; nextStep: string; skippedCategories: string[] };
+    const { untrusted: labelled, note: _note, ...rest } = r;
+    expect(markedPaths(rest)).toEqual([]);
+    expect(labelled.beforeFile).toContain(MARK);
+    expect(r.skippedCategories).not.toContain(MARK);
+    expect(r.nextStep).not.toContain(MARK);
+  });
+
+  it("report text never becomes a path the server touches: only the fixes file appears, inside the folder", () => {
+    const before = new Set(fs.readdirSync(dir));
+    for (const [, call] of tools) { for (const f of [file, runFile]) { try { call(f); } catch { /* refusals are fine */ } } }
+    const added = fs.readdirSync(dir).filter((n) => !before.has(n));
+    expect(added).toEqual(["tracebug-fixes.json"]);
+    // Nothing next to the folder either (a ../ in report text would land there).
+    expect(fs.readdirSync(root)).toEqual([path.basename(dir)]);
+  });
 
   it("stack frame text is clipped, so one frame cannot flood the agent's context", () => {
     const p = hostilePayload() as unknown as { consoleErrors: Array<{ stack: string }>; consoleLogs: Array<{ stack: string }> };
@@ -135,6 +233,10 @@ const canLink = (kind: "file" | "dir" | "junction"): boolean => {
     return true;
   } catch { return false; } finally { fs.rmSync(probe, { recursive: true, force: true }); }
 };
+
+// CI runs on Linux, where links always work: there the linked-file test must
+// run, so an environment that can't link fails it instead of skipping it.
+const LINKS_REQUIRED = !!process.env.CI && process.platform !== "win32";
 
 describe("file boundary: what a crafted request can reach", () => {
   let outside = "";
@@ -186,7 +288,7 @@ describe("file boundary: what a crafted request can reach", () => {
     expect(() => toolGetBugReport(dir, { file: "Private report outside" })).toThrow(/Not a TraceBug export/);
   });
 
-  it.runIf(canLink("file"))("a linked FILE inside --dir that leads out is not read by a scan or a name lookup", () => {
+  it.runIf(canLink("file") || LINKS_REQUIRED)("a linked FILE inside --dir that leads out is not read by a scan or a name lookup", () => {
     fs.symlinkSync(outsideReport, path.join(dir, "tracebug-linked.html"), "file");
     expect(() => toolGetBugReport(dir, { file: path.join(dir, "tracebug-linked.html") })).toThrow(/outside the folders/);
     const listed = toolListBugReports(dir, {}) as { reports: Array<{ title: string }> };
@@ -196,10 +298,10 @@ describe("file boundary: what a crafted request can reach", () => {
   });
 
   it("legitimate path forms still work: relative, bare name, title fragment, short (8.3) form of --dir", () => {
-    expect((toolGetBugReport(dir, { file: "tracebug-hostile.html" }) as { title: string }).title).toContain("Checkout");
+    expect((toolGetBugReport(dir, { file: path.basename(file) }) as { title: string }).title).toContain("Checkout");
     expect((toolGetBugReport(dir, { file: "Checkout fails" }) as { title: string }).title).toContain("Checkout");
     const longDir = fs.realpathSync.native(dir);
-    expect((toolGetBugReport(dir, { file: path.join(longDir, "tracebug-hostile.html") }) as { title: string }).title).toContain("Checkout");
+    expect((toolGetBugReport(dir, { file: path.join(longDir, path.basename(file)) }) as { title: string }).title).toContain("Checkout");
   });
 
   it("readFileStable refuses a file that changed identity between the check and the read", () => {

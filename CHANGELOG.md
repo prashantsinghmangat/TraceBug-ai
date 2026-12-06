@@ -176,14 +176,17 @@ All notable changes to TraceBug are documented here.
 
 ### Fixed
 
-- **MCP: every piece of text from a report is marked as data, and only files that were checked are read.** An
-  export is a file someone else can make, so the agent is told which fields came from it. `get_fix_context` now
-  marks its stack frames (function names and file names, which the page controls) and clips them; the request
-  method, environment, screenshot and spec file names, and `mark_fixed`'s ticket id are marked too, and severity
-  and priority accept only TraceBug's own values. TraceBug's own instructions (the investigation guide, the spec
-  steps) never quote report text: they name the field, and React file locations must be project-relative. Folder
-  scans no longer follow a linked file, a file is read only if it is still the one that was checked, and
-  `mark_fixed` writes next to the report's real location.
+- **MCP: text from a report is marked as data, and only files that were checked are read.** An export is a file
+  someone else can make, so the agent is told which fields came from it, including names chosen by whoever made
+  the file. Marked now: `get_fix_context`'s stack frames (function names and file names, which the page
+  controls, also clipped), the request method, environment, a saved test's id, site and labels, report, folder,
+  screenshot, spec and source-map file names, source-map results, and `mark_fixed`'s ticket id and file. Values
+  TraceBug writes itself are checked instead of passed on: severity, priority, a test run's result, step kinds and
+  statuses, numbers and times, audit category names. TraceBug's own text (the investigation guide, spec steps,
+  next steps, notes, error messages) never quotes report text or file names: it names the field, or counts and
+  points at `list_bug_reports`; React file locations must be project-relative. Folder scans no longer follow a
+  linked file, a file is read only if it is still the one that was checked, and `mark_fixed` writes next to the
+  report's real location. Marking tells the agent; the read and write limits are what keep it in bounds.
 - **Masked and blurred areas stay out of everything captured.** Anything marked `tb-mask`, `tb-block` or
   `data-tb-mask`, including what you blur, is now a solid box in every screenshot (toolbar, recording bar, region,
   and the screenshot of a failed Replay run); before, page screenshots showed it in full and extension screenshots

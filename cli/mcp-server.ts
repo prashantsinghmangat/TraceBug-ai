@@ -117,6 +117,58 @@ function isTestRun(t: unknown): t is TestRunBlock {
   return !!t && typeof t === "object" && Array.isArray((t as TestRunBlock).steps) && typeof (t as TestRunBlock).name === "string";
 }
 
+// What TraceBug itself writes in a test-run block (exporters/test-run-export.ts,
+// test-steps.ts). Anything else in a crafted export is replaced, never passed on.
+const RUN_RESULTS = new Set(["passed", "failed", "stopped", "error"]);
+const STEP_KINDS = new Set(["click", "type", "check", "uncheck", "select", "assert", "navigate", "wait_url"]);
+const STEP_STATUSES = new Set(["passed", "failed", "not run"]);
+
+/**
+ * The test-run block with every field either one of TraceBug's own values
+ * (result, step kind and status, numbers, time) or plain text that the tools
+ * list in untrustedFields (names, labels, messages, URLs). Applied once, in
+ * parseReportFile, so every tool and the test-run guide see the same copy (MCP-4).
+ */
+export function safeTestRun(t: TestRunBlock): TestRunBlock {
+  const text = (v: unknown): string => (typeof v === "string" ? v : "");
+  const textOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+  const stepNo = (v: unknown): number | null => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : null);
+  return {
+    testId: typeof t.testId === "string" && /^[\w.-]{1,128}$/.test(t.testId) ? t.testId : "",
+    name: text(t.name),
+    site: text(t.site),
+    startUrl: text(t.startUrl),
+    result: RUN_RESULTS.has(t.result) ? t.result : "error",
+    ranAt: isoTime(t.ranAt) ?? "",
+    durationMs: count(t.durationMs),
+    failedStepNumber: stepNo(t.failedStepNumber),
+    failedStepLabel: textOrNull(t.failedStepLabel),
+    message: textOrNull(t.message),
+    expected: textOrNull(t.expected),
+    actual: textOrNull(t.actual),
+    recordedBug: textOrNull(t.recordedBug),
+    steps: t.steps.map((s, i) => ({
+      n: stepNo(s && s.n) ?? i + 1,
+      label: text(s && s.label),
+      kind: s && STEP_KINDS.has(s.kind) ? s.kind : "other",
+      status: s && STEP_STATUSES.has(s.status) ? s.status : "not run",
+    })),
+    consoleErrors: strings(t.consoleErrors),
+    failedRequests: strings(t.failedRequests),
+    ...(typeof t.checks === "number" && Number.isInteger(t.checks) && t.checks >= 0 ? { checks: t.checks } : {}),
+  };
+}
+
+/** Fields TraceBug writes as fixed values, made safe once for every tool. */
+function normalisePayload(p: ReportPayload): ReportPayload {
+  if (p.testRun !== undefined && p.testRun !== null) {
+    p.testRun = isTestRun(p.testRun) ? safeTestRun(p.testRun) : undefined;
+  }
+  return p;
+}
+
 // ── File discovery & parsing ─────────────────────────────────────────────
 
 /** ISO time for a report timestamp; null instead of throwing on a bad value
@@ -190,11 +242,11 @@ export function parseReportFile(filePath: string): ReportPayload | null {
       const m = TB_DATA_RE.exec(raw);
       if (!m) return null;
       const payload = JSON.parse(m[1].replace(/<\\\/script>/gi, "</script>"));
-      return isReportPayload(payload) ? payload : null;
+      return isReportPayload(payload) ? normalisePayload(payload) : null;
     }
     if (filePath.endsWith(".json")) {
       const payload = JSON.parse(raw);
-      return isReportPayload(payload) ? payload : null;
+      return isReportPayload(payload) ? normalisePayload(payload) : null;
     }
   } catch {
     return null;
@@ -351,17 +403,14 @@ function requireReport(baseDir: string, file: string): { payload: ReportPayload;
   }
   if (match) return { payload: parseReportFile(match)!, resolved: match };
 
-  // A busy Downloads folder can hold hundreds of exports; name a few and
-  // point at list_bug_reports (newest first) instead of dumping them all.
-  const SHOWN = 10;
-  const available = candidates.slice(0, SHOWN).map((c) => displayReportName(baseDir, c));
-  const more = candidates.length - available.length;
+  // Report file names are whatever the file's maker chose, so an error (which
+  // can't carry untrustedFields) gives a count and points at list_bug_reports,
+  // where the names come back labelled (MCP-4).
   throw new Error(
     `Not a TraceBug export: ${file}. ` +
-      (available.length
-        ? `Some available reports: ${available.join(", ")}` +
-          (more > 0 ? ` (and ${more} more; call list_bug_reports for all of them, newest first)` : "")
-        : `No reports found under ${baseDir}, Downloads, or Desktop — pass an absolute path, or point the server's --dir at your reports folder.`)
+      (candidates.length
+        ? `${candidates.length} report${candidates.length === 1 ? " is" : "s are"} available: call list_bug_reports for their names (newest first).`
+        : "No reports found under --dir, the working directory, Downloads or Desktop. Pass an absolute path, or point the server's --dir at your reports folder.")
   );
 }
 
@@ -578,12 +627,13 @@ export function toolMarkFixed(
     throw e;
   }
   return {
-    ...untrusted(["ticket"]),
+    // The path holds folder and file names the report's sender may have chosen.
+    ...untrusted(["ticket", "fixesFile"]),
     recorded: true,
     ticket: payload.meta.sessionId,
     fixesFile: target,
     nextStep:
-      `Tell the user: in TraceBug Home → Captures, click "Import agent fixes" and pick ${target}. ` +
+      'Tell the user: in TraceBug Home → Captures, click "Import agent fixes" and pick the file named in fixesFile. ' +
       "The ticket moves to Dev done with your summary. Nothing was sent anywhere.",
   };
 }
@@ -655,7 +705,10 @@ export function toolListBugReports(baseDir: string, args: { dir?: string }) {
   // means reports[0]; scan order is filesystem order, which says nothing.
   reports.sort((a, b) => (Date.parse(b.generatedAt ?? "") || 0) - (Date.parse(a.generatedAt ?? "") || 0));
   return {
-    ...untrusted(["reports[].title", "reports[].summary", "reports[].page", "reports[].rootCause", "reports[].testRun.name"]),
+    ...untrusted([
+      "reports[].file", "reports[].title", "reports[].summary", "reports[].page", "reports[].rootCause",
+      "reports[].testRun.name", "scannedDir",
+    ]),
     count: reports.length,
     scannedDir: args.dir ? scanDir : (AUTO_DISCOVER ? knownReportDirs(baseDir).join(", ") : baseDir),
     reports,
@@ -671,7 +724,7 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
     ...untrusted([
       "title", "summary", "page", "environment", "environmentDetails", "description", "rootCause",
       "annotations", "elementAnnotations", "video.comments", "voiceNotes", "screenshots[].filename", "evidence",
-      "testRun.name", "testRun.startUrl", "testRun.steps[].label", "testRun.failedStepLabel", "testRun.message",
+      "testRun.testId", "testRun.name", "testRun.site", "testRun.startUrl", "testRun.steps[].label", "testRun.failedStepLabel", "testRun.message",
       "testRun.expected", "testRun.actual", "testRun.recordedBug", "testRun.consoleErrors", "testRun.failedRequests",
     ]),
     title: p.meta.title,
@@ -835,7 +888,7 @@ export function toolGetPlaywrightTest(baseDir: string, args: { file: string }) {
   const expectedChecks = countSpecChecks(p.playwrightTest);
   return {
     // The spec quotes selectors, typed values and URLs from the page.
-    ...untrusted(["spec", "filename"]),
+    ...untrusted(["spec", "filename", "sourceReport"]),
     filename,
     spec: p.playwrightTest,
     sourceReport: path.basename(resolved),
@@ -857,11 +910,6 @@ export function toolGetPlaywrightTest(baseDir: string, args: { file: string }) {
   };
 }
 
-/** How many tester-added expected-result checks a generated spec asserts.
- *  The generator writes one marker comment per check (exporters/playwright-test.ts). */
-/** The spec filename the howToUse lines tell an agent to save and run. The
- *  exporter slugs it, but the file can be crafted: anything but a plain
- *  `name.spec.ts` (no path, no shell characters) falls back to the default. */
 /** Text cut to `max` characters, never null (stack frames always have text). */
 function clipText(text: string, max: number): string {
   const s = typeof text === "string" ? text : "";
@@ -884,10 +932,15 @@ export function httpMethod(v: unknown): string {
   return typeof v === "string" && /^[A-Za-z]{1,16}$/.test(v) ? v.toUpperCase() : "OTHER";
 }
 
+/** The spec filename get_playwright_test returns (labelled; howToUse names the
+ *  field). The exporter slugs it, but the file can be crafted: anything but a
+ *  plain `name.spec.ts` (no path, no shell characters) falls back to the default. */
 export function safeSpecFilename(name: unknown): string {
   return typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}.spec.ts$/.test(name) ? name : "tracebug-bug.spec.ts";
 }
 
+/** How many tester-added expected-result checks a generated spec asserts.
+ *  The generator writes one marker comment per check (exporters/playwright-test.ts). */
 export function countSpecChecks(spec: string | undefined): number {
   return (spec || "").split("// Expected behaviour (checked by the tester)").length - 1;
 }
@@ -943,11 +996,14 @@ export function toolResolveStack(baseDir: string, args: { file: string; searchDi
   });
   const anyResolved = resolved.some((r) => r.frames.some((f) => f.original));
   return {
-    ...untrusted(["stacks[].error", "stacks[].frames[].fn", "stacks[].frames[].bundled"]),
+    ...untrusted([
+      "stacks[].error", "stacks[].frames[].fn", "stacks[].frames[].bundled",
+      "stacks[].frames[].original", "stacks[].frames[].mapFile", "searchDir",
+    ]),
     searchDir,
     note: anyResolved
       ? "original = source file:line:column from the matching .map file — search the codebase there."
-      : `No .map files matched under ${searchDir}. Build with sourcemaps enabled, or pass searchDir pointing at the build output.`,
+      : "No .map files matched under the folder in searchDir. Build with sourcemaps enabled, or pass searchDir pointing at the build output.",
     stacks: resolved,
   };
 }
@@ -999,7 +1055,8 @@ export function toolGetFixContext(baseDir: string, args: { file: string; searchD
     ...untrusted([
       "title", "rootCause", "failingRequest.method", "failingRequest.url", "failingRequest.responseSnippet",
       "triggeringAction.action", "triggeringAction.detail", "error.message", "error.topFrames[].fn",
-      "error.topFrames[].bundled", "componentFiles", "failingTest.filename",
+      "error.topFrames[].bundled", "error.topFrames[].original", "error.topFrames[].mapFile",
+      "componentFiles", "failingTest.filename",
     ]),
     title: p.meta.title,
     rootCause: p.rootCauseHint ?? p.meta.rootCause ?? null,

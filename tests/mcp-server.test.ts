@@ -249,10 +249,12 @@ describe('tool handlers', () => {
     expect(byTitle.title).toContain('Vendor Update Fails');
   });
 
-  it('unresolvable file errors list the available reports', () => {
+  it('unresolvable file errors count the available reports and point at list_bug_reports', () => {
     const r = callTool(tmpDir, 'get_bug_report', { file: 'zzz-no-such-thing' });
     expect(r.isError).toBe(true);
-    expect(r.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('bug-report.html') });
+    expect(r.content[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/\d+ reports? (is|are) available: call list_bug_reports/) });
+    // Report file names are the maker's choice: an error can't label them (MCP-4).
+    expect(r.content[0].text).not.toContain('bug-report.html');
   });
 
   it('get_console_errors prefers full consoleLogs', () => {

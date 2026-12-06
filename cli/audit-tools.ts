@@ -58,7 +58,8 @@ function requireAudit(load: Loader, file: string): { run: AuditRun; resolved: st
   const run = payload.audit;
   if (!run || !Array.isArray(run.categories) || !Array.isArray(run.findings)) {
     throw new Error(
-      `${path.basename(resolved)} is a bug report without a Site Audit. Ask the user to open the page, run Audit in TraceBug and click "Export report"; list_bug_reports shows kind: "audit" for those files.`,
+      // No file name: a title-fragment lookup can resolve to a file the agent never named (MCP-4).
+      `That report is a bug report without a Site Audit. Ask the user to open the page, run Audit in TraceBug and click "Export report"; list_bug_reports shows kind: "audit" for those files.`,
     );
   }
   return { run, resolved };
@@ -194,7 +195,8 @@ export function toolGetFinding(
   if (!wanted) throw new Error("get_finding needs `findingId`: one of the `id` values get_audit lists.");
   const f = run.findings.find((x) => x.id === wanted || x.fingerprint === wanted);
   if (!f) {
-    throw new Error(`No finding "${wanted}" in this audit. get_audit lists the ids (${run.findings.slice(0, 5).map((x) => x.id).join(", ")}${run.findings.length > 5 ? ", …" : ""}).`);
+    // The ids come from the export: count them, don't quote them (MCP-4).
+    throw new Error(`No finding "${wanted}" in this audit. It has ${run.findings.length} finding(s); get_audit lists their ids.`);
   }
   const ev = f.evidence ?? {};
   const hints = [...(ev.hints ?? [])];
@@ -249,21 +251,26 @@ export function toolCompareAudits(load: Loader, args: { before: string; after: s
     return { comparable: false, reason: c.reason ?? "These audits are of different pages.", note: UNTRUSTED_NOTE, untrusted: { beforeUrl: before.run.url, afterUrl: after.run.url } };
   }
   const allFixed = c.new.length === 0 && c.regressed.length === 0 && c.stillPresent.length === 0;
+  // Category names come from the exports: only TraceBug's own reach the result
+  // and the nextStep text (MCP-4).
+  const skippedCategories = c.skippedCategories.filter((x) => CATEGORIES.includes(x));
   return {
     comparable: true,
     note: UNTRUSTED_NOTE,
     ...(swapped ? { swappedNote: "The arguments were given newest first; compared in scan order instead." } : {}),
-    before: { file: path.basename(before.resolved), scannedAt: new Date(before.run.scannedAt).toISOString() },
-    after: { file: path.basename(after.resolved), scannedAt: new Date(after.run.scannedAt).toISOString() },
+    before: { scannedAt: new Date(before.run.scannedAt).toISOString() },
+    after: { scannedAt: new Date(after.run.scannedAt).toISOString() },
+    // The report file names are whatever their maker chose.
+    untrusted: { beforeFile: path.basename(before.resolved), afterFile: path.basename(after.resolved) },
     summary: { fixed: c.fixed.length, stillPresent: c.stillPresent.length, new: c.new.length, regressed: c.regressed.length },
-    skippedCategories: c.skippedCategories,
+    skippedCategories,
     incomplete: c.incomplete,
     fixed: c.fixed.map(findingRow),
     stillPresent: c.stillPresent.map((s) => ({ ...findingRow(s.after), beforeId: s.before.id, matchedBy: s.matchedBy })),
     regressed: c.regressed.map(findingRow),
     new: c.new.map(findingRow),
     nextStep: [
-      c.skippedCategories.length ? `Not compared (did not run both times): ${c.skippedCategories.join(", ")} — say so, don't report them as fixed.` : "",
+      skippedCategories.length ? `Not compared (did not run both times): ${skippedCategories.join(", ")} — say so, don't report them as fixed.` : "",
       c.incomplete ? "One run hit the findings cap, so some findings may be missing from both lists." : "",
       c.regressed.length ? "Regressions are new findings in a category where something was fixed: likely side effects of the change. Look at them first." : "",
       allFixed ? "Every finding from the first run is gone and nothing new appeared in the categories compared." : "",
