@@ -299,6 +299,8 @@ function applyProviderUI() {
   // Ollama runs locally and needs no key; it does need a base URL.
   $("aiKeyWrap").style.display = p === "ollama" ? "none" : "block";
   $("aiBaseWrap").style.display = p === "ollama" ? "block" : "none";
+  // Ollama has no key: the button clears the saved provider settings.
+  $("aiClear").textContent = p === "ollama" ? "Remove settings" : "Remove key";
   if (!$("aiModel").value) $("aiModel").placeholder = DEFAULT_MODELS[p] || "";
 }
 

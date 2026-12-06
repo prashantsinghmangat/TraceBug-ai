@@ -20052,10 +20052,30 @@ var TraceBugExtensionModule = (() => {
     }
     return _loadPromise;
   }
+  function scrubSrcset(v2) {
+    return v2.split(/,(?=\s)/).map((cand) => {
+      const m = cand.match(/^(\s*)(\S+)(.*)$/s);
+      if (!m || NOT_A_URL_RE.test(m[2])) return cand;
+      return m[1] + redactUrl(m[2]) + m[3];
+    }).join(",");
+  }
   function scrubUrlAttrs(attrs) {
     for (const k of URL_ATTRS) {
       const v2 = attrs[k];
       if (typeof v2 !== "string" || !v2 || NOT_A_URL_RE.test(v2)) continue;
+      const r2 = redactUrl(v2);
+      if (r2 !== v2) attrs[k] = r2;
+    }
+    for (const k of SRCSET_ATTRS) {
+      const v2 = attrs[k];
+      if (typeof v2 !== "string" || !v2) continue;
+      const r2 = scrubSrcset(v2);
+      if (r2 !== v2) attrs[k] = r2;
+    }
+    for (const k of Object.keys(attrs)) {
+      if (!k.startsWith("data-")) continue;
+      const v2 = attrs[k];
+      if (typeof v2 !== "string" || !URL_VALUE_RE.test(v2)) continue;
       const r2 = redactUrl(v2);
       if (r2 !== v2) attrs[k] = r2;
     }
@@ -20210,7 +20230,7 @@ var TraceBugExtensionModule = (() => {
   function clearStashedDomReplay() {
     _stashed = null;
   }
-  var MASKED_MEDIA_SELECTOR, _recordFn, _loadPromise, _events, _stopFn, _recording, FULL_SNAPSHOT, CHECKOUT_EVERY_MS, SOFT_MAX, HARD_MAX, _hiddenIds, _maskedIds, URL_ATTRS, NOT_A_URL_RE, SECRET_META_RE, MASKED_KEEP_ATTRS, _stashed;
+  var MASKED_MEDIA_SELECTOR, _recordFn, _loadPromise, _events, _stopFn, _recording, FULL_SNAPSHOT, CHECKOUT_EVERY_MS, SOFT_MAX, HARD_MAX, _hiddenIds, _maskedIds, URL_ATTRS, NOT_A_URL_RE, SECRET_META_RE, SRCSET_ATTRS, URL_VALUE_RE, MASKED_KEEP_ATTRS, _stashed;
   var init_rrweb_recorder = __esm({
     "src/rrweb-recorder.ts"() {
       "use strict";
@@ -20230,6 +20250,8 @@ var TraceBugExtensionModule = (() => {
       URL_ATTRS = ["href", "src", "action", "formaction", "poster", "data", "xlink:href"];
       NOT_A_URL_RE = /^\s*(?:data|blob|javascript|about):/i;
       SECRET_META_RE = /csrf|xsrf|token|nonce|secret|api[-_]?key|session|auth/i;
+      SRCSET_ATTRS = ["srcset", "imagesrcset"];
+      URL_VALUE_RE = /^(?:https?:\/\/|\/)\S*$/i;
       MASKED_KEEP_ATTRS = /* @__PURE__ */ new Set([
         "class",
         "style",

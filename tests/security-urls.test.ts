@@ -246,6 +246,25 @@ describe("PRIV-8: rrweb snapshot attributes", () => {
     scrubHiddenInputs(ev, new Set());
     expect(at.href).toBe("https://app.example.test/cb?access_token=[REDACTED]&x=1");
   });
+
+  it("masks tokens in srcset candidates and URL-valued data-* attributes; leaves other data-* alone", () => {
+    const at: Record<string, string> = {
+      srcset: "https://cdn.example.test/a.png?token=SYNTH-A 1x, /b.png?sig=SYNTH-B&w=2 2x, data:image/png;base64,AAAA 3x",
+      "data-src": "https://cdn.example.test/c.png?api_key=SYNTH-C&w=64",
+      "data-label": "token=not-a-url",
+      "data-count": "42",
+    };
+    const ev = { type: 3, data: { source: 0, adds: [], attributes: [{ id: 10, attributes: at }] }, timestamp: 3 } as never;
+    scrubHiddenInputs(ev, new Set());
+    expect(at.srcset).not.toContain("SYNTH-A");
+    expect(at.srcset).not.toContain("SYNTH-B");
+    expect(at.srcset).toContain(" 1x");
+    expect(at.srcset).toContain("w=2 2x");
+    expect(at.srcset).toContain("data:image/png;base64,AAAA 3x");
+    expect(at["data-src"]).toBe("https://cdn.example.test/c.png?api_key=[REDACTED]&w=64");
+    expect(at["data-label"]).toBe("token=not-a-url");
+    expect(at["data-count"]).toBe("42");
+  });
 });
 
 // Found by hand on try.html (2026-12-06): a hash-route token after a query, and a

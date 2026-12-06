@@ -126,10 +126,36 @@ const NOT_A_URL_RE = /^\s*(?:data|blob|javascript|about):/i;
 // <meta name="csrf-token" content="…"> and similar never render; drop the value.
 const SECRET_META_RE = /csrf|xsrf|token|nonce|secret|api[-_]?key|session|auth/i;
 
+// srcset / imagesrcset: "url 1x, url2 480w" - redact each candidate's URL.
+const SRCSET_ATTRS = ["srcset", "imagesrcset"];
+// A data-* value that is a whole URL (absolute or root-relative), e.g. data-src.
+const URL_VALUE_RE = /^(?:https?:\/\/|\/)\S*$/i;
+
+function scrubSrcset(v: string): string {
+  return v.split(/,(?=\s)/).map((cand) => {
+    const m = cand.match(/^(\s*)(\S+)(.*)$/s);
+    if (!m || NOT_A_URL_RE.test(m[2])) return cand;
+    return m[1] + redactUrl(m[2]) + m[3];
+  }).join(",");
+}
+
 function scrubUrlAttrs(attrs: Record<string, unknown>): void {
   for (const k of URL_ATTRS) {
     const v = attrs[k];
     if (typeof v !== "string" || !v || NOT_A_URL_RE.test(v)) continue;
+    const r = redactUrl(v);
+    if (r !== v) attrs[k] = r;
+  }
+  for (const k of SRCSET_ATTRS) {
+    const v = attrs[k];
+    if (typeof v !== "string" || !v) continue;
+    const r = scrubSrcset(v);
+    if (r !== v) attrs[k] = r;
+  }
+  for (const k of Object.keys(attrs)) {
+    if (!k.startsWith("data-")) continue;
+    const v = attrs[k];
+    if (typeof v !== "string" || !URL_VALUE_RE.test(v)) continue;
     const r = redactUrl(v);
     if (r !== v) attrs[k] = r;
   }
