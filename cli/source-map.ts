@@ -188,7 +188,8 @@ export function findMapFile(searchDir: string, bundleBasename: string): string |
     }
     // Files first so shallow matches win before descending.
     for (const e of entries) {
-      if (!e.isDirectory() && e.name === target) return path.join(dir, e.name);
+      // isFile(): a linked .map can point outside the search folder.
+      if (e.isFile() && e.name === target) return path.join(dir, e.name);
     }
     for (const e of entries) {
       if (e.isDirectory() && !MAP_SKIP_DIRS.has(e.name) && !e.name.startsWith(".")) {

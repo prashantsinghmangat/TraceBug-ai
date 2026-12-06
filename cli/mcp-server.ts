@@ -33,7 +33,7 @@ import { endReasonText, isEndReason } from "../src/recording-end";
 // scrub existed (audit PRIV-4): the agent never sees a raw logged secret.
 import { sanitizeLogText } from "../src/sanitize/log-text";
 import { redactUrl } from "../src/url-hygiene";
-import { confineSearchDir, isInsideRoots, sourceRoots } from "./path-scope";
+import { confineSearchDir, isInsideRoots, realPath, sourceRoots } from "./path-scope";
 import type { AuditRun } from "./audit-tools";
 import { auditListing, toolCompareAudits, toolGetAudit, toolGetFinding, UNTRUSTED_NOTE } from "./audit-tools";
 
@@ -139,28 +139,52 @@ export const MAX_READ_BYTES = 200 * 1024 * 1024;
  *  an allowed extension, and a regular file under the size cap. Checked before
  *  any read, so a crafted path never touches the network or a FIFO. */
 export function isSafeLocalFile(filePath: string, exts: string[]): boolean {
-  if (typeof filePath !== "string" || !filePath || filePath.includes("\0")) return false;
-  if (/^[\\/]{2}/.test(filePath)) return false; // \\host\share, //host/share, \\?\, \\.\
+  return safeLocalStat(filePath, exts) !== null;
+}
+
+/** `isSafeLocalFile`, keeping the file's identity for `readFileStable`. */
+function safeLocalStat(filePath: string, exts: string[]): fs.BigIntStats | null {
+  if (typeof filePath !== "string" || !filePath || filePath.includes("\0")) return null;
+  if (/^[\\/]{2}/.test(filePath)) return null; // \\host\share, //host/share, \\?\, \\.\
   const lower = filePath.toLowerCase();
-  if (!exts.some((e) => lower.endsWith(e))) return false;
+  if (!exts.some((e) => lower.endsWith(e))) return null;
   try {
-    const st = fs.statSync(filePath);
-    return st.isFile() && st.size <= MAX_READ_BYTES;
+    const st = fs.statSync(filePath, { bigint: true });
+    return st.isFile() && st.size <= BigInt(MAX_READ_BYTES) ? st : null;
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/**
+ * Read a file only if the file opened is the one that was checked (same
+ * device and file id, still a regular file under the size cap): a file
+ * swapped for another, or for a link elsewhere, between the check and the
+ * read gives null instead of the other file's contents (MCP-4 follow-up).
+ * Reads through the opened handle, so nothing re-resolves the path after.
+ */
+export function readFileStable(filePath: string, checked?: fs.BigIntStats | null): string | null {
+  let fd: number | null = null;
+  try {
+    const before = checked ?? fs.statSync(filePath, { bigint: true });
+    fd = fs.openSync(filePath, "r");
+    const now = fs.fstatSync(fd, { bigint: true });
+    if (!now.isFile() || now.ino !== before.ino || now.dev !== before.dev || now.size > BigInt(MAX_READ_BYTES)) return null;
+    return fs.readFileSync(fd, "utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch { /* already closed */ } }
   }
 }
 
 /** Extract the embedded report payload from a TraceBug export file.
  *  Returns null when the file is not a TraceBug export. */
 export function parseReportFile(filePath: string): ReportPayload | null {
-  if (!isSafeLocalFile(filePath, [".html", ".json"])) return null;
-  let raw: string;
-  try {
-    raw = fs.readFileSync(filePath, "utf8");
-  } catch {
-    return null;
-  }
+  const checked = safeLocalStat(filePath, [".html", ".json"]);
+  if (!checked) return null;
+  const raw = readFileStable(filePath, checked);
+  if (raw === null) return null;
   try {
     if (filePath.endsWith(".html")) {
       const m = TB_DATA_RE.exec(raw);
@@ -213,7 +237,9 @@ export function scanReportFiles(dir: string, depth = 0, opts: ScanOpts = {}): st
       if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith(".")) {
         found.push(...scanReportFiles(full, depth + 1, opts));
       }
-    } else if (entry.name.endsWith(".html") || entry.name.endsWith(".json")) {
+    } else if (entry.isFile() && (entry.name.endsWith(".html") || entry.name.endsWith(".json"))) {
+      // isFile(): a linked file is not followed, like a linked folder. A link
+      // in Downloads can point anywhere; the roots check is on real paths.
       if (opts.nameFilter && !opts.nameFilter(entry.name)) continue;
       if (parseReportFile(full) !== null) found.push(full);
     }
@@ -303,8 +329,11 @@ function requireReport(baseDir: string, file: string): { payload: ReportPayload;
   }
   for (const direct of directCandidates) {
     if (!isInsideRoots(direct, roots)) continue;
-    const p = parseReportFile(direct);
-    if (p) return { payload: p, resolved: direct };
+    // Read the real path that was just checked, not the name again: a link in
+    // the name cannot be re-pointed between the check and the read.
+    const real = realPath(direct);
+    const p = parseReportFile(real);
+    if (p) return { payload: p, resolved: real };
   }
 
   // Fall back to searching baseDir + the well-known export folders (Downloads,
@@ -488,7 +517,7 @@ export function buildInvestigationGuide(p: ReportPayload): string[] {
     const files = componentFiles(p);
     if (files.length > 0) {
       steps.push(
-        `[HIGH] The annotated element${n === 1 ? " was" : "s were"} rendered by React code at ${files.slice(0, 3).join(", ")} (from the dev build, see elementAnnotations[].component) — open ${files.length === 1 ? "that file" : "those files"} first. React 19 builds give the file without a line.`
+        `[HIGH] The annotated element${n === 1 ? " was" : "s were"} rendered by React code in this codebase: the file${files.length === 1 ? " is" : "s are"} listed in get_fix_context.componentFiles (from the dev build, see elementAnnotations[].component) — open ${files.length === 1 ? "it" : "them"} first. React 19 builds give the file without a line.`
       );
     }
   }
@@ -522,7 +551,8 @@ export function toolMarkFixed(
   const summary = typeof args.summary === "string" ? args.summary.trim() : "";
   if (!summary) throw new Error("Give a short summary of what you changed and why.");
   const files = Array.isArray(args.files) ? args.files.filter((f): f is string => typeof f === "string") : [];
-  const target = path.join(path.dirname(resolved), FIXES_FILE);
+  // Next to the report's real path (resolved is one), inside the read roots.
+  const target = path.join(path.dirname(realPath(resolved)), FIXES_FILE);
   let existing: string | null = null;
   // A report folder can come from anyone (a zip, a repo): never follow a
   // planted `tracebug-fixes.json` symlink (it could point at ~/.bashrc or a
@@ -548,6 +578,7 @@ export function toolMarkFixed(
     throw e;
   }
   return {
+    ...untrusted(["ticket"]),
     recorded: true,
     ticket: payload.meta.sessionId,
     fixesFile: target,
@@ -606,8 +637,8 @@ export function toolListBugReports(baseDir: string, args: { dir?: string }) {
       testRun: isTestRun(p.testRun) ? { name: p.testRun.name, result: p.testRun.result, failedStepNumber: p.testRun.failedStepNumber } : null,
       title: p.meta.title,
       summary: p.meta.summary,
-      severity: p.meta.severity,
-      priority: p.meta.priority ?? null,
+      severity: knownSeverity(p.meta.severity),
+      priority: knownPriority(p.meta.priority),
       page: redactUrl(p.meta.page || ""),
       generatedAt: isoTime(p.meta.generatedAt),
       rootCause: audit ? null : p.rootCauseHint ?? (p.meta.rootCause || null),
@@ -638,15 +669,15 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
   const { payload: p } = requireReport(baseDir, args.file);
   return {
     ...untrusted([
-      "title", "summary", "page", "environmentDetails", "description", "rootCause",
+      "title", "summary", "page", "environment", "environmentDetails", "description", "rootCause",
       "annotations", "elementAnnotations", "video.comments", "voiceNotes", "screenshots[].filename", "evidence",
       "testRun.name", "testRun.startUrl", "testRun.steps[].label", "testRun.failedStepLabel", "testRun.message",
       "testRun.expected", "testRun.actual", "testRun.recordedBug", "testRun.consoleErrors", "testRun.failedRequests",
     ]),
     title: p.meta.title,
     summary: p.meta.summary,
-    severity: p.meta.severity,
-    priority: p.meta.priority ?? null,
+    severity: knownSeverity(p.meta.severity),
+    priority: knownPriority(p.meta.priority),
     page: redactUrl(p.meta.page || ""),
     generatedAt: isoTime(p.meta.generatedAt),
     sessionDurationMs: p.meta.durationMs,
@@ -714,7 +745,7 @@ export function toolGetNetworkActivity(
   const all = p.networkRequests ?? [];
   const { rows, paging } = page(args.failuresOnly !== false ? failures : all.length ? all : failures, args);
   return {
-    ...untrusted(["requests[].url", "requests[].responseSnippet"]),
+    ...untrusted(["requests[].method", "requests[].url", "requests[].responseSnippet"]),
     failureCount: failures.length,
     totalCaptured: all.length || failures.length,
     showing: args.failuresOnly !== false ? "failures only (pass failuresOnly:false for all requests)" : "all requests",
@@ -728,7 +759,7 @@ export function toolGetNetworkActivity(
         : f.statusUnknown ? "status not exposed by the browser (timing record), not a failure"
         : undefined;
       return {
-        method: r.method,
+        method: httpMethod(r.method),
         url: clip(redactUrl(r.url || ""), 2000),
         status: r.status,
         ...(statusNote ? { statusNote } : {}),
@@ -780,6 +811,7 @@ export function toolGetScreenshot(baseDir: string, args: { file: string; index?:
   const m = /^data:(image\/[a-z+]+);base64,(.+)$/s.exec(shot.dataUrl);
   if (!m) throw new Error(`Screenshot ${index} has an unsupported data URL format.`);
   return {
+    ...untrusted(["filename"]),
     image: { mimeType: m[1], base64: m[2] },
     filename: shot.filename,
     takenAt: isoTime(shot.timestamp),
@@ -803,7 +835,7 @@ export function toolGetPlaywrightTest(baseDir: string, args: { file: string }) {
   const expectedChecks = countSpecChecks(p.playwrightTest);
   return {
     // The spec quotes selectors, typed values and URLs from the page.
-    ...untrusted(["spec"]),
+    ...untrusted(["spec", "filename"]),
     filename,
     spec: p.playwrightTest,
     sourceReport: path.basename(resolved),
@@ -815,10 +847,11 @@ export function toolGetPlaywrightTest(baseDir: string, args: { file: string }) {
     rules: SPEC_RULES,
     howToUse: [
       "1. If the project has no Playwright yet: npm i -D @playwright/test && npx playwright install chromium",
-      `2. Save the spec as tests/${filename} (or the project's e2e folder).`,
+      // The filename is page-chosen: name the field, don't quote it (MCP-4).
+      "2. Save `spec` in the project's tests (or e2e) folder, under the name in `filename`.",
       "3. Start the app's dev server, and set BASE_URL to it (e.g. BASE_URL=http://localhost:3000). " +
         "Without BASE_URL the spec runs against the origin the bug was captured on, which may be staging rather than your local fix.",
-      `4. Run: npx playwright test ${filename} — it FAILS while the bug exists (red).`,
+      "4. Run: npx playwright test <that file> — it FAILS while the bug exists (red).",
       "5. Fix the bug and re-run until green (see whatGreenProves).",
     ],
   };
@@ -829,6 +862,28 @@ export function toolGetPlaywrightTest(baseDir: string, args: { file: string }) {
 /** The spec filename the howToUse lines tell an agent to save and run. The
  *  exporter slugs it, but the file can be crafted: anything but a plain
  *  `name.spec.ts` (no path, no shell characters) falls back to the default. */
+/** Text cut to `max` characters, never null (stack frames always have text). */
+function clipText(text: string, max: number): string {
+  const s = typeof text === "string" ? text : "";
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
+// Severity and priority are values TraceBug itself writes; anything else in a
+// crafted export becomes null instead of free text in an unlabelled field.
+const SEVERITIES = new Set(["critical", "high", "medium", "low", "major", "minor", "info"]);
+const PRIORITIES = new Set(["high", "medium", "low"]);
+export function knownSeverity(v: unknown): string | null {
+  return typeof v === "string" && SEVERITIES.has(v.toLowerCase()) ? v : null;
+}
+export function knownPriority(v: unknown): string | null {
+  return typeof v === "string" && PRIORITIES.has(v.toLowerCase()) ? v : null;
+}
+
+/** An HTTP method is a short token; anything else is not passed on as text. */
+export function httpMethod(v: unknown): string {
+  return typeof v === "string" && /^[A-Za-z]{1,16}$/.test(v) ? v.toUpperCase() : "OTHER";
+}
+
 export function safeSpecFilename(name: unknown): string {
   return typeof name === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}.spec.ts$/.test(name) ? name : "tracebug-bug.spec.ts";
 }
@@ -861,10 +916,15 @@ function collectStacks(p: ReportPayload): Array<{ message: string; stack: string
   return out;
 }
 
+/** Longest stack-frame text returned: the function name and the bundled file
+ *  are page-chosen, so one frame must not be able to flood the agent (MCP-4). */
+const FRAME_FN_MAX = 200;
+const FRAME_FILE_MAX = 300;
+
 function frameSummary(f: ResolvedFrame) {
   return {
-    fn: f.fn,
-    bundled: `${f.file}:${f.line}:${f.column}`,
+    fn: clipText(f.fn, FRAME_FN_MAX),
+    bundled: `${clipText(f.file, FRAME_FILE_MAX)}:${f.line}:${f.column}`,
     original: f.original
       ? `${f.original.source}:${f.original.line}:${f.original.column}${f.original.name ? ` (${f.original.name})` : ""}`
       : null,
@@ -907,7 +967,9 @@ function componentFiles(p: ReportPayload): string[] {
     const loc = s && typeof s.file === "string"
       ? (typeof s.line === "number" ? `${s.file}:${s.line}` : s.file)
       : "";
-    if (loc && SAFE.test(loc) && !loc.includes("..") && !out.includes(loc)) out.push(loc);
+    // Project-relative only: an absolute or home path would point the agent at
+    // files outside the project ("/etc/passwd" passes the character check).
+    if (loc && SAFE.test(loc) && !loc.includes("..") && !/^[/~]/.test(loc) && !out.includes(loc)) out.push(loc);
   }
   return out;
 }
@@ -935,14 +997,15 @@ export function toolGetFixContext(baseDir: string, args: { file: string; searchD
 
   return {
     ...untrusted([
-      "title", "rootCause", "failingRequest.url", "failingRequest.responseSnippet",
-      "triggeringAction.action", "triggeringAction.detail", "error.message", "componentFiles",
+      "title", "rootCause", "failingRequest.method", "failingRequest.url", "failingRequest.responseSnippet",
+      "triggeringAction.action", "triggeringAction.detail", "error.message", "error.topFrames[].fn",
+      "error.topFrames[].bundled", "componentFiles", "failingTest.filename",
     ]),
     title: p.meta.title,
     rootCause: p.rootCauseHint ?? p.meta.rootCause ?? null,
     failingRequest: failingRequest
       ? {
-          method: failingRequest.method,
+          method: httpMethod(failingRequest.method),
           url: redactUrl(failingRequest.url || ""),
           status: failingRequest.status,
           responseSnippet: scrubLog(failingRequest.response ?? null),

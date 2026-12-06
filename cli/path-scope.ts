@@ -11,16 +11,18 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-function real(p: string): string {
+/** The canonical path (links, junctions, 8.3 names and case resolved); the
+ *  plain resolved path when it does not exist. */
+export function realPath(p: string): string {
   try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
 }
 
 /** True when `p` (after resolving links) is one of `roots` or inside one. */
 export function isInsideRoots(p: string, roots: readonly string[]): boolean {
   if (typeof p !== "string" || !p || p.includes("\0") || /^[\\/]{2}/.test(p)) return false;
-  const target = real(p);
+  const target = realPath(p);
   return roots.some((r) => {
-    const rel = path.relative(real(r), target);
+    const rel = path.relative(realPath(r), target);
     return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
   });
 }
