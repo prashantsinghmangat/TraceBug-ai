@@ -679,7 +679,12 @@ var TraceBugHome = (() => {
     "one-time",
     "onetime",
     "otp",
-    "iban"
+    "iban",
+    // Owner decision 2026-12-07: typed email addresses and phone numbers are
+    // personal data and are not recorded either (Replay asks for them at run).
+    "email",
+    "e-mail",
+    "phone"
   ];
   var SENSITIVE_FIELD_RE = new RegExp(SENSITIVE_FIELD_WORDS.join("|"), "i");
   var _consoleCapped = /* @__PURE__ */ new Set();

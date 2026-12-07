@@ -243,6 +243,9 @@ All notable changes to TraceBug are documented here.
 
 ### Changed
 
+- **Typed email addresses and phone numbers are no longer recorded.** Email and phone fields (by type, name or
+  `autocomplete`) are stored as `[REDACTED]` in steps, form submits and checks, like passwords. A saved test asks
+  for these values when it runs.
 - **Extension: saved tickets move to TraceBug's own storage.** A ticket saved
   from the extension is stored by the extension, not in the website's storage: the site can no longer read it,
   and it no longer shares the site's ~5 MB. "Saved" still appears only after the save is checked. If the

@@ -187,7 +187,8 @@ describe("capture scrubs before storage (PRIV-4)", () => {
     expectClean(getNetworkFailures()[0].response ?? "");
   });
 
-  it("typed email and phone are still recorded as typed (product policy unchanged)", () => {
+  // Owner decision 2026-12-07: typed email and phone are no longer recorded.
+  it("typed email and phone are redacted (by type, by name, by autocomplete)", () => {
     vi.useFakeTimers();
     document.body.innerHTML = "";
     stops.push(collectInputs(emit));
@@ -199,8 +200,27 @@ describe("capture scrubs before storage (PRIV-4)", () => {
       document.body.appendChild(el);
       el.dispatchEvent(new Event("input", { bubbles: true }));
       vi.advanceTimersByTime(350);
-      expect(emitted.filter((e) => e.type === "input").at(-1)!.data.element.value).toBe(value);
+      expect(emitted.filter((e) => e.type === "input").at(-1)!.data.element.value).toBe("[REDACTED]");
     }
+    // A plain text field named for email/phone, or with an email/tel autocomplete token.
+    for (const attrs of [{ name: "user_email" }, { name: "mobilePhone" }, { name: "contact", autocomplete: "email" }, { name: "x", autocomplete: "tel-national" }]) {
+      const el = document.createElement("input");
+      el.type = "text";
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      el.value = "SYNTHETIC-555-0100";
+      document.body.appendChild(el);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      vi.advanceTimersByTime(350);
+      expect(emitted.filter((e) => e.type === "input").at(-1)!.data.element.value).toBe("[REDACTED]");
+    }
+    // An ordinary field is still recorded.
+    const city = document.createElement("input");
+    city.name = "city";
+    city.value = "Lisbon";
+    document.body.appendChild(city);
+    city.dispatchEvent(new Event("input", { bubbles: true }));
+    vi.advanceTimersByTime(350);
+    expect(emitted.filter((e) => e.type === "input").at(-1)!.data.element.value).toBe("Lisbon");
   });
 
   it("a typed password is still redacted", () => {

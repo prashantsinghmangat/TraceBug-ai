@@ -1662,7 +1662,7 @@ var TraceBugModule = (() => {
     return parts.join(" > ");
   }
   function isSensitiveField(name, inputType = "") {
-    return ["password", "credit-card", "ssn"].includes(inputType) || SENSITIVE_FIELD_RE.test(name || "") || isCustomSensitiveKey(name);
+    return ["password", "credit-card", "ssn", "email", "tel"].includes(inputType) || SENSITIVE_FIELD_RE.test(name || "") || isCustomSensitiveKey(name);
   }
   function isSensitiveElement(el, inputType = "") {
     if (!el || typeof el.getAttribute !== "function") return false;
@@ -2373,10 +2373,15 @@ var TraceBugModule = (() => {
         "one-time",
         "onetime",
         "otp",
-        "iban"
+        "iban",
+        // Owner decision 2026-12-07: typed email addresses and phone numbers are
+        // personal data and are not recorded either (Replay asks for them at run).
+        "email",
+        "e-mail",
+        "phone"
       ];
       SENSITIVE_FIELD_RE = new RegExp(SENSITIVE_FIELD_WORDS.join("|"), "i");
-      SENSITIVE_AUTOCOMPLETE_RE = /\bcc-|password|one-time-code/i;
+      SENSITIVE_AUTOCOMPLETE_RE = /\bcc-|password|one-time-code|\bemail\b|\btel\b/i;
       FIELD_LABEL_ATTRS = ["name", "id", "aria-label", "data-placeholder", "placeholder", "data-testid"];
       CLICK_CONTEXT_MAX_FIELDS = 5;
       CLICK_CONTEXT_SKIP_TYPES = /* @__PURE__ */ new Set([

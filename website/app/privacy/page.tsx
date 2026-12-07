@@ -202,6 +202,7 @@ export default function PrivacyPage() {
             </p>
             <ul className="list-disc pl-6 space-y-1">
               <li>Password fields — values replaced with <code className="text-accent">[REDACTED]</code></li>
+              <li>Email and phone fields — what you type is replaced with <code className="text-accent">[REDACTED]</code>; a replayed test asks for the value when it runs</li>
               <li>Credit card numbers — detected and redacted</li>
               <li>Social Security Numbers — detected and redacted</li>
               <li>API tokens and authorization headers — detected and redacted</li>

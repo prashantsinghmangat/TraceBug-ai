@@ -324,10 +324,14 @@ export const SENSITIVE_FIELD_WORDS = [
   "password", "passwd", "pwd", "secret", "token", "ssn", "credit",
   "cardnumber", "card-number", "card_number", "card number", "ccnum", "cvv", "cvc", "csc",
   "securitycode", "security-code", "security_code", "security code", "one-time", "onetime", "otp", "iban",
+  // Owner decision 2026-12-07: typed email addresses and phone numbers are
+  // personal data and are not recorded either (Replay asks for them at run).
+  "email", "e-mail", "phone",
 ] as const;
 const SENSITIVE_FIELD_RE = new RegExp(SENSITIVE_FIELD_WORDS.join("|"), "i");
-/** `autocomplete` tokens that name card data, passwords or one-time codes. */
-const SENSITIVE_AUTOCOMPLETE_RE = /\bcc-|password|one-time-code/i;
+/** `autocomplete` tokens that name card data, passwords, one-time codes,
+ *  email addresses or phone numbers (tel, tel-national, ...). */
+const SENSITIVE_AUTOCOMPLETE_RE = /\bcc-|password|one-time-code|\bemail\b|\btel\b/i;
 
 /** Attributes that can carry a field's human name, best first. A rich editor
  *  rarely has name/id; it almost always has one of the rest. Exported so the
@@ -336,7 +340,7 @@ export const FIELD_LABEL_ATTRS = ["name", "id", "aria-label", "data-placeholder"
 
 export function isSensitiveField(name: string, inputType = ""): boolean {
   return (
-    ["password", "credit-card", "ssn"].includes(inputType) ||
+    ["password", "credit-card", "ssn", "email", "tel"].includes(inputType) ||
     SENSITIVE_FIELD_RE.test(name || "") ||
     isCustomSensitiveKey(name)
   );

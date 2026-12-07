@@ -33,7 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PAGE = `<!DOCTYPE html><html><head><title>Sign in</title></head><body>
 <h1>Sign in</h1>
 <form onsubmit="return false">
-  <input name="email" id="email" type="email" aria-label="Email">
+  <input name="username" id="username" type="text" aria-label="Username">
   <input name="pw" id="pw" type="password" aria-label="Password">
   <label><input name="news" id="news" type="checkbox"> Newsletter</label>
   <button id="go" type="button">Continue</button>
@@ -84,7 +84,7 @@ try {
   await sleep(500);
 
   // ── Record ──
-  await page.fill("#email", "tester@example.com");
+  await page.fill("#username", "tester@example.com");
   await sleep(300);
   await page.fill("#pw", PASSWORD);
   await sleep(300);
@@ -105,7 +105,7 @@ try {
   check("Save as test opens the review", opened);
   const labels = () => page.$$eval(`${DIALOG} .tb-qb-test-step > span`, (els) => els.map((e) => e.textContent));
   const before = await labels();
-  check("the review lists the typed email", before.includes('Type "tester@example.com" in "email"'), JSON.stringify(before));
+  check("the review lists the typed username", before.includes('Type "tester@example.com" in "username"'), JSON.stringify(before));
   check("the password is asked at run, not shown", before.includes('Type in "pw" (asked at run)') && !before.join(" ").includes(PASSWORD), JSON.stringify(before));
   check("the review lists the click", before.includes('Click "Continue"'), JSON.stringify(before));
   check("the name is the ticket title", (await page.inputValue(`${DIALOG} [data-st="name"]`)) === "Sign in welcomes the user");
@@ -123,9 +123,9 @@ try {
   check("a start page on another site turns Save off", await page.isDisabled(`${DIALOG} [data-st="save"]`));
   await page.fill(`${DIALOG} [data-st="start"]`, start0 + (start0.includes("?") ? "&" : "?") + "e2e=1");
   check("a start page on the site turns Save back on", await page.isEnabled(`${DIALOG} [data-st="save"]`));
-  const emailIdx = (await labels()).findIndex((l) => /email/.test(l || ""));
+  const emailIdx = (await labels()).findIndex((l) => /username/.test(l || ""));
   await page.fill(`${DIALOG} [data-st="value"][data-i="${emailIdx}"]`, "edited@example.com");
-  check("editing a value updates its step", (await labels())[emailIdx] === 'Type "edited@example.com" in "email"', JSON.stringify(await labels()));
+  check("editing a value updates its step", (await labels())[emailIdx] === 'Type "edited@example.com" in "username"', JSON.stringify(await labels()));
   const pwIdx = (await labels()).findIndex((l) => /pw/.test(l || ""));
   check("the hidden password stays asked at run, its value disabled",
     (await page.isChecked(`${DIALOG} [data-st="ask"][data-i="${pwIdx}"]`)) && (await page.isDisabled(`${DIALOG} [data-st="value"][data-i="${pwIdx}"]`)));
@@ -135,7 +135,7 @@ try {
   await page.keyboard.press("Escape");
   await sleep(400);
   check("Esc in the picker brings the review back, edits kept",
-    (await page.isVisible(DIALOG)) && (await labels())[emailIdx] === 'Type "edited@example.com" in "email"');
+    (await page.isVisible(DIALOG)) && (await labels())[emailIdx] === 'Type "edited@example.com" in "username"');
   await page.fill(`${DIALOG} [data-st="name"]`, "Sign in flow");
   await shot(page, "save-test-review");
 
@@ -216,7 +216,7 @@ try {
   await values[0].fill("other@example.com");
   check("an edit turns Save changes on", await home.isEnabled(saveBtn));
   const labelNow = await home.$$eval(".test-step-label", (els) => els.map((e) => e.textContent));
-  check("the step's label follows the value", labelNow[0] === 'Type "other@example.com" in "email"', JSON.stringify(labelNow));
+  check("the step's label follows the value", labelNow[0] === 'Type "other@example.com" in "username"', JSON.stringify(labelNow));
   await home.click(saveBtn);
   await sleep(1000);
   await home.reload();
@@ -296,7 +296,7 @@ try {
   if (rec) {
     await rec.waitForSelector('[data-tb-hud="label"]', { timeout: 8000 }).catch(() => {});
     check("the bar says Recording test", ((await rec.textContent('[data-tb-hud="label"]').catch(() => "")) || "").trim() === "Recording test");
-    await rec.fill("#email", "rec@example.com");
+    await rec.fill("#username", "rec@example.com");
     await rec.click("#go");
     await sleep(800);
     await rec.click('[data-tb-hud="stop"]');

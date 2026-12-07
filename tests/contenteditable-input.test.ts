@@ -163,8 +163,8 @@ describe("plain fields are untouched by the change", () => {
   };
 
   it("still captures a text input", () => {
-    input({ name: "email", type: "text" }, "a@b.com");
-    expect(element().value).toBe("a@b.com");
+    input({ name: "city", type: "text" }, "Lisbon");
+    expect(element().value).toBe("Lisbon");
     expect(element().type).toBe("text");
     expect(element().contentEditable).toBeUndefined();
   });
