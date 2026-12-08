@@ -43,6 +43,18 @@ describe("buildSelector and SVG names", () => {
     expect(svgName(document.getElementById("t") as unknown as SVGElement)).toBe("Profit");
     expect(svgName(document.getElementById("sw") as unknown as SVGElement)).toBe("Profit");
   });
+  it("names an icon inside a button or link after the control, not 'svg'", () => {
+    document.body.innerHTML = `
+      <button aria-label="Copy branch name"><svg id="i1"><path id="i1p"></path></svg></button>
+      <span id="tip">Notifications</span><a href="#" aria-labelledby="tip"><svg><path id="i2"></path></svg></a>
+      <button><svg id="i3"></svg> Merge</button>
+      <div><svg><path id="i4"></path></svg></div>`;
+    expect(svgName(document.getElementById("i1p") as unknown as SVGElement)).toBe("Copy branch name");
+    expect(svgName(document.getElementById("i1") as unknown as SVGElement)).toBe("Copy branch name");
+    expect(svgName(document.getElementById("i2") as unknown as SVGElement)).toBe("Notifications");
+    expect(svgName(document.getElementById("i3") as unknown as SVGElement)).toBe("Merge");
+    expect(svgName(document.getElementById("i4") as unknown as SVGElement)).toBe("");
+  });
 });
 
 describe("resolveTarget with a stale made-up id", () => {

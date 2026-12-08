@@ -1006,6 +1006,22 @@ class TraceBugSDK {
   }
 
   /**
+   * Open the ticket for a capture still kept on this page (a recorded test's
+   * capture, from Home's "Save as ticket"). Resolves false when this page no
+   * longer has that capture or the ticket is already open.
+   */
+  async openTicketForCapture(sessionId: string): Promise<boolean> {
+    const root = document.getElementById("tracebug-root");
+    if (!root || typeof sessionId !== "string" || !sessionId) return false;
+    const { getCachedSessions } = await import("./storage");
+    if (!getCachedSessions().some((s) => s.sessionId === sessionId)) return false;
+    const m = await import("./ui/quick-bug");
+    if (m.isQuickBugOpen()) return false;
+    await m.showQuickBugCapture(root, { sessionId });
+    return true;
+  }
+
+  /**
    * Open the cloud dashboard in a new tab — where a signed-in user sees all
    * the bug tickets shared from their account. If they aren't signed in, the
    * dashboard prompts for login. Uses the configured cloudEndpoint.

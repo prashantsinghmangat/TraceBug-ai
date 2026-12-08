@@ -299,6 +299,7 @@ try {
     await rec.fill("#username", "rec@example.com");
     await rec.click("#go");
     await sleep(800);
+    const autoHome = ctx.waitForEvent("page", { timeout: 10000, predicate: (p) => /home\.html#test\//.test(p.url()) }).catch(() => null);
     await rec.click('[data-tb-hud="stop"]');
     await rec.waitForSelector('[data-tracebug="toast"]', { timeout: 10000 }).catch(() => {});
     const toastText = (await rec.textContent('[data-tracebug="toast"]').catch(() => "")) || "";
@@ -307,6 +308,19 @@ try {
     const recTests = await home.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tests:list", data: {} }));
     const recorded = (recTests?.tests || []).find((t) => t.steps.some((s) => s.label === 'Click "Continue"') && t.steps.some((s) => /rec@example\.com/.test(s.label)));
     check("the recorded test is in the store", !!recorded, JSON.stringify((recTests?.tests || []).map((t) => t.name)));
+    // Stop opens Home on the saved test; its Save as ticket opens the ticket in the recorded tab.
+    const opened = await autoHome;
+    check("Stop opens Home on the saved test", !!opened && !!recorded && opened.url().endsWith("#test/" + encodeURIComponent(recorded.id)), opened?.url());
+    if (opened) {
+      await opened.waitForSelector('[data-action="test-save-as-ticket"]', { timeout: 8000 }).catch(() => {});
+      check("the test page offers Save as ticket (no ticket yet)", await opened.isVisible('[data-action="test-save-as-ticket"]').catch(() => false));
+      await opened.click('[data-action="test-save-as-ticket"]').catch(() => {});
+      await rec.waitForSelector(MODAL, { timeout: 8000 }).catch(() => {});
+      check("…which opens the ticket in the tab it was recorded in", await rec.isVisible(MODAL).catch(() => false));
+      const bogus = await opened.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tests:open-ticket", data: { id: "tst_no_such" } }));
+      check("an unknown test gets no ticket", bogus && bogus.ok === false, JSON.stringify(bogus));
+      await opened.close();
+    }
     await rec.click('[data-tracebug="toast"] [data-tb-action="secondary"]').catch(() => {});
     await rec.waitForSelector(MODAL, { timeout: 8000 }).catch(() => {});
     check("Save as ticket opens the ticket for the same capture", await rec.isVisible(MODAL).catch(() => false));

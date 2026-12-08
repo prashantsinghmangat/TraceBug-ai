@@ -46,9 +46,10 @@ What a test keeps:
 **Record a test.** Open the page and choose **Record test** in the TraceBug popup (or Home → Tests → **Record a
 test** → type the start page → **Start recording**; Home asks once for access to that site and opens it in a new
 tab). The recording bar reads **Recording test**. Click through the flow, add checks with **Check**, then press
-Stop: the steps are saved as a test right away, with no review. The toast offers **Open in Home** (to rename or edit
-it) and **Save as ticket**, which opens the ticket for the same capture if you also want to file it; that ticket
-then shows **Open test in Home**. The list button next to **Record test** in the popup opens your saved tests.
+Stop: the steps are saved as a test right away, with no review, and Home opens on the test so you can check it,
+rename it, edit a step or press Replay. Its **Save as ticket** switches to the tab you recorded in and opens the
+ticket for the same capture, if you also want to file it (the page's own toast offers the same, and **Open in Home**
+if Home didn't open, e.g. when you stopped from the popup). That ticket then shows **Open test in Home**. The list button next to **Record test** in the popup opens your saved tests.
 
 **Tests and tickets.** A ticket's page in Home has a **Tests** section: the test saved from that capture, and any
 other test you link to it with **Link test** (for example, ticket 1121 and the "Checkout" test). **✕** unlinks. A

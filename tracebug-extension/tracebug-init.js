@@ -321,6 +321,20 @@
         }
         break;
 
+      // open-ticket: Home's "Save as ticket" on a recorded test. Open the ticket
+      // for that capture if this page still has it, and say whether it did.
+      case "open-ticket":
+        var otReq = e.detail && typeof e.detail.req === "string" ? e.detail.req : "";
+        var otId = e.detail && typeof e.detail.sessionId === "string" ? e.detail.sessionId : "";
+        var otExt = window.__TraceBugExtension;
+        Promise.resolve()
+          .then(function () { return otExt && otExt.openTicketForCapture ? otExt.openTicketForCapture(otId) : false; })
+          .catch(function () { return false; })
+          .then(function (ok) {
+            window.dispatchEvent(new CustomEvent("tracebug-open-ticket-result", { detail: { req: otReq, ok: !!ok } }));
+          });
+        break;
+
       // view-tickets: open the offline saved-tickets list from the floating toolbar.
       case "view-tickets":
         var ticketsBtn = document.getElementById("tracebug-toolbar-tickets-btn");

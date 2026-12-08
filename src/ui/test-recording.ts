@@ -40,7 +40,10 @@ export async function saveRecordedTest(root: HTMLElement): Promise<void> {
     return;
   }
   const id = res.test.id;
-  showActionToast(`Saved as test: ${res.test.name}`, "Open in Home", () => {
+  // Show the saved test straight away: Home opens on it (review, Replay, Save as ticket).
+  const openHome = () => {
     try { window.dispatchEvent(new CustomEvent("tracebug-open-home", { detail: "#test/" + encodeURIComponent(id) })); } catch { /* no bridge */ }
-  }, root, { autoDismissMs: 15_000, secondary: { label: "Save as ticket", onClick: () => openTicket(root, session.sessionId) } });
+  };
+  openHome();
+  showActionToast(`Saved as test: ${res.test.name}`, "Open in Home", openHome, root, { autoDismissMs: 15_000, secondary: { label: "Save as ticket", onClick: () => openTicket(root, session.sessionId) } });
 }

@@ -271,7 +271,16 @@ export function svgName(t: SVGElement): string {
   // A group with a single text inside (a legend item: swatch + words).
   const g = t.closest("g");
   const texts = g ? g.querySelectorAll("text") : null;
-  return texts && texts.length === 1 ? clean(texts[0].textContent) : "";
+  if (texts && texts.length === 1) return clean(texts[0].textContent);
+  // An icon inside a button or link (GitHub's toolbars): the control's own name, not "svg".
+  const host = t.closest('button, a, summary, [role="button"], [role="link"], [role="menuitem"], [role="tab"]');
+  if (!host) return "";
+  const aria = clean(host.getAttribute("aria-label"));
+  if (aria) return aria;
+  const by = (host.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)
+    .map((id) => clean(host.ownerDocument.getElementById(id)?.textContent)).filter(Boolean).join(" ");
+  if (by) return clean(by);
+  return clean((host as HTMLElement).innerText || host.textContent) || clean(host.getAttribute("title"));
 }
 
 /**

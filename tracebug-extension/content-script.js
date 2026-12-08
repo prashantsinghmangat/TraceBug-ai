@@ -1464,6 +1464,31 @@ if (isExtAlive()) {
         sendResponse({ ok: true });
         break;
 
+      // Home's "Save as ticket" on a recorded test: open that capture's ticket
+      // here, only on the test's own site, and answer whether the page did.
+      case "TB_OPEN_TICKET": {
+        if (typeof message.origin !== "string" || message.origin !== location.origin || typeof message.sessionId !== "string") {
+          sendResponse({ ok: false });
+          break;
+        }
+        var otReq = "ot_" + Math.random().toString(36).slice(2);
+        var otDone = false;
+        var otFinish = function (ok) {
+          if (otDone) return;
+          otDone = true;
+          window.removeEventListener("tracebug-open-ticket-result", otOnResult);
+          try { sendResponse({ ok: !!ok }); } catch (e) {}
+        };
+        var otOnResult = function (ev) {
+          var d = ev && ev.detail;
+          if (d && d.req === otReq) otFinish(d.ok === true);
+        };
+        window.addEventListener("tracebug-open-ticket-result", otOnResult);
+        dispatchToPage("tracebug-ext-action", { action: "open-ticket", req: otReq, sessionId: message.sessionId.slice(0, 200) });
+        setTimeout(function () { otFinish(false); }, 5000);
+        return true; // answered asynchronously
+      }
+
       case "TB_VIEW_TICKETS":
         dispatchToPage("tracebug-ext-action", { action: "view-tickets" });
         sendResponse({ ok: true });
