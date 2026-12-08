@@ -66,7 +66,7 @@ describe('classifyPage — browser-internal schemes', () => {
       // Every blocked page offers the demo page — the panel must never be a
       // dead end (Phase 3's acceptance criterion).
       expect(v.action).toBe('demo');
-      expect(v.url).toBe('https://tracebug.dev/try.html');
+      expect(v.url).toBe('https://tracebug.dev/try.html?utm_source=popup');
       expect(v.detail).toBeTruthy();
     });
   }

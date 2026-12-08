@@ -32,6 +32,8 @@ import {
   getEventsCaptureStartedAt,
   setEventsCaptureStartedAt,
   clearEventsCaptureStartedAt,
+  getEventsCaptureAsTest,
+  setEventsCaptureAsTest,
   generateSessionId,
   appendEvent,
   updateSessionError,
@@ -50,7 +52,7 @@ import {
 } from "./storage";
 import { captureStorageSnapshot, setCookieValueCapture } from "./storage-capture";
 import { generateReproSteps } from "./repro-generator";
-import { mountDashboard, setRecordingState, updateRecordingState, setSessionLifecycleHandlers, setNewCaptureHandler } from "./dashboard";
+import { mountDashboard, setRecordingState, updateRecordingState, setSessionLifecycleHandlers, setNewCaptureHandler, setEventsCaptureHandlers, syncTrackButton } from "./dashboard";
 import {
   collectClicks,
   collectInputs,
@@ -72,6 +74,7 @@ import {
   clearNetworkFailures,
   onNetworkFailure,
 } from "./collectors";
+import { drainEarlyCapture } from "./early-capture";
 import { setRedactRules } from "./sanitize/custom-redaction";
 import { setTransportMode } from "./ext-transport";
 import {
@@ -120,7 +123,9 @@ import { showRecordingHUD, hideRecordingHUD, flashRecordingHUD } from "./ui/reco
 import { startDomRecording, stopDomRecording, stashDomReplay, clearStashedDomReplay } from "./rrweb-recorder";
 import { showCaptureBlockedNotice, showActionToast, showToast } from "./ui/toast";
 import { eventsCaptureFidelityWarning, framesCaptureWarning } from "./replay-fidelity";
-import { isVideoOffered } from "./video-recorder";
+import { isVideoOffered, takeLastEndReason } from "./video-recorder";
+import { endReasonText, MASKED_VIDEO_TEXT } from "./recording-end";
+import { hasMaskedRegions } from "./mask-regions";
 import {
   mark as _mark,
   assertCondition as _assertCondition,
@@ -146,6 +151,8 @@ import type { AuditRun } from "./types";
 import { activateElementAnnotateMode, deactivateElementAnnotateMode, isElementAnnotateActive } from "./element-annotate";
 import { activateDrawMode, deactivateDrawMode, isDrawModeActive } from "./draw-mode";
 import { activateInspectMode, deactivateInspectMode, isInspectModeActive } from "./inspect-mode";
+import { addCheckForElement, setCheckEmitter, CheckKind } from "./checks";
+import { activateCheckPicker, deactivateCheckPicker } from "./ui/check-picker";
 import { runRecordCountdown, startBlurThenRecord, getCountdownMicChoice } from "./ui/pre-record";
 import {
   getAnnotationReport,
@@ -193,6 +200,7 @@ export {
 } from "./report-builder";
 export { getNetworkFailures } from "./collectors";
 export type { NetworkFailure } from "./collectors";
+export type { CheckKind } from "./checks";
 export type { NetworkErrorEntry, ClickedElementSummary, RootCauseHint, RedactRules } from "./types";
 export { setRedactRules } from "./sanitize/custom-redaction";
 // Extension-mode bridge: tracebug-init.js pushes the non-secret integration
@@ -378,6 +386,9 @@ class TraceBugSDK {
         },
       });
 
+      // Expected-result checks (Record & Replay) go through the same pipeline.
+      setCheckEmitter(emit);
+
       this._startCollectors(emit);
 
       // Save references for the lazy attach/detach during session lifecycle.
@@ -545,6 +556,8 @@ class TraceBugSDK {
       // Each screenshot/region capture starts a fresh session so every toolbar
       // click produces an independent ticket, not an accumulation.
       setNewCaptureHandler(() => { try { this._startActiveSession(); } catch {} });
+      // The toolbar's track button runs the same events capture as the popup.
+      setEventsCaptureHandlers(() => this.startEventsCapture(), () => this.stopEventsCapture());
       this.cleanups.push(mountDashboard(this.config!.toolbarPosition, this.config!.shortcuts));
     } catch (err) {
       console.warn('[TraceBug] Dashboard mount failed:', err);
@@ -578,6 +591,17 @@ class TraceBugSDK {
     // have armed a brand-new session — clearing THAT killed the live session and
     // blanked the ticket the user just asked for.
     const restoredSessionId = this.sessionId;
+    // A capture that carried over from the last page: hook console.* NOW, not
+    // after the status ping below. Errors logged while the new page loads are
+    // often the bug itself, and the ping can take seconds; the real-site pass
+    // (2026-12) lost them on a page a click had reloaded. Unhooked again below
+    // if the ping says the capture is over.
+    // First take what the extension's early buffer caught while this page
+    // loaded (it stops its own hooks), then hook console.* ourselves.
+    if (restoredSessionId && this.recording) {
+      if (this._emit) drainEarlyCapture(this._emit);
+      this._attachConsoleCollectors();
+    }
     _restoreVideoState().then((wasActive) => {
       if (wasActive) {
         // Real recording is in progress in the offscreen — re-mount the HUD and
@@ -598,6 +622,7 @@ class TraceBugSDK {
           this.sessionId = null;
           this.recording = false;
           updateRecordingState(false);
+          this._detachConsoleCollectors();
           _restoreLastRecording().then((rec) => {
             if (rec) this._handleAutoStop(rec);
           }).catch(() => {});
@@ -691,7 +716,10 @@ class TraceBugSDK {
     }
 
     // Trim old sessions, but NEVER drop ones the user explicitly saved.
-    // Keep: every saved ticket (bounded to 20 so localStorage can't balloon)
+    // Keep: every saved ticket — no cap. A cap here (it was 20) silently
+    // deleted the oldest saved ticket on the 21st save, breaking invariant 1
+    // in docs/ticket-flow.md; a full localStorage is handled by saveSessions,
+    // which refuses new writes instead of touching saved tickets.
     // + the 2 most recent unsaved working sessions (current + previous).
     // Without the saved-guard, saving a ticket then capturing twice more would
     // silently purge the saved ticket — breaking the Saved Tickets list.
@@ -701,8 +729,7 @@ class TraceBugSDK {
       const all = getCachedSessions();
       const savedKept = all
         .filter(s => s.saved)
-        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-        .slice(0, 20);
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       const unsavedKept = all
         .filter(s => !s.saved)
         .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
@@ -1072,9 +1099,9 @@ class TraceBugSDK {
    */
   /**
    * Pre-capture flow: optionally let the user BLUR sensitive areas first
-   * (the blur is real backdrop blur — the redacted pixels are what the
-   * recording captures, and the element's text is masked in the DOM replay),
-   * then an optional 3-2-1 countdown, then capture.
+   * (a box in screenshots, masked in the DOM replay; with anything masked the
+   * capture runs without video, see below), then an optional 3-2-1
+   * countdown, then capture.
    *
    * `video` decides which capture runs. It defaults to FALSE (Phase 4): the
    * popup's Capture Bug no longer opens a screen-share picker unless the user
@@ -1097,6 +1124,15 @@ class TraceBugSDK {
         // storage so 1.11.2 can honour it again; it is simply not acted on.
         if (!opts.video || !isVideoOffered()) {
           void this.startEventsCapture();
+          return;
+        }
+        // PRIV-7: no video while part of the page is masked (Blur before
+        // recording does exactly that). Capture without it, and say why.
+        if (hasMaskedRegions(document)) {
+          void this.startEventsCapture().then((ok) => {
+            const root = document.getElementById("tracebug-root");
+            if (ok && root) showToast(MASKED_VIDEO_TEXT, root);
+          });
           return;
         }
         void this.startVideoRecording({
@@ -1205,7 +1241,9 @@ class TraceBugSDK {
         startedAt: eventsStartedAt,
         onStop: () => { this.stopEventsCapture().catch(() => {}); },
         getCounts: () => this._captureCounts(),
+        asTest: getEventsCaptureAsTest(),
       });
+      try { syncTrackButton(true); } catch {}
     }
   }
 
@@ -1247,7 +1285,7 @@ class TraceBugSDK {
    * Returns false only when there is no dashboard root to mount the HUD into —
    * without a Stop control the user would have no way to end the capture.
    */
-  async startEventsCapture(): Promise<boolean> {
+  async startEventsCapture(opts?: { asTest?: boolean }): Promise<boolean> {
     const root = document.getElementById("tracebug-root");
     if (!root) {
       console.warn("[TraceBug] Events capture needs the dashboard mounted (no #tracebug-root)");
@@ -1264,6 +1302,8 @@ class TraceBugSDK {
     // Persisted so a navigation mid-capture re-mounts the HUD (and only for a
     // HUD-driven capture — the toolbar's track button owns its own stop).
     try { setEventsCaptureStartedAt(this._eventsCaptureStartedAt); } catch {}
+    // Record a test (popup card, Home): Stop saves the steps as a test instead of opening the ticket.
+    try { setEventsCaptureAsTest(!!opts?.asTest); } catch {}
     // Tell the worker this tab is capturing, and on which origin. From here
     // the WORKER decides whether a capture is running — page storage is
     // per-origin and cannot answer that after a cross-site move.
@@ -1278,7 +1318,9 @@ class TraceBugSDK {
       startedAt: this._eventsCaptureStartedAt,
       onStop: () => { this.stopEventsCapture().catch(() => {}); },
       getCounts: () => this._captureCounts(),
+      asTest: !!opts?.asTest,
     });
+    try { syncTrackButton(true); } catch {}
     // Say what this capture cannot show, NOW, while the user can still do
     // something about it — see src/replay-fidelity.ts. Two gaps qualify:
     // canvas content (not recorded, by choice) and anything inside an embedded
@@ -1308,6 +1350,7 @@ class TraceBugSDK {
     // Prefer the persisted start: a capture that crossed a navigation has a
     // real start time there and only a per-page one in memory.
     const startedAt = getEventsCaptureStartedAt() ?? this._eventsCaptureStartedAt;
+    const asTest = getEventsCaptureAsTest(); // read before the flags are cleared below
     this._eventsCaptureStartedAt = null;
     // Clear before _endActiveSession so an exception in the stash below can't
     // leave the flag behind and re-mount a HUD for a session that has ended.
@@ -1320,10 +1363,20 @@ class TraceBugSDK {
       console.warn("[TraceBug] Failed to collect the DOM replay:", err);
     }
     hideRecordingHUD();
+    try { syncTrackButton(false); } catch {}
     try { this._endActiveSession(); } catch {}
     if (!this.config?.enableDashboard) return;
     const root = document.getElementById("tracebug-root");
     if (!root) return;
+    if (asTest) {
+      try {
+        const t = await import("./ui/test-recording");
+        await t.saveRecordedTest(root);
+      } catch (err) {
+        console.warn("[TraceBug] Failed to save the recorded test:", err);
+      }
+      return;
+    }
     try {
       const m = await import("./ui/quick-bug");
       if (!m.isQuickBugOpen()) await m.showQuickBugCapture(root);
@@ -1443,6 +1496,8 @@ class TraceBugSDK {
     // a ticket. Even if the recording payload is null, the modal still shows
     // screenshots, console errors, network requests, and action chips from
     // the session.
+    // A Stop after something was masked keeps no video (PRIV-7): say why.
+    const maskedReason = !recording && takeLastEndReason() === "masked";
     if (this.config?.enableDashboard) {
       const root = document.getElementById("tracebug-root");
       if (root) {
@@ -1452,6 +1507,7 @@ class TraceBugSDK {
         } catch (err) {
           console.warn("[TraceBug] Failed to open ticket review after recording:", err);
         }
+        if (maskedReason) showToast(MASKED_VIDEO_TEXT, root);
       }
     }
     return recording;
@@ -1856,6 +1912,31 @@ class TraceBugSDK {
   }
 
   /**
+   * Add an expected-result check to the capture in progress. The generated
+   * Playwright spec asserts it at this point in the replay, so the test also
+   * fails on a silent bug (wrong text, wrong value, missing element).
+   * `target` is an element or a CSS selector. Returns false when nothing is
+   * being captured, the element is missing, or the check is not allowed (a
+   * value check on a password or secret field).
+   *
+   *   TraceBug.addCheck("#total", "contains", "$40.00");
+   *   TraceBug.addCheck("[data-testid=toast]", "visible");
+   */
+  addCheck(target: Element | string, kind: CheckKind, expected?: string): boolean {
+    const el = typeof target === "string" ? document.querySelector(target) : target;
+    if (!(el instanceof HTMLElement)) return false;
+    return addCheckForElement(el, kind, expected);
+  }
+
+  /** Open the check picker (the recording bar's "Check" button). */
+  activateCheckPicker(): boolean {
+    deactivateElementAnnotateMode();
+    deactivateDrawMode();
+    deactivateInspectMode();
+    return activateCheckPicker();
+  }
+
+  /**
    * Set or merge custom context attached to every subsequent report.
    * Keys are merged shallow — call multiple times to accumulate fields.
    *
@@ -2087,12 +2168,16 @@ class TraceBugSDK {
     void recording; // not used directly — getLastVideoRecording() pulls it
     const root = document.getElementById("tracebug-root");
     if (!root) return;
+    // Why it stopped by itself, said once (recording-end.ts): a stop nobody
+    // asked for used to open the ticket with no word on why.
+    const reason = takeLastEndReason();
     try {
       const m = await import("./ui/quick-bug");
       if (!m.isQuickBugOpen()) await m.showQuickBugCapture(root);
     } catch (err) {
       console.warn("[TraceBug] Failed to open ticket modal after auto-stop:", err);
     }
+    if (reason) showToast(endReasonText(reason), root);
   }
 
   private maybePromptErrorCapture(errorMessage?: string, errorStack?: string): void {
@@ -2248,6 +2333,8 @@ class TraceBugSDK {
     clearAllPlugins();
     _clearIssues();
     clearDevApiState();
+    deactivateCheckPicker();
+    setCheckEmitter(null);
     removeTheme();
   }
 

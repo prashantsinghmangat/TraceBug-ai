@@ -17,11 +17,13 @@
       "Bash(git log:*)"
     ],
     "ask": [
-      "Read(./docs/launch/PLAN-archive.md)",
-      "Read(./docs/launch/PROGRESS-archive.md)",
-      "Read(./docs/launch/phase0-findings-archive.md)",
-      "Read(./docs/launch/designs/**)",
-      "Read(./docs-internal/**)"
+      "Read(./docs-internal/archive/**)",
+      "Read(./docs-internal/design/**)",
+      "Read(./docs-internal/research/**)",
+      "Read(./docs-internal/release/**)",
+      "Read(./docs-internal/business/**)",
+      "Read(./docs-internal/marketing/**)",
+      "Read(./docs-internal/ops/**)"
     ],
     "deny": [
       "Bash(git push:*)",

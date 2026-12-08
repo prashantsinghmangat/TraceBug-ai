@@ -6,7 +6,7 @@
 //   shown large and GitHub's device page opens in a POPUP WINDOW → the poll's
 //   token (the only success signal) → popup closed, TraceBug refocused, "as
 //   octo" → repos, labels, assignee, milestone → Create → "Created #3".
-// Plus the edge cases of docs/audit/github-step2-plan.md: clipboard refused,
+// Plus the edge cases of docs-internal/archive/github-integration-1.14/github-step2-plan.md: clipboard refused,
 // offline poll, popup closed early + Reopen, slow_down, access_denied,
 // expired_token, popup that can't open (tab instead), Reconnect keeping the
 // choices, settings and onboarding.

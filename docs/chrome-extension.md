@@ -85,6 +85,23 @@ Every capture always records the console, the network, your clicks and an intera
 
 The toolbar icon shows a green **ON** badge while TraceBug is injected in the current tab, and switches to a red **REC** badge while a capture is actively running on that tab — so the icon alone tells you something is being recorded, even if the on-page HUD is scrolled out of view. Both clear automatically when you reload the page or stop the capture.
 
+### Home (2.0)
+
+The popup's house icon, the toolbar's **Saved tickets** button or **Save Ticket** open **Home**: every ticket saved
+in this browser, from every site, with its recording. Open one for Console, Network, Actions and the Agent tab.
+
+- **Create issue** opens the Create panel on your default tracker (GitHub, Linear or Jira); the issue's link then
+  shows on the ticket.
+- **Share link** makes a secret GitHub Gist with the ticket's `.html` replay ([integrations.md](integrations.md#share-link-home-from-200)).
+- **Import agent fixes…** (Captures) reads the `tracebug-fixes.json` your coding agent's MCP `mark_fixed` wrote and
+  moves those tickets to **Dev done** with the agent's note ([mcp.md](mcp.md)).
+- **Report a problem** sends TraceBug feedback as a GitHub issue or an email you send yourself, with scrubbed
+  diagnostics shown first.
+- **Record test** (popup) records a flow and saves it as a test on Stop; **Save as test** turns a ticket into one,
+  and a ticket's **Tests** section links tests to it; **Tests** lists them, and **Replay** runs one again in a new
+  tab after a fix (Chrome and Edge). Guide: [saved-tests.md](saved-tests.md).
+- **Usage** backs up and restores every ticket; **Connections** manages trackers and the coding-agent setup lines.
+
 ## How It Works
 
 Manifest V3 architecture with four extension contexts as of 1.11.2 (three while screen recording was paused, in 1.11/1.11.1):
@@ -106,15 +123,15 @@ the worker makes the call and shows you what it is about to send first.
 **A fourth context, restored in 1.11.2:** screen recording runs in an **offscreen document**, because
 service workers can't hold a `MediaStream` and get killed when idle; the offscreen document keeps a
 recording alive across page reloads, navigation and tab switches. It was paused for 1.11/1.11.1 — see
-`docs/launch/video-1.11.1.md`.
+`docs-internal/plans/done/video-1.11.1.md`.
 
 **Why proxy storage through the background?** `chrome.runtime.sendMessage` silently truncates responses larger than ~10 MB. A 30-second recording's base64 dataUrl is several MB, so we keep it out of IPC entirely: the recorder writes to storage, content-script reads from storage, page receives the bytes via a CustomEvent (in-process, no size limit).
 
 ## Permissions
 
-Rebuilt from `tracebug-extension/build/manifest.base.json`. **A fresh install shows no
-permission warning at all** — everything that would trigger one is optional and asked for later,
-in context.
+Rebuilt from `tracebug-extension/build/manifest.base.json`. Site access is optional and asked for later, in
+context. Since 2.0.0 the Chrome and Edge build also includes `debugger` for Replay, which Chrome only allows at
+install, so installing or updating shows its warning.
 
 Required:
 
@@ -126,6 +143,7 @@ Required:
 | `scripting` | Inject the TraceBug SDK into the page when you start a capture |
 | `alarms` | Cancel an unanswered send-confirmation window after two minutes |
 | `offscreen` | Host the optional screen recording ("Record video too") so it survives moving between pages |
+| `debugger` | Chrome and Edge only (2.0.0+): **Replay** a saved test. Used only while a replay you started runs, on the tab that replay opens; Chrome shows "TraceBug started debugging this browser" meanwhile, on every tab (Chrome's own notice; it can't be limited to one tab), though TraceBug attaches only to the Replay tab and detaches when the run ends. Not in the Firefox build |
 | `tabCapture` | Record the current tab in **Tab** mode with no browser share picker (`chrome.tabCapture.getMediaStreamId`). Chrome shows it at install as "Read and change all your data on all websites". Chrome only, and only for a tab you opened TraceBug on |
 
 Optional host permissions — **not requested at install**, asked for only at the moment they are
@@ -137,6 +155,7 @@ needed, and the extension degrades gracefully if you decline:
 | `https://api.github.com/*` | You save a GitHub token in TraceBug settings |
 | `https://api.linear.app/*` | You save a Linear key |
 | `https://hooks.slack.com/*` | You save a Slack webhook (this one also lets TraceBug read Slack's real reply instead of guessing) |
+| Your Jira site (e.g. `https://your-team.atlassian.net/*`) | You save Jira in settings: that one site only, covered by the optional `<all_urls>` (no extra declaration) |
 | `https://api.openai.com/*`, `https://api.anthropic.com/*` | You save an AI key for that provider |
 | `http://localhost/*`, `http://127.0.0.1/*` | You point the AI debugger at a local model (Ollama) |
 
@@ -149,7 +168,7 @@ the same reason. The Firefox build doesn't include it (no tab-capture API there)
 Not present, and deliberately so: **`tabs`** (removed in 1.10.1 — it caused the "Read your browsing
 history" warning). `tabCapture` does not need `tabs` and does not cause that warning.
 
-Capture data stays in `chrome.storage.local` and the page's `localStorage`. **Nothing goes to TraceBug.** You choose what's sent to GitHub, Linear, Slack or your AI provider, and every send asks you first. See the [privacy policy](https://tracebug.dev/privacy).
+Capture data stays in `chrome.storage.local` and the page's `localStorage`. **Nothing goes to TraceBug.** You choose what's sent to GitHub, Linear, Jira, Slack or your AI provider, and every send asks you first. Where you already granted access to a site you capture on, TraceBug also starts listening for errors before the page's own scripts run, in the captured tab only. See the [privacy policy](https://tracebug.dev/privacy).
 
 ## Files
 
@@ -160,7 +179,7 @@ tracebug-extension/
 ├── content-script.js   # Bridge between extension contexts and the page SDK
 ├── page-support.js     # Classifies restricted pages (webstore, PDF, file://)
 ├── diagnostics.js      # Copy-diagnostics report + the scrubber that keeps it private
-├── secret-migration.js # Moves pre-1.11 page-stored tokens into extension storage
+├── secret-migration.js # Deletes pre-1.11 page-stored tokens (never imports them)
 ├── tracebug-init.js    # Page-context bootstrapper (talks only to __TraceBugExtension)
 ├── tracebug-sdk-ext.js # Auto-built IIFE bundle, own global window.__TraceBugExtension (DO NOT EDIT)
 ├── popup.html          # Four-action popup

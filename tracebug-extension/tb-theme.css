@@ -79,3 +79,29 @@ body {
 }
 a { color: var(--link); }
 code { font: var(--text-xs) var(--font-mono); }
+
+/* Dropdowns: one look on every TraceBug page (owner, 2026-12-03). Where the
+   browser lets a page draw the open list (customizable select, Chrome 135+),
+   it uses these tokens instead of the system's list; elsewhere (Firefox) the
+   browser's own list stays. Pages keep sizing the closed control themselves. */
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  /* The drawn control lays out as flex: value left, arrow right, both centred.
+     :not([multiple]) outweighs a page's plain `select { display: block }`. */
+  select:not([multiple]) { display: inline-flex; align-items: center; gap: 8px; }
+  select:not([multiple]) > button, select:not([multiple]) selectedcontent { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  select::picker-icon { margin-inline-start: auto; color: var(--muted); transition: rotate .15s; }
+  select:open::picker-icon { rotate: 180deg; }
+  ::picker(select) {
+    margin-block: 4px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--panel); color: var(--text); box-shadow: var(--shadow);
+  }
+  select option {
+    min-height: 0; padding: 7px 10px; border-radius: var(--radius-sm); color: var(--text); background: transparent;
+    font: 400 var(--text-sm)/1.4 var(--font-sans);
+  }
+  select option:hover, select option:focus-visible { background: var(--tile); outline: none; }
+  select option:checked { font-weight: 600; }
+  select option::checkmark { color: var(--primary); }
+  @media (prefers-reduced-motion: reduce) { select::picker-icon { transition: none; } }
+}

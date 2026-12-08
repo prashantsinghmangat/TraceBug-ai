@@ -24,6 +24,15 @@ const MAX_NETWORK_FAILURES = 5;
 const MAX_NETWORK_CONTEXT = 3;
 const MAX_USER_ACTIONS = 10;
 const MAX_LINE = 240;          // truncate long single lines (stack traces, URLs)
+// A row seen only in the browser's resource timing has no method: the browser
+// doesn't expose it, and guessing GET once showed a POST twice (report-builder).
+// A bare "—" read like a typo, so the prompt says it.
+const METHOD_UNKNOWN = " (method unknown)";
+
+/** Origin + path, without the query: the same endpoint retried. */
+function endpointKey(url: string): string {
+  try { const u = new URL(url, "http://relative.local"); return u.origin + u.pathname; } catch { return url; }
+}
 
 export interface AIPromptOptions {
   /** If true, includes a "What to do" call-to-action block at the end. Default: true. */
@@ -129,7 +138,15 @@ export function generateAIPrompt(report: BugReport, options: AIPromptOptions = {
   const allFailures = report.networkErrors || [];
   const realFailures = allFailures.filter((f) => !isNoiseRequest(f.url));
   const noiseOmitted = allFailures.length - realFailures.length;
-  const failures = realFailures.slice(0, MAX_NETWORK_FAILURES);
+  // One line per endpoint, with a count: retries of one request differ only
+  // in their query (a timestamp), and five copies told the agent nothing new.
+  const grouped = new Map<string, { f: (typeof realFailures)[number]; count: number }>();
+  for (const f of realFailures) {
+    const key = `${f.method || ""} ${endpointKey(f.url)} ${f.status}`;
+    const g = grouped.get(key);
+    if (g) g.count++; else grouped.set(key, { f, count: 1 });
+  }
+  const failures = [...grouped.values()].slice(0, MAX_NETWORK_FAILURES);
   const allRequests = report.networkRequests || [];
   // API calls only: a successful script/style/image load is page mechanics
   // and tells the agent nothing about the bug.
@@ -141,18 +158,19 @@ export function generateAIPrompt(report: BugReport, options: AIPromptOptions = {
     lines.push(`\n## Network`);
     if (failures.length > 0) {
       lines.push(`**Failures:**`);
-      failures.forEach((f) => {
+      failures.forEach(({ f, count }) => {
+        const times = count > 1 ? ` (×${count})` : "";
         const responseBit = f.response ? ` — ${truncate(f.response, 120).replace(/\n/g, " ")}` : "";
-        lines.push(`- ${f.method || "—"} ${truncate(f.url, 120)} → ${f.status}${responseBit}`);
+        lines.push(`- ${f.method ? f.method + " " : ""}${truncate(f.url, 120)} → ${f.status}${f.method ? "" : METHOD_UNKNOWN}${times}${responseBit}`);
       });
     }
     if (noiseOmitted > 0) {
-      lines.push(`_(${noiseOmitted} failed page-asset request${noiseOmitted === 1 ? "" : "s"}, e.g. favicon or images, omitted)_`);
+      lines.push(`_(${noiseOmitted} failed page-asset or analytics request${noiseOmitted === 1 ? "" : "s"}, e.g. favicon, images or telemetry, omitted)_`);
     }
     if (recentSuccess.length > 0) {
       lines.push(`**Recent successful calls (for context):**`);
       recentSuccess.forEach((r) => {
-        lines.push(`- ${r.method || "—"} ${truncate(r.url, 120)} → ${r.status}`);
+        lines.push(`- ${r.method ? r.method + " " : ""}${truncate(r.url, 120)} → ${r.status}${r.method ? "" : METHOD_UNKNOWN}`);
       });
     }
   }
@@ -257,6 +275,59 @@ export function openInClaude(prompt: string): void {
   } else {
     window.open("https://claude.ai/new", "_blank", "noopener");
   }
+}
+
+// ── Desktop apps (owner, 2026-12-01: open the app like Jam, not a website) ──
+// Documented links; both prefill the prompt for the user to review and send:
+//   Claude Code (terminal): claude-cli://open?q=...  max 5,000 characters
+//     https://code.claude.com/docs/en/deep-links . Works once the user has sent a
+//     message in an interactive `claude` session (that registers the handler).
+//   Claude desktop app:      claude://claude.ai/new?q=...  about 14,000 characters
+//     https://support.claude.com/en/articles/14729294
+// A page can't tell whether an app is installed: the browser asks to open it,
+// or nothing happens. So every menu also offers the web and Copy options.
+export const CLAUDE_CODE_PROMPT_MAX = 5000;
+export const CLAUDE_APP_PROMPT_MAX = 14000;
+/** What a too-long prompt becomes; the full text goes to the clipboard. */
+export const PASTE_PROMPT = "A TraceBug bug report is on your clipboard. Paste it here, then find the root cause in this codebase and propose a fix.";
+/** Shown once next to the Claude Code choice. */
+export const CLAUDE_CODE_HINT = "Nothing opens? Run claude once and send any message: that sets up the link.";
+
+function launchApp(url: string): void {
+  if (typeof document === "undefined") return;
+  const a = document.createElement("a");
+  a.href = url;
+  a.rel = "noopener";
+  a.style.display = "none";
+  (document.body || document.documentElement).appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/** The prompt to send, or PASTE_PROMPT when it is too long for the link. */
+export function fitPrompt(prompt: string, max: number): { q: string; fits: boolean } {
+  return prompt.length <= max ? { q: prompt, fits: true } : { q: PASTE_PROMPT, fits: false };
+}
+
+export function claudeCodeUrl(prompt: string): string {
+  return `claude-cli://open?q=${encodeURIComponent(fitPrompt(prompt, CLAUDE_CODE_PROMPT_MAX).q)}`;
+}
+
+export function claudeAppUrl(prompt: string): string {
+  return `claude://claude.ai/new?q=${encodeURIComponent(fitPrompt(prompt, CLAUDE_APP_PROMPT_MAX).q)}`;
+}
+
+/** Open Claude Code in a terminal with the prompt filled in. Returns whether
+ *  the whole prompt fit (if not, the caller copies it to the clipboard first). */
+export function openInClaudeCode(prompt: string): boolean {
+  launchApp(claudeCodeUrl(prompt));
+  return prompt.length <= CLAUDE_CODE_PROMPT_MAX;
+}
+
+/** Open the Claude desktop app on a new chat with the prompt filled in. */
+export function openInClaudeApp(prompt: string): boolean {
+  launchApp(claudeAppUrl(prompt));
+  return prompt.length <= CLAUDE_APP_PROMPT_MAX;
 }
 
 export function openInChatGPT(prompt: string): void {

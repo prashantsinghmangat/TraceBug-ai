@@ -375,6 +375,21 @@ export function buildActionChips(events: TraceBugEvent[]): ActionChip[] {
       // to have. The Actions tab is now ONLY the user's step-by-step story:
       // what they clicked, typed, selected, submitted, and where they
       // navigated. Errors live in Console; requests live in Network.
+      case "assertion": {
+        const el = e.data?.element || {};
+        const check = e.data?.check || {};
+        const kindLabel: Record<string, string> = { contains: "text contains", text: "text is", value: "value is", visible: "is visible" };
+        const what = kindLabel[String(check.kind)] || "checked";
+        chips.push({
+          verb: "Check",
+          kind: "check",
+          target: truncate(String(el.label || el.text || el.tag || "element"), 50),
+          detail: check.expected ? `${what} "${truncate(String(check.expected), MAX_DETAIL_LEN - what.length - 3)}"` : what,
+          eventId: e.id,
+          timestamp: e.timestamp,
+        });
+        break;
+      }
       case "mark": {
         const label = String(e.data?.label || "Mark");
         chips.push({

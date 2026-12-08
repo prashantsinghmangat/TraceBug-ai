@@ -1,6 +1,6 @@
 // Run: node e2e/ext-github-send-confirm.e2e.mjs   (needs `npm run build:ext` first)
 //
-// T-02's behavior half, not just the label (docs/audit/tracebug-control-inventory.md):
+// T-02's behavior half, not just the label (docs-internal/research/tracebug-control-inventory.md):
 // in extension mode with GitHub configured, the primary ticket-modal button must say
 // "Send to GitHub" (never "Open in GitHub" — nothing opens a tab) and clicking it must
 // go through _fileViaTracker -> confirm-send.html, never a direct github.com tab.

@@ -174,6 +174,7 @@ async function ticket(page, title) {
   await page.click("#orderBtn");
   await sleep(400);
   // A screenshot for the ticket to carry (the shortcut alone doesn't take one here).
+  await page.keyboard.press("Shift"); // real input: the content script requires it (EXT-2)
   const shot = await page.evaluate(() => window.__TraceBugExtension.takeScreenshot().then((s) => !!(s && s.dataUrl), (e) => "err " + e));
   if (shot !== true) console.log("note: screenshot", shot);
   await page.keyboard.press("Control+Shift+KeyB");

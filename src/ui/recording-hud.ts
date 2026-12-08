@@ -1,7 +1,10 @@
 // ── Recording HUD ─────────────────────────────────────────────────────────
 // Compact pill that appears while a capture is in progress. Layout:
 //
-//   [● stop]  [‖ pause]  00:08  [🎤 mic]  |  [📷 shot]  [✎ draw]  [💧 blur]
+//   [● stop]  [‖ pause]  00:08  [🎤 mic]  |  [📷 shot]  [✎ draw]  [💧 blur]  [✓ check]
+//
+// Check opens the check picker (./check-picker.ts): pick an element and say what
+// it should show; the generated Playwright spec asserts it (Record & Replay).
 //
 // The draw button opens the annotate toolbar (./annotate-toolbar.ts) under
 // the pill.
@@ -10,6 +13,11 @@
 // the rest of the controls. Pause / mic toggles state on the underlying
 // MediaRecorder so the user can briefly mask sensitive UI without losing
 // the recording context.
+//
+// A video recording shows "Starting…" in place of the timer until frames are
+// really reaching the video (isVideoLive in video-recorder.ts): the browser's
+// capturer holds its first picture for ~2–2.5 s, and anything the user does in
+// that window is missing from the video. Events capture has no such delay.
 //
 // Two modes (Phase 4). "video" is the above. "events" is the same pill for an
 // events-only capture — console, network, actions and DOM replay, no screen
@@ -31,11 +39,15 @@ import {
   isMicrophoneMuted,
   hasMicrophoneTrack,
   isExtensionContext,
+  isVideoLive,
+  setVideoLiveListener,
 } from "../video-recorder";
 import { openAnnotateToolbar, closeAnnotateToolbar, isAnnotateToolbarOpen, setAnnotateTool } from "./annotate-toolbar";
 import { activateBlurMode, deactivateBlurMode, isBlurModeActive, removeAllBlurBoxes } from "./blur-tool";
 import { setInnerHTML, createStyleTag } from "./helpers";
-import { captureScreenshot } from "../screenshot";
+import { captureScreenshot, lastActionEvent } from "../screenshot";
+import { getActiveSessionId, getAllSessions } from "../storage";
+import { activateCheckPicker, deactivateCheckPicker, isCheckPickerActive } from "./check-picker";
 
 const HUD_ID = "tracebug-recording-hud";
 
@@ -47,6 +59,9 @@ let _onStopRequested: (() => void) | null = null;
 // the capture's start timestamp and counts from it.
 let _eventsStartedAt: number | null = null;
 let _getCounts: (() => { events: number; requests: number }) | null = null;
+
+const STARTING_TEXT = "Starting…";
+const STARTING_TITLE = "Your browser takes a couple of seconds to start sending video. Wait for the timer before you start reproducing the bug.";
 
 function _formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -70,11 +85,14 @@ export function showRecordingHUD(
      *  from 0 and STAY at 0 learns in three seconds what an empty ticket used
      *  to teach them after the fact. Polled with the timer. */
     getCounts?: () => { events: number; requests: number };
+    /** Record a test: the bar says so, and Stop saves the steps as a test. */
+    asTest?: boolean;
   }
 ): void {
   if (_hud) return;
   const eventsOnly = options.mode === "events";
   if (!eventsOnly && !isVideoRecording()) return;
+  const asTest = eventsOnly && !!options.asTest;
 
   _root = root;
   _onStopRequested = options.onStop;
@@ -148,6 +166,7 @@ export function showRecordingHUD(
       #${HUD_ID} .tb-hud-stop:hover { background: #f87171 !important; }
       #${HUD_ID} .tb-hud-sep { width: 1px !important; height: 18px !important; background: rgba(255,255,255,0.1) !important; margin: 0 2px !important; }
       #${HUD_ID} .tb-hud-timer { font-variant-numeric: tabular-nums !important; font-weight: 600 !important; min-width: 44px !important; text-align: center !important; padding: 0 4px !important; font-size: 13px !important; }
+      #${HUD_ID} .tb-hud-timer[data-tb-starting="1"] { font-weight: 500 !important; color: rgba(255,255,255,0.6) !important; }
       /* Events-only capture: says what is being captured where the mic button
          sits in a video recording, so "no picker appeared" isn't read as
          "nothing is happening". */
@@ -185,16 +204,16 @@ export function showRecordingHUD(
     <span data-tb-hud="grip" title="Drag to move" aria-label="Drag to move">
       <svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><circle cx="2" cy="3" r="1.2"/><circle cx="6" cy="3" r="1.2"/><circle cx="2" cy="7" r="1.2"/><circle cx="6" cy="7" r="1.2"/><circle cx="2" cy="11" r="1.2"/><circle cx="6" cy="11" r="1.2"/></svg>
     </span>
-    <button class="tb-hud-stop" data-tb-hud="stop" title="${eventsOnly ? "Stop capturing & file a ticket" : "Stop recording"}" aria-label="${eventsOnly ? "Stop capturing" : "Stop recording"}">
+    <button class="tb-hud-stop" data-tb-hud="stop" title="${asTest ? "Stop and save the test" : eventsOnly ? "Stop capturing & file a ticket" : "Stop recording"}" aria-label="${asTest ? "Stop and save the test" : eventsOnly ? "Stop capturing" : "Stop recording"}">
       <span style="width:10px;height:10px;background:#fff;border-radius:2px;display:inline-block"></span>
     </button>
     ${pauseAvailable ? `
     <button class="tb-hud-btn" data-tb-hud="pause" title="Pause" aria-label="Pause recording">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
     </button>` : ""}
-    <span class="tb-hud-timer" data-tb-hud="timer">00:00</span>
+    <span class="tb-hud-timer" data-tb-hud="timer">${eventsOnly || isVideoLive() ? "00:00" : STARTING_TEXT}</span>
     ${eventsOnly ? `
-    <span class="tb-hud-label" data-tb-hud="label" title="Console, network, clicks and an interactive DOM replay are being captured. No screen recording — nothing is being shared with your browser's screen-share.">Capturing</span>
+    <span class="tb-hud-label" data-tb-hud="label" title="Console, network, clicks and an interactive DOM replay are being captured. No screen recording — nothing is being shared with your browser's screen-share.">${asTest ? "Recording test" : "Capturing"}</span>
     <span class="tb-hud-kind" data-tb-hud="kind" title="This capture records the page's DOM, console and network and replays them. It is not a screen recording — your browser is not sharing your screen.">Replay, not video</span>
     <span class="tb-hud-count" data-tb-hud="count" title="What this capture has recorded so far. If these stay at zero, the page is not producing anything TraceBug can see — content inside embedded frames is the usual reason.">0 events</span>` : `
     <button class="tb-hud-btn" data-tb-hud="mic"
@@ -212,13 +231,17 @@ export function showRecordingHUD(
     <button class="tb-hud-btn" data-tb-hud="annotate" title="Draw on the page — pen, shapes, arrows, text" aria-label="Draw on the page" aria-pressed="false">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
     </button>
-    <button class="tb-hud-btn" data-tb-hud="blur" title="Blur sensitive elements — click to blur, click again to unblur (${eventsOnly ? "the element's text is masked in the DOM replay" : "captured in the recording"})" aria-label="Blur sensitive elements">
+    <button class="tb-hud-btn" data-tb-hud="blur" title="Blur sensitive elements — click to blur, click again to unblur (${eventsOnly ? "a box in screenshots, masked in the replay" : "a video can't hide it, so blurring stops the video and leaves it out"})" aria-label="Blur sensitive elements">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></svg>
+    </button>
+    <button class="tb-hud-btn" data-tb-hud="check" title="Add a check — pick an element and say what it should show. The Playwright test made from this ticket fails if it does not." aria-label="Add a check" aria-pressed="false">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
     </button>
   `);
 
   root.appendChild(hud);
   _hud = hud;
+  root.setAttribute("data-tb-recording", ""); // hides the side toolbar (compact-toolbar.ts)
 
   const timerEl = hud.querySelector('[data-tb-hud="timer"]') as HTMLElement;
   const gripEl = hud.querySelector('[data-tb-hud="grip"]') as HTMLElement | null;
@@ -227,7 +250,27 @@ export function showRecordingHUD(
   const annotateBtn = hud.querySelector('[data-tb-hud="annotate"]') as HTMLButtonElement | null;
   const blurBtn = hud.querySelector('[data-tb-hud="blur"]') as HTMLButtonElement | null;
   const shotBtn = hud.querySelector('[data-tb-hud="shot"]') as HTMLButtonElement | null;
+  const checkBtn = hud.querySelector('[data-tb-hud="check"]') as HTMLButtonElement | null;
   const stopBtn = hud.querySelector('[data-tb-hud="stop"]') as HTMLButtonElement;
+
+  // Video only: "Starting…" until frames flow, then the timer. Called by the
+  // poll and, so the switch isn't up to 0.5 s late, by the live listener.
+  const renderVideoTimer = () => {
+    if (eventsOnly || !isVideoRecording() || isVideoPaused()) return;
+    if (isVideoLive()) {
+      if (timerEl.getAttribute("data-tb-starting") === "1") {
+        timerEl.removeAttribute("data-tb-starting");
+        timerEl.removeAttribute("title");
+      }
+      timerEl.textContent = _formatElapsed(getVideoElapsedMs());
+    } else {
+      timerEl.setAttribute("data-tb-starting", "1");
+      timerEl.title = STARTING_TITLE;
+      timerEl.textContent = STARTING_TEXT;
+    }
+  };
+  renderVideoTimer();
+  if (!eventsOnly) setVideoLiveListener(renderVideoTimer);
 
   const countEl = hud.querySelector('[data-tb-hud="count"]') as HTMLElement | null;
   const renderCounts = () => {
@@ -252,7 +295,7 @@ export function showRecordingHUD(
       return;
     }
     if (!isVideoRecording()) return;
-    if (!isVideoPaused()) timerEl.textContent = _formatElapsed(getVideoElapsedMs());
+    renderVideoTimer();
     // The mic button's enabled/disabled state is baked into the markup at
     // mount time from hasMicrophoneTrack() — fine in page mode, where
     // `_stream` already holds the mic track synchronously by the time the
@@ -351,7 +394,14 @@ export function showRecordingHUD(
     if (shotBtn.dataset.busy === "1") return;
     shotBtn.dataset.busy = "1";
     try {
-      await captureScreenshot(null);
+      // Named after the tester's last action (02_click_Pay.png), and the
+      // report lists it under that step (report-builder → generateReproSteps).
+      let last = null;
+      try {
+        const sid = getActiveSessionId();
+        last = lastActionEvent(sid ? getAllSessions().find((s) => s.sessionId === sid)?.events : null);
+      } catch {}
+      await captureScreenshot(last);
       flashRecordingHUD();
     } catch {}
     shotBtn.dataset.busy = "";
@@ -370,7 +420,24 @@ export function showRecordingHUD(
     blurBtn.dataset.active = "1";
   });
 
+  const setCheckPressed = (on: boolean) => {
+    if (!checkBtn) return;
+    checkBtn.dataset.active = on ? "1" : "";
+    checkBtn.setAttribute("aria-pressed", on ? "true" : "false");
+  };
+  checkBtn?.addEventListener("click", () => {
+    if (isCheckPickerActive()) { deactivateCheckPicker(false); return; }
+    // Picking needs the page's clicks: put the pen down and leave blur mode.
+    if (isAnnotateToolbarOpen()) setAnnotateTool("move");
+    if (isBlurModeActive()) { deactivateBlurMode(); if (blurBtn) blurBtn.dataset.active = ""; }
+    const started = activateCheckPicker({
+      onDone: (added) => { setCheckPressed(false); if (added) flashRecordingHUD(); },
+    });
+    setCheckPressed(started);
+  });
+
   const triggerStop = () => {
+    deactivateCheckPicker(false);
     closeAnnotateToolbar();
     _onStopRequested?.();
   };
@@ -391,17 +458,20 @@ export function flashRecordingHUD(): void {
 /** Remove the HUD from the DOM and stop the timer. */
 export function hideRecordingHUD(): void {
   _getCounts = null;
+  setVideoLiveListener(null);
   if (_timerInterval) {
     clearInterval(_timerInterval);
     _timerInterval = null;
   }
   closeAnnotateToolbar();
-  // Recording is done — the video already captured any blur boxes, so take them
+  deactivateCheckPicker(false);
+  // Recording is done (a video with a blur in it was dropped: PRIV-7), so take them
   // off the live page (keep the timestamped events for the timeline/report).
   if (isBlurModeActive()) { try { deactivateBlurMode(); } catch {} }
   removeAllBlurBoxes();
   _hud?.remove();
   _hud = null;
+  _root?.removeAttribute("data-tb-recording");
   _root = null;
   _onStopRequested = null;
   _eventsStartedAt = null;

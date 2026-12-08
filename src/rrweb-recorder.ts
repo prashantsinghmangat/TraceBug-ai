@@ -12,11 +12,16 @@
 //
 // Privacy posture mirrors the rest of TraceBug: all inputs are masked
 // (`maskAllInputs`), and elements the host app tags with `.tb-block` /
-// `.tb-mask` are blocked or text-masked. Visual data (screenshots/video) is
-// still the tester's responsibility, but DOM text defaults to "don't leak."
+// `.tb-mask` are blocked or text-masked. Screenshots paint the same regions as
+// solid boxes, and video does not run while any exist (src/mask-regions.ts).
 
 import { sensitiveEditorSelector, maskReplayText } from "./replay-masking";
 import { redactUrl } from "./url-hygiene";
+
+/** Media in (or marked as) a masked region, for rrweb's `blockSelector`. */
+export const MASKED_MEDIA_SELECTOR = [".tb-mask", "[data-tb-mask]"]
+  .flatMap((m) => ["img", "picture", "video", "canvas", "svg", "iframe", "object", "embed"].flatMap((t) => [`${m} ${t}`, `${t}${m}`]))
+  .join(", ");
 
 /** One rrweb event. Kept as a loose record so the public type surface (and the
  *  emitted .d.ts) never has to depend on rrweb's types. */
@@ -110,35 +115,114 @@ function loadRrweb(): Promise<RecordFn | null> {
 type SnapNode = { type?: number; id?: number; tagName?: string; attributes?: Record<string, unknown>; childNodes?: SnapNode[] };
 
 let _hiddenIds = new Set<number>();
+let _maskedIds = new Set<number>();
 
-function scrubNode(node: SnapNode | undefined, hidden: Set<number>): void {
-  if (!node) return;
-  const attrs = node.attributes;
-  if (node.type === 2 && String(node.tagName).toLowerCase() === "input" && attrs &&
-      String(attrs.type || "").toLowerCase() === "hidden") {
-    if ("value" in attrs) attrs.value = "";
-    if (typeof node.id === "number") hidden.add(node.id);
-  }
-  for (const c of node.childNodes || []) scrubNode(c, hidden);
+// URLs in the snapshot's attributes get the same masking as every other URL in
+// a report (audit PRIV-8): a reset link's token or `?code=` in an <a href>, an
+// <img src> or a <form action> otherwise rode into the replay. Inline data is
+// not a URL to mask (and a base64 image must stay intact).
+const URL_ATTRS = ["href", "src", "action", "formaction", "poster", "data", "xlink:href"];
+const NOT_A_URL_RE = /^\s*(?:data|blob|javascript|about):/i;
+// <meta name="csrf-token" content="…"> and similar never render; drop the value.
+const SECRET_META_RE = /csrf|xsrf|token|nonce|secret|api[-_]?key|session|auth/i;
+
+// srcset / imagesrcset: "url 1x, url2 480w" - redact each candidate's URL.
+const SRCSET_ATTRS = ["srcset", "imagesrcset"];
+// A data-* value that is a whole URL (absolute or root-relative), e.g. data-src.
+const URL_VALUE_RE = /^(?:https?:\/\/|\/)\S*$/i;
+
+function scrubSrcset(v: string): string {
+  return v.split(/,(?=\s)/).map((cand) => {
+    const m = cand.match(/^(\s*)(\S+)(.*)$/s);
+    if (!m || NOT_A_URL_RE.test(m[2])) return cand;
+    return m[1] + redactUrl(m[2]) + m[3];
+  }).join(",");
 }
 
-/** Strip hidden inputs' values from one rrweb event (mutates it). Exported for tests. */
-export function scrubHiddenInputs(event: RrwebEvent, hidden: Set<number>): void {
+function scrubUrlAttrs(attrs: Record<string, unknown>): void {
+  for (const k of URL_ATTRS) {
+    const v = attrs[k];
+    if (typeof v !== "string" || !v || NOT_A_URL_RE.test(v)) continue;
+    const r = redactUrl(v);
+    if (r !== v) attrs[k] = r;
+  }
+  for (const k of SRCSET_ATTRS) {
+    const v = attrs[k];
+    if (typeof v !== "string" || !v) continue;
+    const r = scrubSrcset(v);
+    if (r !== v) attrs[k] = r;
+  }
+  for (const k of Object.keys(attrs)) {
+    if (!k.startsWith("data-")) continue;
+    const v = attrs[k];
+    if (typeof v !== "string" || !URL_VALUE_RE.test(v)) continue;
+    const r = redactUrl(v);
+    if (r !== v) attrs[k] = r;
+  }
+}
+
+// Inside a masked region (PRIV-7) rrweb masks text, not attributes: a link's
+// href, an aria-label, title or alt said what the masked text said. Only the
+// attributes that shape the box are kept there; the rest are emptied.
+const MASKED_KEEP_ATTRS = new Set([
+  "class", "style", "id", "width", "height", "rr_width", "rr_height", "type", "role", "hidden", "dir",
+  "data-tb-mask", "data-tb-blurred",
+]);
+
+function isMaskMarker(attrs: Record<string, unknown>): boolean {
+  if ("data-tb-mask" in attrs) return true;
+  return String(attrs.class || "").split(/\s+/).some((c) => c === "tb-mask" || c === "tb-block");
+}
+
+function scrubMaskedAttrs(attrs: Record<string, unknown>): void {
+  for (const k of Object.keys(attrs)) if (!MASKED_KEEP_ATTRS.has(k) && typeof attrs[k] === "string") attrs[k] = "";
+}
+
+function scrubNode(node: SnapNode | undefined, hidden: Set<number>, masked: Set<number>, inMask = false): void {
+  if (!node) return;
+  const attrs = node.attributes;
+  if (node.type === 2 && attrs && isMaskMarker(attrs)) inMask = true;
+  if (inMask && typeof node.id === "number") masked.add(node.id);
+  if (node.type === 2 && attrs) {
+    if (inMask) scrubMaskedAttrs(attrs);
+    const tag = String(node.tagName).toLowerCase();
+    if (tag === "input" && String(attrs.type || "").toLowerCase() === "hidden") {
+      if ("value" in attrs) attrs.value = "";
+      if (typeof node.id === "number") hidden.add(node.id);
+    }
+    if (tag === "meta" && "content" in attrs &&
+        SECRET_META_RE.test(String(attrs.name || "") + " " + String(attrs.property || "") + " " + String(attrs["http-equiv"] || ""))) {
+      attrs.content = "";
+    }
+    scrubUrlAttrs(attrs);
+  }
+  for (const c of node.childNodes || []) scrubNode(c, hidden, masked, inMask);
+}
+
+/** Strip hidden inputs' values, secret <meta> content, sensitive URL parts of
+ *  attributes, and the attributes of masked regions from one rrweb event
+ *  (mutates it). `masked` holds the ids of nodes inside a masked region, so
+ *  later additions and changes there are scrubbed too. Exported for tests. */
+export function scrubHiddenInputs(event: RrwebEvent, hidden: Set<number>, masked: Set<number> = new Set()): void {
   try {
     const data = event.data as {
       node?: SnapNode; source?: number;
-      adds?: Array<{ node?: SnapNode }>;
+      adds?: Array<{ parentId?: number; node?: SnapNode }>;
       attributes?: Array<{ id?: number; attributes?: Record<string, unknown> }>;
     } | undefined;
     if (!data) return;
-    if (event.type === 2) { hidden.clear(); scrubNode(data.node, hidden); return; }
+    if (event.type === 2) { hidden.clear(); masked.clear(); scrubNode(data.node, hidden, masked); return; }
     if (event.type === 3 && data.source === 0) {
-      for (const a of data.adds || []) scrubNode(a.node, hidden);
+      for (const a of data.adds || []) scrubNode(a.node, hidden, masked, typeof a.parentId === "number" && masked.has(a.parentId));
       for (const ch of data.attributes || []) {
         const at = ch.attributes;
         if (!at) continue;
         if (typeof ch.id === "number" && String(at.type || "").toLowerCase() === "hidden") hidden.add(ch.id);
         if (typeof ch.id === "number" && hidden.has(ch.id) && "value" in at) at.value = "";
+        // Masked from now on (the blur tool adds tb-mask to a recorded node).
+        if (typeof ch.id === "number" && isMaskMarker(at)) masked.add(ch.id);
+        if (typeof ch.id === "number" && masked.has(ch.id)) scrubMaskedAttrs(at);
+        scrubUrlAttrs(at);
       }
     }
   } catch { /* best effort — never break recording */ }
@@ -150,6 +234,7 @@ export async function startDomRecording(): Promise<boolean> {
   if (!record) return false;
   _events = [];
   _hiddenIds = new Set<number>();
+  _maskedIds = new Set<number>();
   try {
     const stop = record({
       emit: (event: RrwebEvent) => {
@@ -157,7 +242,7 @@ export async function startDomRecording(): Promise<boolean> {
         // like every other URL in the report.
         const data = event.data as { href?: unknown } | undefined;
         if (event.type === 4 && data && typeof data.href === "string") data.href = redactUrl(data.href);
-        scrubHiddenInputs(event, _hiddenIds);
+        scrubHiddenInputs(event, _hiddenIds, _maskedIds);
         _events.push(event);
         trimEventBuffer(_events);
       },
@@ -173,6 +258,13 @@ export async function startDomRecording(): Promise<boolean> {
       // stream is gzip-compressed in the export. (CSS url() backgrounds/fonts
       // aren't covered by rrweb — a residual, minor offline gap.)
       inlineImages: true,
+      // rrweb redraws each <img> on a canvas and stores the canvas, by default
+      // as a lossless PNG at the image's natural size: a 1000x1500 product
+      // photo became 3.8 MB, and PNG data barely gzips. A shop page exported at
+      // 37 MB (real-site pass, 2026-12). Lossy WebP is a fraction of that and
+      // still sharp in a replay; a browser without WebP encoding falls back to
+      // PNG on its own.
+      dataURLOptions: { type: "image/webp", quality: 0.7 },
       blockClass: "tb-block",
       // Keep TraceBug's OWN injected UI out of the replay — the widget root
       // (toolbar, HUD, modals) and the blank draw canvas. Without this they get
@@ -183,7 +275,10 @@ export async function startDomRecording(): Promise<boolean> {
       // The annotate toolbar's in-progress layer is blocked too: a drag would
       // otherwise record one attribute mutation per frame. The finished shape
       // is moved into #tracebug-annot-layer, which IS recorded (one add).
-      blockSelector: "#tracebug-root, #tracebug-draw-canvas, #tracebug-annot-live",
+      // Images, video and frames inside a masked region are not text, so
+      // `maskTextClass` would replay them as recorded: they are blocked
+      // (an empty box of the same size) — see MASKED_MEDIA_SELECTOR.
+      blockSelector: `#tracebug-root, #tracebug-draw-canvas, #tracebug-annot-live, ${MASKED_MEDIA_SELECTOR}`,
       maskTextClass: "tb-mask",
       // maskAllInputs above covers <input>/<textarea>/<select> only. A
       // contenteditable is plain text nodes, so a chat composer or document
@@ -192,7 +287,8 @@ export async function startDomRecording(): Promise<boolean> {
       // mask function without one); the function makes the real decision and
       // can unmask a false positive. Built at record start from the same
       // sensitive-name list the input rule uses — see src/replay-masking.ts.
-      maskTextSelector: sensitiveEditorSelector(),
+      // `[data-tb-mask]` is the attribute form of tb-mask (mask-regions.ts).
+      maskTextSelector: `${sensitiveEditorSelector()}, [data-tb-mask]`,
       maskTextFn: maskReplayText,
     });
     _stopFn = typeof stop === "function" ? stop : null;

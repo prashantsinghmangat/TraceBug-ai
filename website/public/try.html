@@ -70,6 +70,23 @@
   .demo-row { margin-top: 18px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .demo-row .btn-ghost { font-size: 12.5px; padding: 8px 14px; }
   .demo-row span { font-size: 12px; color: #677082; }
+  /* First-capture guide: bottom-left (TraceBug's own toolbar sits bottom-right). */
+  .guide {
+    position: fixed; left: 16px; bottom: 16px; z-index: 50; width: min(340px, calc(100vw - 32px));
+    background: #0B0D14; color: #EEF0F5; border-radius: 14px; padding: 14px 16px 12px;
+    box-shadow: 0 16px 40px -12px rgba(11, 13, 20, 0.55); font-size: 13px; line-height: 1.5;
+  }
+  .guide h2 { font-size: 13.5px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+  .guide h2 button { margin-left: auto; background: none; border: none; color: #A8AEBE; padding: 2px 6px; font-size: 16px; line-height: 1; }
+  .guide ol { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  .guide li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; color: #C9CEDA; }
+  .guide li .n { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid #4B5565; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; color: #EEF0F5; }
+  .guide li.cur { color: #EEF0F5; }
+  .guide li.cur .n { border-color: #FF5C6C; }
+  .guide li.done { color: #8A91A5; }
+  .guide li.done .n { background: #FF5C6C; border-color: #FF5C6C; color: #0B0D14; }
+  .guide .kbd { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; background: #252A38; border-radius: 5px; padding: 0 6px; }
+  .guide .end { margin-top: 10px; padding-top: 8px; border-top: 1px solid #252A38; color: #FF8590; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -217,6 +234,68 @@
         showToast("Order failed: network error — /api/orders");
       });
   });
+</script>
+
+<!-- First-capture guide (PLAN-qa-workflow P0): shown when this page is opened
+     from TraceBug itself (welcome page, Home, popup) or with ?guide=1. It ticks
+     as it happens by watching TraceBug's own elements on this page; nothing is
+     sent anywhere. Hidden for good with ✕ (this page's localStorage). -->
+<aside class="guide" id="guide" hidden aria-label="Your first capture" aria-live="polite">
+  <h2>Your first capture <button type="button" id="guideClose" aria-label="Hide the guide">✕</button></h2>
+  <ol>
+    <li data-step="start"><span class="n">1</span><span>Start TraceBug: its icon in the toolbar → <b>Capture Bug</b> (or press <span class="kbd" id="guideKey">Alt+B</span>).</span></li>
+    <li data-step="break"><span class="n">2</span><span>Break something: type <span class="kbd">SAVE20</span> → <b>Apply coupon</b>, then <b>Place order</b>.</span></li>
+    <li data-step="ticket"><span class="n">3</span><span>Stop, and the ticket opens with both bugs. Click <b>Save Ticket</b>.</span></li>
+  </ol>
+  <p class="end" id="guideEnd" hidden>That's it. Saved tickets are in TraceBug Home, ready to send to GitHub, Jira or your coding agent.</p>
+</aside>
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var from = q.get("utm_source");
+    var want = q.get("guide") === "1" || q.get("welcome") === "extension" || from === "welcome" || from === "home" || from === "popup";
+    var hidden = false;
+    try { hidden = localStorage.getItem("tb-demo-guide-hidden") === "1"; } catch (e) {}
+    if (!want || hidden) return;
+    var guide = document.getElementById("guide");
+    var steps = ["start", "break", "ticket"];
+    var done = {};
+    guide.hidden = false;
+    document.getElementById("guideClose").addEventListener("click", function () {
+      guide.hidden = true;
+      try { localStorage.setItem("tb-demo-guide-hidden", "1"); } catch (e) {}
+    });
+    function paint() {
+      var cur = steps.filter(function (s) { return !done[s]; })[0];
+      steps.forEach(function (s) {
+        var li = guide.querySelector('[data-step="' + s + '"]');
+        li.className = done[s] ? "done" : s === cur ? "cur" : "";
+        li.querySelector(".n").textContent = done[s] ? "✓" : String(steps.indexOf(s) + 1);
+      });
+      document.getElementById("guideEnd").hidden = !!cur;
+    }
+    function mark(s) { if (!done[s]) { done[s] = true; paint(); } }
+    // TraceBug's shortcut, when the extension says which one the browser bound.
+    function readKey() {
+      try {
+        var caps = JSON.parse(document.documentElement.getAttribute("data-tb-caps") || "{}");
+        var key = document.getElementById("guideKey");
+        // Only on a change: writing text is itself a mutation this observer sees.
+        if (caps && typeof caps.shortcut === "string" && caps.shortcut && key.textContent !== caps.shortcut) key.textContent = caps.shortcut;
+      } catch (e) {}
+    }
+    document.getElementById("applyBtn").addEventListener("click", function () { if (done.start) mark("break"); });
+    document.getElementById("orderBtn").addEventListener("click", function () { if (done.start) mark("break"); });
+    // TraceBug's capture HUD / toolbar and its ticket are elements on this page.
+    function look() {
+      readKey();
+      if (document.getElementById("tracebug-recording-hud") || document.getElementById("tracebug-root")) mark("start");
+      if (document.getElementById("tracebug-quick-bug-modal")) { mark("start"); mark("break"); mark("ticket"); }
+    }
+    new MutationObserver(look).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-tb-caps"] });
+    look();
+    paint();
+  })();
 </script>
 </body>
 </html>

@@ -40,7 +40,7 @@ let boundShortcut = "";
 // rather than throwing out of DOMContentLoaded — a blank popup would be a
 // worse failure than the one we are here to fix.
 const PageSupport = globalThis.TraceBugPageSupport || {
-  DEMO_URL: "https://tracebug.dev/try.html",
+  DEMO_URL: "https://tracebug.dev/try.html?utm_source=popup",
   classifyPage: () => ({ ok: true }),
   explainInjectionError: (e) => ({
     ok: false,
@@ -278,14 +278,36 @@ applyTheme(loadTheme());
 // ── Init ────────────────────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", async () => {
   // Theme button
+  // The header button left in the 2026-12-03 compact pass (Settings has the
+  // same choice); kept working if a layout brings it back.
   const themeBtn = document.getElementById("themeToggle");
-  themeBtn.innerHTML = themeIcon(loadTheme());
-  themeBtn.addEventListener("click", () => {
+  if (themeBtn) themeBtn.innerHTML = themeIcon(loadTheme());
+  themeBtn?.addEventListener("click", () => {
     const cur = loadTheme();
     const next = cur === "auto" ? "light" : cur === "light" ? "dark" : "auto";
     saveTheme(next);
     applyTheme(next);
     themeBtn.innerHTML = themeIcon(next);
+  });
+
+  // Home (ADR 011): every saved ticket from every site.
+  document.getElementById("homeBtn")?.addEventListener("click", () => {
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html") }); } catch {}
+    window.close();
+  });
+
+  // Share TraceBug (ADR 011, Phase 6): Home's Share section, in a tab.
+  document.getElementById("shareLink")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html#share") }); } catch {}
+    window.close();
+  });
+
+  // Report a problem: Home's Help form (diagnostics shown before anything opens).
+  document.getElementById("problemLink")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html#help") }); } catch {}
+    window.close();
   });
 
   // Settings (trackers, AI key, redaction…) — the popup was the one surface
@@ -730,11 +752,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     const optsBody = document.getElementById("recordOptsBody");
     if (optsBody) optsBody.style.display = on ? "" : "none";
     // Tab is never pre-disabled here — see the click handler below for why.
+    // A short tag on the button's row; the full sentence is its tooltip.
     const sub = document.getElementById("ctaSub");
     if (sub) {
-      sub.textContent = on
-        ? (surfaceMode === "tab" ? "Records this tab · stop when done" : "Records a window or screen · stop when done")
-        : "Console, network & replay · stop when done";
+      sub.textContent = on ? (surfaceMode === "tab" ? "Video · tab" : "Video · screen") : "Events";
+    }
+    const ctaBtn = document.getElementById("btnCaptureBug");
+    if (ctaBtn && !ctaBtn.disabled) {
+      ctaBtn.title = on
+        ? (surfaceMode === "tab" ? "Records this tab with video, console, network and actions. Stop when done." : "Records a window or screen with video, console, network and actions. Stop when done.")
+        : "Captures console, network, actions and a replay, with no video. Stop when done.";
     }
     // Both icons are in popup.html; show one. No innerHTML — see the comment
     // on the markup.
@@ -819,6 +846,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     await runCombo("TB_START_RECORDING", o.video ? "Starting recording…" : "Starting capture…", opts);
   });
 
+  // Record test: events only; Stop saves the steps as a test (the page says so and offers Save as ticket).
+  document.getElementById("btnRecordTest")?.addEventListener("click", async () => {
+    await runCombo("TB_START_RECORDING", "Starting test recording…", { video: false, asTest: true });
+  });
+  document.getElementById("btnOpenTests")?.addEventListener("click", () => {
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html#tests") }); } catch {}
+    setTimeout(() => window.close(), 150);
+  });
+
   // ── Screenshot options — Crop (existing drag-select tool) vs Visible
   // (today's instant viewport shot), plus a start delay. Persisted the same
   // way the video delay/surface prefs are: plain localStorage, since this is
@@ -840,8 +876,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // no separate expand-to-see-settings step just to answer that question.
   function renderShotSummary() {
     const modeLabel = shotMode === "crop" ? "Crop" : "Visible";
-    const delayLabel = shotDelaySec > 0 ? `in ${shotDelaySec}s` : "Instantly";
-    if (shotCardSub) shotCardSub.textContent = `${modeLabel}, ${delayLabel}`;
+    if (shotCardSub) shotCardSub.textContent = shotDelaySec > 0 ? `${modeLabel} · ${shotDelaySec}s` : modeLabel;
   }
   function renderShotButtons() {
     shotModeBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === shotMode)));
@@ -993,7 +1028,7 @@ function reportFailure(err) {
 }
 
 function setBusy(busy) {
-  ["btnAuditRun", "btnAudit", "btnCaptureBug", "btnScreenshot", "btnViewTickets", "btnInspect", "btnStopCapture"].forEach((id) => {
+  ["btnAuditRun", "btnAudit", "btnCaptureBug", "btnRecordTest", "btnScreenshot", "btnViewTickets", "btnInspect", "btnStopCapture"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.disabled = busy;
   });
@@ -1016,8 +1051,11 @@ function applyCapturingUI() {
   const stopBtn = document.getElementById("btnStopCapture");
   if (btn) btn.disabled = true;
   if (title) title.textContent = "Capturing…";
-  if (sub) sub.textContent = "Already running on this tab";
+  if (sub) sub.textContent = "Running";
+  if (btn) btn.title = "A capture is already running on this tab";
   if (stopBtn) stopBtn.style.display = "flex";
+  const rec = document.getElementById("btnRecordTest");
+  if (rec) { rec.disabled = true; rec.title = "A capture is already running on this tab"; }
 }
 
 function updateHint(isLoaded) {
@@ -1037,6 +1075,14 @@ function updateHint(isLoaded) {
     : `${base} No capture shortcut is set.`;
 
   dot.classList.toggle("active", !!isLoaded);
+
+  // Compact pass (2026-12-03): the box shows only when it says something the
+  // buttons don't — TraceBug is loaded here, or no shortcut is set. The
+  // shortcut tip otherwise rides on the Screenshot button's tooltip.
+  const box = document.getElementById("hint");
+  if (box) box.style.display = isLoaded || !boundShortcut ? "" : "none";
+  const shotBtn = document.getElementById("btnScreenshot");
+  if (shotBtn && boundShortcut) shotBtn.title = `Screenshot this tab. Shortcut: ${boundShortcut} (screenshots this tab and opens a bug ticket)`;
 
   const link = document.getElementById("hintShortcut");
   if (!link) return;
@@ -1194,6 +1240,17 @@ function showMicNotice(err) {
 // your screen" would be false for every single person who reads it.
 const WHATS_NEW_KEY = "tb_whats_new";
 const WHATS_NEW = {
+  // Shown to people updating from 1.13 or 1.14 (1.14.0 shipped without a card,
+  // so its headline, GitHub issues, rides along in the last line).
+  "2.0.0": {
+    label: "New in 2.0.0",
+    lines: [
+      "Home: every ticket you saved, with its recording, from every site (the house icon above)",
+      "Send to GitHub or Jira, and Write it for me fills the ticket with on-device AI",
+      "Your coding agent can mark a bug fixed, and Inspect names the React component",
+      "Save a bug as a test: Check what the page should show, then Replay it after the fix (Chrome, Edge)",
+    ],
+  },
   "1.13.0": {
     label: "New in 1.13.0",
     lines: [

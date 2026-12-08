@@ -27,8 +27,9 @@ import { dedupeNetworkRows } from "./network-dedupe";
 import { isFailedRequest } from "./request-status";
 import { summarizeEvidence } from "./evidence-summary";
 import { getNetworkFailures } from "./collectors";
+import { sanitizeLogText } from "./sanitize/cloud-upload";
 import { buildActionChips } from "./action-chips";
-import { isNoiseRequest, isBrowserFavicon, shortDisplayPath } from "./url-hygiene";
+import { isNoiseRequest, isBrowserFavicon, shortDisplayPath, redactPathTokens, redactUrl } from "./url-hygiene";
 import { getElementAnnotations } from "./annotation-store";
 import { getStashedDomReplay } from "./rrweb-recorder";
 import { runReportPlugins } from "./plugin-system";
@@ -56,7 +57,27 @@ export function getSessionVideo(session: StoredSession | null | undefined): Vide
   if (!session) return null;
   const v = getLastVideoRecording();
   if (!v) return null;
+  if (session.attachedVideoAt && session.attachedVideoAt === v.startedAt) return v;
   return v.startedAt >= (session.createdAt || 0) - VIDEO_SESSION_GRACE_MS ? v : null;
+}
+
+/**
+ * The last recording when it is NOT this ticket's (it started before this
+ * capture), so the ticket can say so instead of hiding it. null when it is
+ * this ticket's, or when the capture it belongs to was already saved as a
+ * ticket (it went with that one). `others`: this page's other sessions.
+ */
+export function getUnattachedVideo(
+  session: StoredSession | null | undefined, others: readonly StoredSession[] = [],
+): VideoRecording | null {
+  const v = getLastVideoRecording();
+  if (!v || !v.sizeBytes || !session || getSessionVideo(session)) return null;
+  const owner = others
+    .filter((s) => s.sessionId !== session.sessionId && v.startedAt >= (s.createdAt || 0) - VIDEO_SESSION_GRACE_MS)
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+  if (owner && (owner.saved || owner.inStore || owner.attachedVideoAt === v.startedAt)) return null;
+  if (others.some((s) => s.sessionId !== session.sessionId && s.attachedVideoAt === v.startedAt && (s.saved || s.inStore))) return null;
+  return v;
 }
 
 /**
@@ -121,6 +142,24 @@ export function extractConsoleMessage(data: TraceBugEvent["data"] | undefined, f
   return str(err) || str(d.message) || fallback;
 }
 
+function scrubEventUrls(e: TraceBugEvent): TraceBugEvent {
+  const page = typeof e.page === "string" ? redactPathTokens(e.page) : e.page;
+  const d = e.data as Record<string, any> | undefined;
+  let data = e.data;
+  if (d && e.type === "route_change") {
+    data = { ...d, from: typeof d.from === "string" ? redactUrl(d.from) : d.from, to: typeof d.to === "string" ? redactUrl(d.to) : d.to };
+  } else if (d?.request && typeof d.request.url === "string") {
+    data = { ...d, request: { ...d.request, url: redactUrl(d.request.url) } };
+  } else if (d?.element && (typeof d.element.formAction === "string" || typeof d.element.href === "string")) {
+    // A clicked/typed element's form action (defaults to the page URL) and link.
+    const el = { ...d.element };
+    if (typeof el.formAction === "string") el.formAction = redactUrl(el.formAction);
+    if (typeof el.href === "string") el.href = redactUrl(el.href);
+    data = { ...d, element: el };
+  }
+  return page === e.page && data === e.data ? e : { ...e, page, data };
+}
+
 export function buildReport(
   session: StoredSession,
   extraScreenshots?: ScreenshotData[]
@@ -140,7 +179,12 @@ export function buildReport(
     ..._ssForAnchor.map((s) => s.timestamp),
     0,
   );
-  const events = trimStaleEvents(session.events, captureTs);
+  // Paths and URLs the events keep go through the URL rule once more (audit
+  // PRIV-5/6): a reset or magic-link token in the path, or a session stored by
+  // an older version. Every ticket, export, timeline and generated Playwright
+  // test reads these events. Copies only; the stored session is untouched (a
+  // saved test still needs the real path to replay).
+  const events = trimStaleEvents(session.events, captureTs).map(scrubEventUrls);
 
   // The page the bug happened on, not the one the capture started on: a bug
   // two navigations in was reported under the landing page's URL. The page of
@@ -162,7 +206,9 @@ export function buildReport(
   let steps = "";
   if (events.length > 0) {
     const errorMsg = session.errorMessage || "Issue reported by tester";
-    const result = generateReproSteps(events, errorMsg, session.errorStack || undefined, !!session.errorMessage);
+    // Screenshots go in so each step names the shot taken after it.
+    const result = generateReproSteps(events, errorMsg, session.errorStack || undefined, !!session.errorMessage,
+      { screenshots: _ssForAnchor });
     steps = result.reproSteps;
   }
   if (!steps) steps = session.reproSteps || "";
@@ -172,9 +218,12 @@ export function buildReport(
   const seenErrors = new Set<string>();
   const consoleErrors = events
     .filter(e => ["error", "unhandled_rejection", "console_error"].includes(e.type))
+    // Second pass (audit PRIV-4): capture already scrubs, but a session saved
+    // by an older version, or text from a path that missed it, is cleaned
+    // here — every ticket, export, issue body and AI prompt reads this report.
     .map(e => ({
-      message: extractConsoleMessage(e.data, "Runtime error"),
-      stack: e.data.error?.stack,
+      message: sanitizeLogText(extractConsoleMessage(e.data, "Runtime error")),
+      stack: e.data.error?.stack ? sanitizeLogText(e.data.error.stack) : e.data.error?.stack,
       timestamp: e.timestamp,
     }))
     .filter(e => {
@@ -205,8 +254,8 @@ export function buildReport(
       const level = levelMap[e.type];
       return {
         level,
-        message: extractConsoleMessage(e.data, levelFallback[level]),
-        stack: e.data.error?.stack,
+        message: sanitizeLogText(extractConsoleMessage(e.data, levelFallback[level])),
+        stack: e.data.error?.stack ? sanitizeLogText(e.data.error.stack) : e.data.error?.stack,
         timestamp: e.timestamp,
       };
     });
@@ -284,6 +333,11 @@ export function buildReport(
     }
   }
 
+  // Response snippets: same second pass as console text.
+  for (const r of networkRequests) {
+    if (typeof r.response === "string" && r.response) r.response = sanitizeLogText(r.response);
+  }
+
   // Failure-only subset used by GitHub/Jira/markdown exports + root-cause logic.
   // The browser's own /favicon.ico request is not the app's: its 404 stays in
   // the Network tab but is never counted as one of the report's failures.
@@ -314,6 +368,7 @@ export function buildReport(
     comments: lastVideo.comments.slice(),
     startedAt: lastVideo.startedAt,
     rrwebEvents: lastVideo.rrwebEvents, // DOM replay stream — embedded by the .html exporter
+    endReason: lastVideo.endReason,
   } : getSessionDomReplay(session);
 
   // Auto-generate title
@@ -331,7 +386,7 @@ export function buildReport(
     title,
     summary: "",
     steps,
-    environment,
+    environment: { ...environment, url: redactUrl(environment.url || ""), ...(environment.startUrl ? { startUrl: redactUrl(environment.startUrl) } : {}) },
     consoleErrors,
     consoleLogs,
     networkErrors,
@@ -573,8 +628,9 @@ export function extractClickedElement(events: TraceBugEvent[]): ClickedElementSu
 // ── Root Cause Hint Engine ────────────────────────────────────────────────
 // Deterministic, no API calls, no dependencies. Pure function of report data.
 // Three-tier confidence based on which signal is strongest:
-//   HIGH   → a failed network request is present
-//   MEDIUM → a JS runtime error is present (but no network failure)
+//   HIGH   → a failed network request with a server status is present
+//   MEDIUM → a request that never completed (status 0), or a JS runtime
+//            error (but no network failure)
 //   LOW    → only a click / fallback
 
 const RC_LABEL_MAX = 40;
@@ -604,6 +660,15 @@ export function generateRootCauseHint(report: BugReport): RootCauseHint {
     // rather than asserting a GET that may never have happened.
     const method = firstNet.method ? firstNet.method + " " : "";
     const actionPhrase = click ? ` after clicking '${clickLabel(click)}'` : "";
+    // Status 0: the browser never finished the request, so it isn't the
+    // server's answer. An ad blocker, being offline or CORS cause most of
+    // these (a blocked Statsig call on chatgpt.com read as the bug, "high").
+    if (firstNet.status === 0) {
+      return {
+        hint: `API ${method}${endpoint} failed with ${status}${actionPhrase} (status 0: the browser never completed it; usually an ad blocker or privacy extension, being offline, or CORS)`,
+        confidence: "medium",
+      };
+    }
     return {
       hint: `API ${method}${endpoint} failed with ${status}${actionPhrase}`,
       confidence: "high",

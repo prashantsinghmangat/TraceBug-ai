@@ -4,7 +4,266 @@ All notable changes to TraceBug are documented here.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-08
+
+**Home: your bugs in one place, never uploaded.** The extension gets a home page with every ticket saved in this browser, from every site, each one opening into Console, Network, Actions and an Agent tab that hands it to Claude Code, Cursor, VS Code, Codex or Windsurf. Saved tickets move out of the website's storage into TraceBug's own. Site Audits, connections, usage, an optional account and a getting-started list live there too. Captures can become **saved tests** that **Replay** in Chrome and Edge after a fix: a pass proves the bug is gone, and a failure goes straight to your AI agent. Inspect also learns React: it names the component and the file and line behind an element. No account is needed for any of it, and nothing leaves your browser unless you send it.
+
+### Added
+
+- **Saved tests.** Turn a capture into a test you can run again. **Save as test** on the ticket, or on a saved
+  capture in Home, keeps its clicks, typing, choices and checks; **Record a test** in Home → Tests records a new
+  flow. You review the steps first: drop one, change a typed value or the start page, or add a check. Passwords and
+  other hidden fields are never stored: they are asked at each run. Tests live in Home → **Tests**, never uploaded.
+  There you rename a test, edit or remove steps, **+ Add a step** (a click, typing, a check, a page), or export it
+  as a Playwright test. Once a ticket is saved as a test, its button reads **Open test in Home**.
+  **Record test** in the popup (and Home's Record a test) saves the steps as a test the moment you press Stop; the
+  toast also offers **Save as ticket**. A ticket's page in Home lists its tests, and **Link test** links any saved
+  test of that site to it.
+  Steps find their element again more often: ids a chart library or framework makes up on each load are left out
+  (older tests with one still work), a step whose position on the page moved still finds it when only one element
+  fits, chart parts are named after their label, a click lands on the spot you clicked, and the start page keeps
+  the page's query (`?wcmmode=disabled`). The test also remembers the error the capture caught, so it stays red
+  while that error happens. Home's backup now includes saved tests, and Restore brings them back.
+- **Replay a saved test (Chrome and Edge).** Press **Replay** on a test in Home. TraceBug opens the start page in a
+  tab of its own (one tab, reused; closed when the run passes) and does each step for real: it clicks, types and picks, then checks what you said the page should show.
+  You see each step as it runs, and you can Stop. A stopped run says why: you pressed Stop, Chrome's debugging bar
+  was cancelled, or the replay tab was closed or taken over by another debugger. Replay keeps working when another
+  extension adds its own frame to the page (Chrome otherwise takes the debugger away): it removes those frames in
+  the replay tab and re-attaches. The result is **Passed** (**Passed (no checks)** when the test checks nothing
+  on the page, so a run that only clicked through isn't mistaken for proof), or **Failed at step N** with what was
+  expected and what the page showed, the console errors and failed requests seen during the run, and a screenshot.
+  Steps are ticked up to the one that failed. Run it as often as you like; the last 20 runs are kept. Replay asks
+  for "asked at each run" values before the first run and keeps them only in that tab, or until the browser closes
+  if you tick Remember. It warns before a test that
+  pays, deletes or sends. Replay needs one new permission in Chrome and Edge, `debugger`: Chrome
+  shows it when you install or update (Chrome doesn't let extensions ask for it later), and TraceBug uses it only
+  while a replay you started runs, on the tab that replay opens. While a replay runs, Chrome shows "TraceBug started debugging this browser"; Cancel on that
+  bar stops it. Firefox has no such API: there Home offers the Playwright export instead.
+- **Send a failed run to AI.** A failed run in Home (not a stopped one) has **Send to AI** (Claude Code, the Claude app, claude.ai,
+  ChatGPT, or Copy prompt for Cursor and others) and **Export run (.html)**. The prompt names the step that failed,
+  what was expected and what the page showed, every step with ✓/✗, and the errors seen during the run, and asks the
+  agent to fix the app, never the check. Claude Code gets the run as a file in Downloads: the MCP server lists it as
+  `kind: "test-run"`, and `get_bug_report` starts with the failing step (screenshot, console errors, failed requests
+  and the Playwright test work as for a bug report). Values asked at run are never in it. After the fix, press
+  Replay: a pass confirms it.
+- **Screenshots are tied to the step they show.** A screenshot from the recording bar (or the toolbar while
+  tracking) is named after your last action, such as `02_click_Pay.png`, and the repro steps in the ticket, the
+  export, GitHub and Jira issues and the AI prompt end that step with "→ screenshot 02_click_Pay.png". An
+  **Events only** capture with screenshots now gives an agent each step and the picture of what it led to. MCP
+  `get_bug_report` lists each screenshot's file and its `get_screenshot` index.
+- **Record & Replay: checks that say what the page should show.** While you capture, press **Check** on the
+  recording bar, click an element, and pick what it should do: its text contains or is exactly a value, a field's
+  value is a value, or it is visible. The Playwright test made from the ticket (**More ▾ → Download failing test**,
+  the export, and `get_playwright_test`) now asserts each check at the moment you made it, so it also fails on a
+  silent bug such as a wrong total, not only when an error is thrown. The ticket's Actions tab lists your checks,
+  lets you remove one, and has **+ Add a check** for after the capture has stopped. The test labels its two parts,
+  "Original bug is gone" and "Expected behaviour", and its header says how many checks it has (with none, it says
+  green only proves the error is gone). It warns when the replayed flow pays, deletes or sends, and flags CSS-only
+  locators. Password and secret fields only allow "is visible": their value is never copied into a test.
+  SDK: `TraceBug.addCheck(target, kind, expected?)`. MCP: `get_playwright_test` returns `expectedChecks`,
+  `whatGreenProves` and rules for the agent (never weaken an assertion to get green, never invent an expected
+  value), and the new **`verify_with_test`** prompt runs the loop: save the test, run it red, fix, run it green.
+- **Send to Jira** (extension; Jira Cloud and Data Center). Connect Jira in Settings → Integrations with your site,
+  your Atlassian account email and an API token (Data Center: your site and a personal access token). TraceBug checks
+  the token against your site before saving it, and your browser asks once to let TraceBug reach that one site; no
+  other permission is added. Then **Send to Jira** on the ticket (or **Create issue** in Home) opens the Create panel:
+  pick the project, the issue type (Bug first), priority, assignee and labels. The issue is filed in Jira's own
+  formatting, with the screenshots and the .html replay attached (up to 10 MB each). If a project needs a field
+  TraceBug doesn't fill in, the panel shows Jira's own message and an **Open in Jira** link; fields the project's
+  create screen doesn't have (priority, labels, assignee) are left out and named. A retry after a dropped connection
+  finds the issue it already filed instead of filing it twice. The issue link is kept on the saved ticket in Home.
+  The token stays in this browser and goes only to your Jira site. There is no "Sign in with Atlassian": Atlassian's
+  sign-in for apps needs a secret only a server can keep, and TraceBug has no server.
+- **Write it for me** (ticket). Fills the title, the steps, what you expected and what happened, from what was
+  captured. It uses Chrome's on-device AI where your Chrome has it, so nothing leaves your computer; otherwise your
+  own AI key (the same confirmation as AI analysis). **Undo** puts your text back.
+- **Your coding agent can close the loop.** After it fixes a bug, the MCP tool `mark_fixed` records a short summary
+  and the files it changed in `tracebug-fixes.json` next to the report (the only file the MCP server writes).
+  Home → Captures → **Import agent fixes…** moves each ticket to **Dev done** with that note. `npx tracebug check`
+  shows which coding agents have TraceBug set up and which reports it can see.
+- **Share link** (Home). A secret GitHub Gist with the ticket's .html replay, in your own GitHub: a link to paste
+  anywhere, stored by GitHub, never by TraceBug. Needs a classic GitHub token with the `gist` scope for now.
+- **Report a problem** (Home, and the popup's footer): what happened, what you expected, and TraceBug's scrubbed
+  diagnostics (shown before anything opens), as a prefilled GitHub issue or an email you send yourself.
+- **Your first capture, guided.** Opened from TraceBug, the demo page shows three steps that tick as you go.
+- **Linear gets the same issue text as GitHub** (no severity prefix in the title, one footer), and its issue link
+  is kept on the saved ticket like GitHub's and Jira's.
+- **Errors from the very first scripts of a page** are caught on sites you've given TraceBug access to (it starts
+  listening before the page's own scripts run, in the captured tab only).
+- The "Send to agent" card leads with Claude Code and Copy; other apps are under **More**.
+- **Settings looks like Home**: the same full-width layout, with the sidebar flush left, and the same menu (Share
+  TraceBug and Report a problem included).
+- **Home's Getting started list folds away**: its header shows a progress ring, the next step and "N of 6 done";
+  the chevron opens and closes the list, and Home remembers which.
+- **Site Audit accuracy is measured every release**: fixture pages with planted problems and clean look-alikes, scored
+  for precision and recall per category (all 1.00 today), plus W3C's before/after accessibility demo (33 findings
+  before the repair, 2 after). See docs/site-audit.md, "How accurate is it?".
+- **A recording that stops by itself says why**: Stop sharing in the browser's bar, the recorded tab closed, the
+  recorder window closed, the recorder failed, or TraceBug's time limit. The ticket says it when it opens, and the
+  export, the GitHub/Jira text and the agent's `get_bug_report` carry it. The limit is now **10 minutes** (it was 2,
+  left over from a cloud upload cap), counted from when the recording started, also across page changes.
+
+- **Home: every saved ticket in one place** (extension). The popup's new Home
+  button, or the toolbar's **Saved tickets** button, opens a page with every ticket saved in this
+  browser, from every site, and **Save Ticket** opens the ticket you just saved there in a new tab. A ticket's
+  **screen recording is saved with it** and plays in Home (and rides in Home's Export); a recording over 50 MB gets
+  an offer to trim it first, never a limit. Each card shows a picture (the first screenshot, or a frame of the
+  video) with badges for how many screenshots it has and how long its video is; click anywhere on a card to open
+  it. Give each ticket a **status** (Open, In progress, Dev done, QA ready, UAT ready, Closed), shown on its card
+  and filterable. A ticket's description reads as formatted text, with **Edit markdown** to change it. Buttons
+  use icons (Export, Delete, Open site; the agents' own marks in the Agent tab). The ticket on the page has a Home
+  button, and drawing during a recording fades after 3 seconds by default (switch it off on the toolbar).
+  **Back up and restore:** Usage writes every ticket (with videos, if you like) to one file and restores it, here or
+  in another browser; a restore never deletes or replaces a newer copy. Captures also has a count per status that
+  filters, sorting, **bulk actions** (tick cards to set their status, export or delete them together), a "Seen in N
+  tickets" badge for the same error filed more than once, **Rename**, .md and AI report exports, and a clean-up of
+  closed tickets nobody has touched in 30 days: filter by site and date, search title, site, page URL or error, open a ticket to see its
+  steps, screenshots and environment, export it as an .html replay, or delete it. Nothing leaves the browser.
+  A ticket opens in tabs: **Info**, **Console** (filter to errors or warnings), **Network** (filter to failures),
+  **Actions** and **Agent**, which gives the one-time MCP setup line for Claude Code, Cursor, VS Code, Codex or
+  Windsurf, exports the report and copies a prompt that names it. **Copy for agent** copies the whole report as
+  text, and **Create GitHub issue** opens the Create panel right on Home (Firefox: TraceBug's Create window); the
+  issue's number then shows on the ticket and its card.
+  Home also has **Site Audits** (a summary of each audit run in this browser: site, page, score per category,
+  problem counts, plus how many free audits are left; no page content is kept), **Connections** (your issue
+  trackers, and a setup card for each coding agent), **Usage** (storage used and room left for tickets) and
+  **Account** (optional sign-in, which only lifts the Site Audit limit).
+  **Share TraceBug** has WhatsApp, LinkedIn, X, Email and Copy link buttons (a link to the website, never your
+  reports), also in the popup's footer. A dismissible **Getting started** list in Home's sidebar ticks off saving a
+  ticket, running a Site Audit, connecting GitHub, setting up your AI agent and sharing, worked out from this browser
+  only. Settings now shows Home's sections in its sidebar, and its Account section moved to Home.
+- **Inspect names the React component.** On a React page, Inspect (and element annotations) now show which
+  component rendered the element and, in a dev build, the file and line it was written on:
+  `<ProfileCard> in <Settings> · src/components/ProfileCard.tsx:42`. It rides in the ticket, the GitHub issue, the
+  exported report and MCP, where the agent is told to open that file first (`get_fix_context` lists it under
+  `componentFiles`). Only names and locations are read, never props or state, and paths are cut to the project
+  folder. Production builds and non-React pages simply get nothing extra.
+- **Copy for agent.** Point at elements in Inspect, type a note for each (Enter saves it), then **Copy N for
+  agent**: the notes, selectors, components, styles and contrast warnings go to the clipboard as markdown, ready to
+  paste into Claude Code, Cursor or any agent. No ticket needed. Annotate mode's banner has the same button.
+- **Layout hints in Inspect.** The tooltip and the style snapshot point out spacing that adds up across nested
+  boxes (`left: 40px = 16px padding (.profile) + 24px padding (.card)`) and an element cut off by an
+  `overflow: hidden` ancestor. They travel with the element into the ticket, the issue, the export and MCP.
+
+### Changed (popup)
+
+- **A smaller popup.** Each action is one slim row with a short tag (Capture bug · Events or Video · tab,
+  Screenshot · Visible or Crop · 3s); the longer description is the button's tooltip. Tickets and Inspect sit side
+  by side. The footer is a row of icons, which also fixes the popup's right edge being cut off (seven text links
+  were wider than the popup). The theme button moved to Settings, and the tip box shows only when TraceBug is
+  loaded on the tab or no shortcut is set; the shortcut tip is now on the Screenshot button's tooltip.
+- **The toolbar's Track button is the same capture as Events only.** It opens the floating recording bar
+  (screenshot, draw, blur, Check), records the DOM replay, and its Stop files the ticket. Before, it tracked
+  events with no bar, so you could not take a screenshot or add a check while tracking.
+- **Clearer reports when a request is blocked.** A request that never completed (status 0) is no longer called
+  the root cause with high confidence; the hint says it is usually an ad blocker, being offline or CORS. Analytics
+  calls a site sends through its own domain (Statsig's `/v1/rgstr`) count as noise. The same failed request
+  repeated is one step and one network line with a count (×18), and page names leave out IDs ("C page", not
+  "C 6b1107e7-… page"). Screenshot names use an element's first line, as its step does, and a request with no
+  recorded method reads "(method unknown)".
+
+### Changed (Site Audit and AI agents)
+
+- **Open the AI agent's app.** Open in Claude (Site Audit), the ticket's AI prompt and Home's new **Send to agent**
+  menu offer **Claude Code** (opens it in a terminal with the prompt filled in), the **Claude desktop app**, Claude
+  on the web, ChatGPT, and Copy. From Home, Claude Code also gets the report saved to Downloads and a prompt naming
+  it. Your browser asks before opening an app; Claude Code links work once you've sent a message in `claude`.
+- **Out of free audits:** the result stays on screen, but Export report, Copy for AI, Open in Claude and Fix with
+  AI need the free account (just your email). Bug capture and its exports never do.
+- **After signing in** you land on Home's Account page.
+- **Home uses the whole window,** with a fixed sidebar, one row of filters, and status counts next to Select all;
+  a ticket's status, site and date share one line.
+
+### Fixed
+
+- **Replay and redirects.** A site that redirects (e.g. `/configuration` to `/configuration/general`) no longer
+  fails a saved test at the hop: a recording now waits for where the redirect lands, and Replay accepts a hop the
+  page passed through, or one the site now skips when the next step waits for where it lands.
+- **Icons stay outlined on every site.** A page that styles all SVGs (app.netlify.com does) turned TraceBug's
+  outline icons into solid shapes; the toolbar, recording bar and panels now keep their own icon styles.
+- **One set of controls while recording.** The side toolbar hides while the recording bar is up (the bar has
+  the screenshot, annotate, blur, note and Stop buttons) and comes back when the recording stops.
+- **One Replay tab.** Running a test again reuses the tab of the last run instead of opening another; a passed run
+  closes its tab, a failed or stopped one stays open so you can see where it stopped.
+  Home now explains that Chrome's "started debugging this browser" bar shows on every tab by Chrome's design,
+  while TraceBug controls only the Replay tab.
+- **MCP: text from a report is marked as data, and only files that were checked are read.** An export is a file
+  someone else can make, so the agent is told which fields came from it, including names chosen by whoever made
+  the file. Marked now: `get_fix_context`'s stack frames (function names and file names, which the page
+  controls, also clipped), the request method, environment, a saved test's id, site and labels, report, folder,
+  screenshot, spec and source-map file names, source-map results, and `mark_fixed`'s ticket id and file. Values
+  TraceBug writes itself are checked instead of passed on: severity, priority, a test run's result, step kinds and
+  statuses, numbers and times, audit category names. TraceBug's own text (the investigation guide, spec steps,
+  next steps, notes, error messages) never quotes report text or file names: it names the field, or counts and
+  points at `list_bug_reports`; React file locations must be project-relative. Folder scans no longer follow a
+  linked file, a file is read only if it is still the one that was checked, and `mark_fixed` writes next to the
+  report's real location. Marking tells the agent; the read and write limits are what keep it in bounds.
+- **Masked and blurred areas stay out of everything captured.** Anything marked `tb-mask`, `tb-block` or
+  `data-tb-mask`, including what you blur, is now a solid box in every screenshot (toolbar, recording bar, region,
+  and the screenshot of a failed Replay run); before, page screenshots showed it in full and extension screenshots
+  only blurred. A click, check, inspect or annotation on it records no text, label or link, and the masked part of
+  a larger element's text becomes `[masked]`. The DOM replay now really masks blurred text (it was recorded in
+  clear) and leaves out images inside masked areas. A hidden dropdown no longer records which option was picked.
+  A video can't hide a masked area, so video now stops at one: it doesn't start while anything is masked (you get a
+  capture without video and are told why), and a mask that appears during a recording stops it and leaves the whole
+  video out. Masking works from the moment it is applied; tickets and exports saved before this version are not
+  changed.
+- **A page can't take a screenshot of itself through TraceBug.** The extension takes a screenshot for the page only
+  right after you click or type on it, or when you asked from the popup or the shortcut. Before, a page script
+  could get a picture of its own tab at any time, including embedded frames from other sites it can't read itself.
+- **Settings from versions before 1.11 are no longer imported from a site.** Those versions kept tracker tokens and
+  the AI key in the site's own storage, where the site could also write them, so a site could plant a tracker that
+  TraceBug would then send your bugs to. TraceBug now deletes them there and Settings names the site; re-enter
+  anything you still need in Settings.
+- **rrweb 2.3.1 (DOM recording and replay).** The PostCSS copy that rrweb builds into its own files is now 8.5.32
+  (was 8.4.38), past its published advisories, including the `</style>` escaping fix for replayed CSS. The recorder
+  also stops leaking observers on stop and no longer records iframes masked with `tb-block`.
+- **Long recordings play with their real length in Home and in the export.** A browser recording carries no length
+  in its header, so both showed a live-style progress bar until the file had been scanned. They now find the length
+  first and start at 0:00, like the ticket's player. The export's "Paused at the error" note now stays until you
+  press play (it vanished after 2.5 s, so the video looked like it had just stopped), and Home and its export now
+  say why a saved recording stopped (e.g. the 10-minute limit).
+- **UI polish.** Dropdowns share one look on every TraceBug page (Chrome draws the open list in TraceBug's colours;
+  Firefox keeps its own). The integrations grid on Home no longer turns solid crimson on hover or focus. Jira's site
+  and email fields match the other fields. More room between the Captures heading and Import agent fixes, around
+  Report a problem's buttons and under the Share link note.
+- **Voice Note's privacy wording.** It said speech is recognised "by the browser's built-in" speech API. In Chrome
+  and Edge the browser sends your voice to Google's or Microsoft's speech service; the Voice Note dialog and the
+  privacy page now say so. TraceBug never receives the audio and keeps only the text.
+- **Exports of image-heavy pages are a fraction of the size.** The replay stored each page image as a lossless
+  PNG at full size; a shop page exported at 37 MB. Images are now stored as WebP (2.1 MB for the same page).
+- **Console errors keep being recorded when the page swaps `console.error`.** Some ad and consent scripts put
+  back the browser's own `console.error` mid-capture, and every later error went missing. After a page change
+  mid-capture, console capture now restarts as soon as TraceBug is back on the page, not seconds later.
+- **Errors a page logs while it loads, mid-capture, reach the ticket.** After a page change TraceBug only came back
+  once the whole page had loaded, ads and images included, so errors from the page's own startup were lost. A small
+  buffer now goes into the page as soon as it starts loading and hands its errors to TraceBug when it arrives,
+  in the right place on the timeline. A script in the page's `<head>` can still run before it.
+- **A recording no longer disappears from the ticket.** A recording that started before the ticket's capture (the
+  page changed, or a new capture began, mid-recording) used to be hidden without a word. The ticket now says a
+  recording isn't attached and offers **Attach to this ticket** or **Download it**.
+- **Exported reports with no video or screenshot** (a Site Audit, say) no longer show an empty "No screenshots
+  captured" box; the tabs get that room.
+
+- **Saved tickets past the 20th no longer disappear.** Starting a new capture kept only the 20 newest saved
+  tickets, so saving a 21st silently deleted the oldest. Every saved ticket is now kept until you delete it.
+
+- **No false contrast warnings on containers.** The contrast check now measures the element that actually holds the
+  text (the element itself, or its one text child such as a button's `<span>`). A card with several text blocks no
+  longer gets a "fails AA" verdict computed from its own colour.
+
 ### Changed
+
+- **Tighter page limits in the extension.** A site's scripts can add a saved test but no longer change an existing one, and can't open TraceBug tabs or turn TraceBug off unless you just clicked or typed on the page. Masked values show their first and last 4 characters only when the secret is long (24+ characters).
+- **Typed email addresses and phone numbers are no longer recorded.** Email and phone fields (by type, name or
+  `autocomplete`) are stored as `[REDACTED]` in steps, form submits and checks, like passwords. A saved test asks
+  for these values when it runs.
+- **Extension: saved tickets move to TraceBug's own storage.** A ticket saved
+  from the extension is stored by the extension, not in the website's storage: the site can no longer read it,
+  and it no longer shares the site's ~5 MB. "Saved" still appears only after the save is checked. If the
+  extension can't be reached, the ticket is saved on the page as before (without its video). Tickets saved earlier move into
+  TraceBug's storage the next time you open that site; a ticket that can't be moved stays saved on the page and
+  still shows in the list. The npm SDK is unchanged.
 
 - **One look across the extension.** The popup, Settings, the welcome page, the sign-in window, the bug ticket on
   the page, the exported .html report, the Create panel, the send-confirmation window and Firefox's recording
@@ -12,6 +271,9 @@ All notable changes to TraceBug are documented here.
   Coral marks the main action on each screen (**Capture Bug** in the popup, **Create issue**, filled buttons and
   switches); other icons are grey and keyboard focus shows a blue ring. The send-confirmation window now follows
   light mode and the ticket's theme instead of always being dark.
+
+- **Store name and summary.** The extension is now "TraceBug: Bug Reporting & Screen Recorder", and its summary
+  names the trackers it files to (GitHub, Jira, Linear) and the logs it captures.
 
 ## [1.14.0] - 2026-11-27
 
@@ -85,7 +347,7 @@ All notable changes to TraceBug are documented here.
 
 ## [1.12.0] - 2026-11-12
 
-> Site Audit (plan: `docs/audit-quality/implementation-plan.md`): check the page you are on, re-run to see what changed, and hand the audit to a coding agent.
+> Site Audit (plan: `docs-internal/research/site-audit-quality-plan.md`): check the page you are on, re-run to see what changed, and hand the audit to a coding agent.
 
 ### Added
 
@@ -106,7 +368,7 @@ All notable changes to TraceBug are documented here.
 
 ## [1.11.6] - 2026-11-10
 
-> Evidence integrity (plan: `docs/launch/master-plan.md` Part 3, developed as "1.12") and fewer dead ends between a captured bug and an AI fix (`docs/launch/minimum-click-workflow.md`).
+> Evidence integrity (plan: `docs-internal/business/positioning.md` Part 3, developed as "1.12") and fewer dead ends between a captured bug and an AI fix (`docs-internal/plans/done/minimum-click-workflow.md`).
 
 ### Added
 
@@ -160,7 +422,7 @@ All notable changes to TraceBug are documented here.
 
 ## [1.11.5] - 2026-11-01
 
-> Tab recording that just starts: no permission prompt, no "Choose what to share" dialog, and your voice in the video. See `docs/audit/recording-architecture-proposal.md`.
+> Tab recording that just starts: no permission prompt, no "Choose what to share" dialog, and your voice in the video. See `docs-internal/research/recording-architecture-proposal.md`.
 
 ### Changed
 
@@ -202,12 +464,12 @@ All notable changes to TraceBug are documented here.
 
 ## [1.11.3] - 2026-10-28
 
-> Jam-style "record this tab" with no browser share picker, plus a real fix for the HUD mic-mute button that 1.11.2 left disabled on purpose. See `docs/audit/capture-flow-1.11.3.md`.
+> Jam-style "record this tab" with no browser share picker, plus a real fix for the HUD mic-mute button that 1.11.2 left disabled on purpose. See `docs-internal/research/capture-flow-1.11.3.md`.
 
 ### Added
 
 - **A Tab | Desktop switch in Record options.** Tab asks once for the optional `tabCapture` permission (Chrome shows "Read and change all your data on all websites" — the same wording as the existing all-sites permission) and then records the current tab directly, with no "Choose what to share" dialog. Desktop keeps today's picker. Decline the Tab prompt, or use Firefox (no equivalent API there), and it falls back to Desktop automatically, with a one-line notice. Settings shows the grant with a Remove button, the same as the all-sites permission.
-- **The HUD's mic-mute button now actually works during a tab/desktop recording in the extension.** It was wired to a stream the page never owned since 1.11.2 restored video (Bug 4, `docs/launch/video-1.11.1.md`) and rendered disabled rather than dead; it now forwards mute/unmute to the offscreen recorder over a new `tb:rec:mic-mute` message (which the content script now lets through; before, every mute was silently dropped there and the recording kept the mic).
+- **The HUD's mic-mute button now actually works during a tab/desktop recording in the extension.** It was wired to a stream the page never owned since 1.11.2 restored video (Bug 4, `docs-internal/plans/done/video-1.11.1.md`) and rendered disabled rather than dead; it now forwards mute/unmute to the offscreen recorder over a new `tb:rec:mic-mute` message (which the content script now lets through; before, every mute was silently dropped there and the recording kept the mic).
 - **Pick which microphone records.** Once the mic is allowed, the popup and TraceBug settings both list your microphones; the recorder uses the one you chose and falls back to the system default if it has been unplugged.
 - **The popup's Microphone row always shows its state** (off, not allowed yet, on with the chosen device, or blocked). Turning it on for the first time goes straight to the Microphone card in TraceBug settings and asks the browser there, one click instead of three; the explanation box now appears only when the mic is blocked.
 - **Mic toggle on the start countdown.** With a start delay set, a video recording's 3-2-1 overlay has a mic on/off switch, the last chance to catch a forgotten mic before recording starts.
@@ -235,7 +497,7 @@ All notable changes to TraceBug are documented here.
 
 ## [1.11.2] - 2026-10-23
 
-> Correctness, plus screen recording is back. Most of this came out of a full product-flow audit (`docs/audit/product-review.md`): small fixes that make each control do what it says. Video was paused for 1.11/1.11.1 while four bugs in the extension's offscreen-recorder seam got fixed — see `docs/launch/video-1.11.1.md`.
+> Correctness, plus screen recording is back. Most of this came out of a full product-flow audit (`docs-internal/research/product-review.md`): small fixes that make each control do what it says. Video was paused for 1.11/1.11.1 while four bugs in the extension's offscreen-recorder seam got fixed — see `docs-internal/plans/done/video-1.11.1.md`.
 
 ### Added
 
@@ -260,7 +522,7 @@ All notable changes to TraceBug are documented here.
 
 ## [1.11.1] - 2026-10-19
 
-> Capture fixes. A tester's ticket came back reading "1 screenshot attached · 0 events"; every cause was reproduced in a real browser and is written up in `docs/audit/capture-architecture.md`. Screen recording is still paused and now returns in 1.11.2 — these fixes matter to everyone, and holding them for video would delay them.
+> Capture fixes. A tester's ticket came back reading "1 screenshot attached · 0 events"; every cause was reproduced in a real browser and is written up in `docs-internal/research/capture-architecture.md`. Screen recording is still paused and now returns in 1.11.2 — these fixes matter to everyone, and holding them for video would delay them.
 
 ### Fixed
 

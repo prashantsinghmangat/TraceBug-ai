@@ -2,10 +2,10 @@
 
 Hand this file to any AI agent (coding, docs, marketing, support or QA) that
 works on or with TraceBug. It covers what the product does today, including
-the Site Audit (1.12) and GitHub issue creation (1.14), how it helps remove
+the Site Audit (1.12), GitHub issue creation (1.14), and Home, saved tests and Replay (2.0), how it helps remove
 front-end issues, and where everything lives. Details are in the linked docs; this page is the map.
 
-Last updated: 2026-11-29 (version 1.14.0).
+Last updated: 2026-12-04 (version 2.0.0, not published yet; 1.14.0 is live).
 
 ---
 
@@ -43,7 +43,7 @@ HAND OFF    Export .html  /  Copy for AI  /  file a GitHub, Linear, Slack, Jira 
 FIX         agent: list_bug_reports → get_bug_report / get_audit → … → edits code
                     │
                     ▼
-VERIFY      bug: run the generated failing Playwright test (red → green)
+VERIFY      bug: Replay the saved test in Home (Chrome/Edge), or run the Playwright test (red → green)
             audit: re-run the audit, compare_audits (fixed / still there / new / regressed)
 ```
 
@@ -99,22 +99,32 @@ element with **Locate** and **Copy selector**; **Needs a person to check**
 - **Exports**: replay `.html` (offline, no remote loads), Export for AI
   `.html`, Markdown, `.zip`, HAR, generated failing Playwright test.
 - **Issues**: real GitHub issues from the ticket's GitHub tab: one-time sign-in on GitHub's own page
-  (device flow, Chrome) or a personal access token (Firefox, or by choice). Linear and Slack with the
-  user's own key or webhook. Every send asks first. Docs: `docs/integrations.md`, ADR 010
-  (sent from the browser); Jira text to paste.
+  (device flow, Chrome) or a personal access token (Firefox, or by choice). Jira (Cloud or Data Center) with
+  the user's site and API token; Linear and Slack with the user's own key or webhook. Every send asks first (sent from the browser).
+  Without a connection, Copy for Jira pastes. Home's **Share link** makes a secret Gist in the user's GitHub.
+  Docs: `docs/integrations.md`, ADR 010.
 - **AI debugger**: bring-your-own-key root-cause analysis (Anthropic, OpenAI, Ollama).
 - **Playwright reporter**: failed tests become TraceBug reports.
+- **Home** (2.0.0, extension): every saved ticket from every site (Console, Network, Actions, Agent tabs), issues,
+  share link, saved tests, Site Audits, connections, usage and backup. Stored in the extension's IndexedDB (ADR 011).
+- **Saved tests + Replay** (2.0.0, extension): **Save as test** (ticket or Home capture) or **Record a test** keeps
+  the clicks, typing, choices and checks (own IndexedDB `tracebug-tests`; masked values are "asked at run", never
+  stored). Home → Tests edits steps, adds steps by hand, exports a Playwright spec. **Replay** runs the test in a
+  new tab through `chrome.debugger` (CDP real clicks and typing; required permission in the Chrome/Edge build;
+  Firefox has no such API and exports the spec instead). Result: Passed / Failed at step N (expected vs got,
+  console errors, failed requests, screenshot) / Stopped (with why). A failed run goes to an agent as a prompt or a
+  `tracebug-test-run-*.html` (MCP `kind: "test-run"`). Docs: `docs/saved-tests.md`, ADR 013.
 - **Privacy**: passwords, hidden fields, tokens and cookie values masked at
   capture; custom redaction rules; saved tickets are never evicted.
 
-## 5. MCP tools (12) and the prompt
+## 5. MCP tools (13) and the prompt
 
 Run `npx -y tracebug mcp` (native Windows: `cmd /c npx -y tracebug mcp`). It
-finds exports in the project, Downloads and Desktop.
+finds exports in the project, Downloads and Desktop. `npx -y tracebug check` shows which agents have it set up.
 
 | Tool | Use |
 | --- | --- |
-| `list_bug_reports` | Start here: every export, with `kind` (bug or audit) |
+| `list_bug_reports` | Start here: every export, with `kind` (bug, audit or test-run) |
 | `get_bug_report` | Overview plus an investigation guide (which tools next) |
 | `get_console_errors` | Console with stack traces |
 | `get_network_activity` | Failed requests with response snippets (or all) |
@@ -126,6 +136,7 @@ finds exports in the project, Downloads and Desktop.
 | `get_audit` | Audit: checks that ran and their limits, scores, findings, `needsReview` |
 | `get_finding` | One finding: evidence, WCAG, fix, codebase search hints |
 | `compare_audits` | Before/after: fixed, still present, new, regressed |
+| `mark_fixed` | After the fix: writes `tracebug-fixes.json` next to the report (the only write); Home → Import agent fixes moves the ticket to Dev done (ADR 012) |
 
 Prompts: `debug_bug_report` and `fix_site_audit` (`/tracebug:<name>` in Claude Code). The audit panel's
 **Fix with AI** downloads the audit and copies "Fix the latest TraceBug site audit."; the agent then follows
@@ -163,13 +174,15 @@ Full API: [api-reference.md](api-reference.md). Options: [configuration.md](conf
 
 | Need | Look at |
 | --- | --- |
-| Current status | `docs/launch/STATE.md` (read first), then `docs/launch/CODEMAP.md` |
+| Current status | `docs-internal/now/STATE.md` (read first), then `docs/dev/CODEMAP.md` |
 | Site Audit code | `src/audit/` (`index.ts`, `run.ts`, `score.ts`, `detectors/`), panel `src/ui/audit-panel.ts` |
 | MCP server | `cli/mcp-server.ts`, `cli/audit-tools.ts` |
+| Saved tests + Replay | `src/test-steps.ts`, `src/locator.ts`, `src/stable-id.ts`, `src/replay/` (engine), `src/home/tests.ts` + `replay-ui.ts`, `tracebug-extension/test-store.js`, worker `runReplay` in `background.js` |
+| Home | `src/home/` (`app.ts`, `model.ts`, `sections.ts`), `tracebug-extension/home.html` |
 | Extension | `tracebug-extension/` (`popup.*`, `background.js`, `content-script.js`) |
 | Architecture | `ARCHITECTURE.md`, `docs/architecture.md`, `docs/adr/` |
 | User docs | `docs/README.md` (index), `docs/site-audit.md`, `docs/chrome-extension.md` |
-| Store text | `docs/STORE-LISTINGS.md` |
+| Store text | `docs-internal/release/STORE-LISTINGS.md` |
 | Changes | `CHANGELOG.md` |
 | Tests | `tests/` (Vitest), `e2e/` (Playwright: `site-audit.e2e.mjs`, `ext-site-audit.e2e.mjs`, noise study `audit-noise.mjs`) |
 | Website | `website/` (Next.js; `public/llms.txt` for AI agents) |
@@ -177,6 +190,7 @@ Full API: [api-reference.md](api-reference.md). Options: [configuration.md](conf
 ## 9. Status and what's next
 
 - 1.14.0 (GitHub issues) is live on the Chrome Web Store, AMO, npm and the MCP Registry.
+- 2.0.0 (Home, Jira, saved tests + Replay, Write it for me, Share link, agent fixes) is built and not published yet.
 - GitHub sign-in is Chrome-only; Firefox uses a token. Linear sign-in and attachments are off for now.
 - Known limits: automated checks find only part of accessibility problems;
   performance figures come from one local page load, not field data; the

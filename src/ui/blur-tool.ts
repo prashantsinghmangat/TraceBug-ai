@@ -3,9 +3,10 @@
 // The blur is a CSS filter applied to the element ITSELF, so it renders in
 // the same paint as the content — it physically cannot lag behind scrolling
 // (the old overlay-box approach repositioned via rAF and flashed the
-// underlying text during fast scrolls). Screen recordings and screenshots
-// capture the blurred pixels; the `tb-mask` class additionally masks the
-// element's text in the rrweb DOM replay.
+// underlying text during fast scrolls). The blur is only how it looks on the
+// page: the `tb-mask` class is what keeps it out of evidence (mask-regions.ts):
+// a solid box in screenshots, masked in the DOM replay and click text, and no
+// video at all while anything is masked (video-recorder.ts, PRIV-7).
 //
 // Each blur records a timestamped BlurEvent so the replay timeline can show
 // a "blur added" marker. Blurs persist after the picker mode exits (that's

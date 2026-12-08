@@ -30,6 +30,7 @@ const SECTIONS = [
   { id: "report", label: "What's in a report" },
   { id: "audit", label: "Audit a page" },
   { id: "share", label: "Share or file it" },
+  { id: "tests", label: "Save a test, replay it" },
   { id: "ai-agents", label: "Debug it with an AI agent" },
   { id: "firefox", label: "Chrome and Firefox differences" },
   { id: "privacy", label: "Privacy and redaction" },
@@ -81,6 +82,13 @@ const REPORT_PARTS: [string, string][] = [
   ["AI tab", "A copy-ready prompt so whoever opens the file can hand it to an agent."],
 ];
 
+const TEST_STEPS: ReactNode[] = [
+  <>Capture the bug, then press <b>Save as test</b> in the ticket (or on the capture in Home). Use <b>Check</b> on the recording bar to say what the page should show.</>,
+  <>Review the steps: drop one, change a typed value or the start page. Passwords and hidden fields are never stored; Replay asks for them.</>,
+  <>After the fix, open Home → <b>Tests</b> and press <b>Replay</b>. TraceBug opens the start page in its own tab and does each step for real. One tab is reused, and it closes when the run passes.</>,
+  <>You get <b>Passed</b>, or <b>Failed at step N</b> with what was expected, what the page showed, the errors and a screenshot. <b>Send to AI</b> hands a failed run to your agent.</>,
+];
+
 const AUDIT_STEPS: ReactNode[] = [
   <>Open the page and choose <b>Audit this page</b>, the first card in the TraceBug popup. The arrow next to it picks one scan: Auto Review, Accessibility Audit, or Performance &amp; SEO.</>,
   <>The audit panel opens beside the page with a 0–100 score per check. Drag it by its header, or drop it at either edge.</>,
@@ -102,7 +110,7 @@ const SHARE_ROWS: [string, string][] = [
   ["Fix with AI", "Copies a prompt that points your agent at the report."],
   ["GitHub", "Files a real issue from the ticket's GitHub tab. In Chrome you sign in once, no token to paste; in Firefox you use your own token. Sent straight from your browser, and every send asks first."],
   ["Linear, Slack", "Files an issue or posts a message with your own API key or webhook. Without one it opens a prefilled issue or copies the text."],
-  ["Jira", "Copies Jira-formatted ticket text to paste."],
+  ["Jira", "Files an issue on your own Jira site (Cloud or Data Center) with your API token, from the extension. Without one, copies Jira-formatted text to paste."],
   ["More", "AI report (small text-only .html for chat), Markdown, HAR."],
 ];
 
@@ -110,6 +118,7 @@ const FIREFOX_NOTES: ReactNode[] = [
   <>Site access is opt-in in Firefox, so the first capture on a site asks for it.</>,
   <>Screen video uses the browser&apos;s share picker. Chrome can also record the current tab with no picker.</>,
   <>Firefox can&apos;t record tab audio. Turn on the microphone if you want narration.</>,
+  <>Replay needs Chrome&apos;s debugger API, which Firefox doesn&apos;t give extensions. Saved tests still work there: export one as a Playwright test.</>,
   <>Failed requests from <i>before</i> you started capturing aren&apos;t listed in Firefox (it doesn&apos;t expose their status). Everything during the capture is.</>,
 ];
 
@@ -294,6 +303,22 @@ export default function DocsPage() {
                 ticket. They stay in your browser; no TraceBug server is involved.{" "}
                 <a href={`${REPO_DOCS}/integrations.md`} target="_blank" rel="noopener noreferrer" className={a}>
                   Integration details
+                </a>
+              </p>
+            </Section>
+
+            <Section id="tests" title="Save a test, replay it">
+              <p>
+                Turn a captured bug into a test you can run again. After a fix, one click shows whether the bug is gone.
+                Tests stay in your browser; nothing is uploaded.
+              </p>
+              <Steps items={TEST_STEPS} />
+              <p>
+                In Home → Tests you can also record a new test, add steps by hand, and export any test as a Playwright{" "}
+                <code className={ic}>.spec.ts</code>. Replay runs in Chrome and Edge and uses the{" "}
+                <code className={ic}>debugger</code> permission only while a replay you started runs.{" "}
+                <a href={`${REPO_DOCS}/saved-tests.md`} target="_blank" rel="noopener noreferrer" className={a}>
+                  Saved tests guide
                 </a>
               </p>
             </Section>

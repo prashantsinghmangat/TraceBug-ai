@@ -1,4 +1,4 @@
-// Regression coverage for T-02 (docs/audit/tracebug-product-ux-final-review.md):
+// Regression coverage for T-02 (docs-internal/research/tracebug-product-ux-final-review.md):
 // the ticket modal's primary GitHub action must reflect real integration
 // configuration in extension mode, not the page/SDK-only `_githubRepo` field.
 //

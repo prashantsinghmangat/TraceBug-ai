@@ -125,8 +125,8 @@ describe('a filed GitHub issue has one footer (U6)', () => {
 
 describe('every send path is signed at one chokepoint', () => {
   it('signs issueBody, which GitHub, Linear and the bridge all use', () => {
-    // Linear: signed as in 1.13. GitHub: ONE footer — the session and the credit (U6).
-    expect(TRACKER).toContain('return signIssueBody(generateGitHubIssue(report, { legacyText: true })');
+    // Every tracker (Linear unfrozen in 2.0): ONE footer — the session and the credit (U6).
+    expect(TRACKER).not.toContain('legacyText');
     expect(TRACKER).toContain('generateGitHubIssue(report, { filed: true, footer: false })');
     expect(TRACKER).toContain('issueFooterMarkdown(report.session.sessionId)');
     // All four call sites go through issueBody / slackText, never the raw

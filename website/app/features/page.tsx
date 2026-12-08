@@ -11,7 +11,7 @@ import { social } from "@/lib/social";
 export const metadata: Metadata = {
   title: "Features — TraceBug",
   description:
-    "TraceBug features: one-click bug capture, screenshots, console and network logs, replay, an MCP hand-off to your AI agent, and a Site Audit with fixes.",
+    "TraceBug features: one-click bug capture, screenshots, console and network logs, replay, saved tests you can re-run after a fix, an MCP hand-off to your AI agent, and a Site Audit with fixes.",
   alternates: { canonical: "/features" },
   ...social("TraceBug features", "One-click bug capture, screenshots, console and network logs, replay, an MCP hand-off to your AI agent, and a Site Audit with fixes.", { url: "https://tracebug.dev/features" }),
 };

@@ -339,7 +339,7 @@ describe('popup.js only calls the video setting "chosen" when it was', () => {
 
   it('is not called by the Capture Bug handler', () => {
     // The handler saves the options; it must not claim they were chosen.
-    const handler = SOURCE.slice(SOURCE.indexOf('btnCaptureBug'));
+    const handler = SOURCE.slice(SOURCE.indexOf('getElementById("btnCaptureBug").addEventListener("click"'));
     const body = handler.slice(0, handler.indexOf('\n  });'));
     expect(body).toContain('saveRecordOpts()');
     expect(body).not.toContain('markVideoChosen');

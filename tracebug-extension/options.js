@@ -151,7 +151,16 @@ function stateWord(el, on) {
 // integrations" → #integrations, the popup's #mic) and Back/Forward work.
 // #integrations:connect=… and :token=… are hand-offs, handled further down.
 
-const SECTIONS = ["integrations", "ai", "recording", "privacy", "account", "help"];
+const SECTIONS = ["integrations", "ai", "recording", "privacy", "help"];
+
+// The Site Audit account moved to Home (ADR 011, Phase 6); old links follow it,
+// on load and when the hash changes in an open Settings tab.
+function followAccountMove() {
+  if (!/^#account(\W|$)/.test(location.hash)) return false;
+  location.replace("home.html#account");
+  return true;
+}
+followAccountMove();
 
 function sectionOf(hash) {
   const m = /^#([a-z]+)/.exec(hash || "");
@@ -162,7 +171,7 @@ function sectionOf(hash) {
 
 function showSection(id) {
   document.querySelectorAll(".section").forEach((s) => { s.hidden = s.dataset.section !== id; });
-  document.querySelectorAll(".nav-item").forEach((a) => {
+  document.querySelectorAll(".nav-item[data-section]").forEach((a) => {
     if (a.dataset.section === id) {
       a.setAttribute("aria-current", "page");
       document.title = a.textContent.replace(/\d+$/, "").trim() + " · TraceBug settings";
@@ -176,6 +185,7 @@ function showSection(id) {
 
 showSection(sectionOf(location.hash));
 window.addEventListener("hashchange", () => {
+  if (followAccountMove()) return;
   showSection(sectionOf(location.hash));
   window.scrollTo(0, 0);
   followIntegrationsLink();
@@ -239,6 +249,7 @@ async function refreshPills() {
   // renderTrackerAccounts() then refines these with any OAuth sign-in.
   stateWord($("ghPill"), !!(i.github && i.github.token));
   stateWord($("lnPill"), !!(i.linear && i.linear.apiKey));
+  stateWord($("jiraPill"), !!(i.jira && i.jira.site && i.jira.token));
   const slack = !!(i.slack && i.slack.webhookUrl);
   stateWord($("slPill"), slack);
   // U8: Slack's row (and its Disconnect) only when there is something to disconnect.
@@ -257,10 +268,10 @@ async function refreshPills() {
 }
 
 // ── Migration notice ────────────────────────────────────────────────────────
-// The content script records a notice when it finds an OLDER token in a site's
-// localStorage while extension storage already holds one. Keeping the existing
-// config is the safe choice, but silently dropping the other would lose work —
-// so name the site and tell the user they may need to re-enter it.
+// The content script records a notice when it finds config an older version
+// left in a site's localStorage. It is deleted, never imported (a page can plant
+// it, EXT-3), but silently dropping it would lose work — so name the site and
+// tell the user they may need to re-enter it.
 
 async function showMigrationNotices() {
   const r = await get([NOTICE_KEY]);
@@ -288,6 +299,8 @@ function applyProviderUI() {
   // Ollama runs locally and needs no key; it does need a base URL.
   $("aiKeyWrap").style.display = p === "ollama" ? "none" : "block";
   $("aiBaseWrap").style.display = p === "ollama" ? "block" : "none";
+  // Ollama has no key: the button clears the saved provider settings.
+  $("aiClear").textContent = p === "ollama" ? "Remove settings" : "Remove key";
   if (!$("aiModel").value) $("aiModel").placeholder = DEFAULT_MODELS[p] || "";
 }
 
@@ -486,6 +499,67 @@ $("ghSave").addEventListener("click", () => {
 });
 $("ghToken").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("ghSave").click(); } });
 
+// ── Jira: site + email + token (ADR 010) ───────────────────────────────────
+// The site is the user's own, so its permission can't be in HOSTS: it's built
+// from the typed address and asked for in this click (the browser needs the
+// gesture). The worker then normalises the site, checks the token against it
+// (/myself) and saves the three together. Nothing is saved unchecked.
+
+/** "your-team.atlassian.net" or a full address → its host pattern, or "". */
+function jiraPatternOf(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  if (!/^[a-z]+:\/\//i.test(s)) s = "https://" + s;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.protocol + "//" + u.hostname + "/*" : "";
+  } catch { return ""; }
+}
+
+async function saveJira(granted, site, pattern) {
+  const status = $("jiraStatus");
+  const host = pattern.replace(/^https?:\/\//, "").replace(/\/\*$/, "");
+  if (granted === false) {
+    say(status, "TraceBug needs access to " + host + " to reach Jira. Click Verify and save again and choose Allow.", "err");
+    return;
+  }
+  say(status, "Checking with Jira…");
+  const res = await trackerMsg("tb:tracker:save-token", {
+    tracker: "jira", site, email: $("jiraEmail").value.trim(), secret: $("jiraToken").value.trim(),
+  });
+  if (res && res.needsAccess) {
+    say(status, "TraceBug needs access to " + host + " to reach Jira. Click Verify and save again and choose Allow.", "err");
+    return;
+  }
+  if (!res || res.error || !res.ok) { say(status, (res && res.error) || "Could not check it.", "err"); return; }
+  $("jiraToken").value = "";
+  status.textContent = "";
+  closeConnect();
+  await refreshPills();
+  say($("intStatus"), "Saved" + (res.account ? " — connected to Jira as " + res.account : " — Jira connected") + ".", "ok");
+  await renderTrackerAccounts();
+}
+
+$("jiraSave").addEventListener("click", () => {
+  const status = $("jiraStatus");
+  const site = $("jiraSite").value.trim();
+  const pattern = jiraPatternOf(site);
+  if (!pattern) { say(status, "Enter your Jira site's address, like https://your-team.atlassian.net.", "err"); $("jiraSite").focus(); return; }
+  if (!$("jiraToken").value.trim()) { say(status, "Paste an API token.", "err"); $("jiraToken").focus(); return; }
+  withHostAccess(() => [pattern], (granted) => { void saveJira(granted, site, pattern); })();
+});
+["jiraSite", "jiraEmail", "jiraToken"].forEach((id) => $(id).addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); $("jiraSave").click(); }
+}));
+
+/** The form starts from what's saved (site and email aren't secrets); the token never shows. */
+function prefillJira() {
+  const t = trackerRows.jira || {};
+  if (!$("jiraSite").value && t.site) $("jiraSite").value = t.site;
+  if (!$("jiraEmail").value && t.email) $("jiraEmail").value = t.email;
+  $("jiraToken").value = "";
+}
+
 $("lnSave").addEventListener("click", withHostAccess(() => HOSTS.linear,
   (granted) => saveTrackerSecret("linear", "lnKey", $("lnStatus"), granted, "api.linear.app")));
 $("lnKey").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("lnSave").click(); } });
@@ -604,13 +678,14 @@ function trackerMsg(type, extra) {
   });
 }
 
-const PILL_IDS = { github: "ghPill", linear: "lnPill" };
+const PILL_IDS = { github: "ghPill", linear: "lnPill", jira: "jiraPill" };
 const STATE_PILL = { connected: ["Connected", " on"], reconnect: ["Needs reconnecting", " warn"], error: ["Error", " warn"] };
 const SITES_KEY = "tb_tracker_sites_v1";
 // Where GitHub finishes what Disconnect can't (B7, B11) — named in the confirm
 // before disconnecting; the worker answers with the same pages afterwards.
 const GITHUB_APPS_URL = "https://github.com/settings/apps/authorizations";
 const GITHUB_TOKENS_URL = "https://github.com/settings/tokens";
+const JIRA_TOKENS_URL = "https://id.atlassian.com/manage-profile/security/api-tokens";
 // The last status row per tracker, for the "This replaces…" questions.
 const trackerRows = {};
 
@@ -704,6 +779,8 @@ async function renderTrackerAccounts() {
     // GitHub names its one connection's mode (B11); Linear keeps its words.
     if (t.via === "oauth") text = "Signed in" + (t.account ? " as " + t.account : "") + (gh ? " · GitHub App" : ".");
     else if (t.via === "token" && gh) text = "Using a personal token" + (t.tokenHint ? " " + t.tokenHint : "");
+    else if (t.via === "token" && t.id === "jira") text = "On " + (t.siteHost || "your Jira site") + (t.email ? " as " + t.email : "") +
+      " · token" + (t.tokenHint ? " " + t.tokenHint : "");
     else if (t.via === "token") text = "Using an API key" + (t.tokenHint ? " " + t.tokenHint : "") + "." +
       (t.needsReconnect ? " Your " + t.label + " sign-in expired." : "");
     else if (t.needsReconnect) text = "Your " + t.label + " sign-in expired. Reconnect to keep filing issues.";
@@ -737,6 +814,8 @@ async function renderTrackerAccounts() {
           () => connectFromOptions(t, pane), closeConnect);
       };
     }
+    const jiraToken = row.querySelector(".acct-jira-token");
+    if (jiraToken) jiraToken.onclick = () => openConnect("jira", { opener: menuBtn });
     row.querySelector(".acct-disconnect").onclick = () => openDisconnect(t, menuBtn);
 
     // Connected (either way): pick the default repo/team here. Its "Saved"
@@ -864,6 +943,7 @@ const PANE_TEXT = {
   "github-signin": ["Connect GitHub", "Sign in with GitHub"],
   "github-token": ["Connect GitHub", "Personal access token"],
   linear: ["Connect Linear", "Sign in, or paste an API key"],
+  jira: ["Connect Jira", "Your site, email and an API token"],
   slack: ["Connect Slack", "Incoming webhook"],
 };
 
@@ -902,7 +982,8 @@ function openConnect(id, opts) {
   const logo = $("dlgLogo");
   logo.textContent = "";
   if (window.TraceBugIntegrationsHub) logo.append(window.TraceBugIntegrationsHub.logo(id, 20));
-  ["ghStatus", "lnStatus", "slStatus"].forEach((s) => { $(s).textContent = ""; });
+  ["ghStatus", "lnStatus", "jiraStatus", "slStatus"].forEach((s) => { $(s).textContent = ""; });
+  if (pane === "jira") prefillJira();
   $("ghReplace").hidden = true;
   resetSignInPane();
   showPane(pane, o);
@@ -910,6 +991,7 @@ function openConnect(id, opts) {
   if (!dlg.open) dlg.showModal();
   const first = { "github-choose": "ghChooseSignIn", "github-token": "ghToken", slack: "slHook" }[pane];
   if (first) $(first).focus();
+  else if (pane === "jira") $($("jiraSite").value ? "jiraToken" : "jiraSite").focus();
   else if (pane === "linear") {
     const c = paneOf("linear").querySelector(".acct-connect");
     if (!c.hidden) c.focus(); else $("lnKey").focus();
@@ -1038,6 +1120,10 @@ function disconnectWords(t) {
     return { text: "TraceBug deletes its GitHub sign-in from this browser. To remove its access on GitHub too: ",
       link: "Authorized GitHub Apps", url: GITHUB_APPS_URL };
   }
+  if (t.id === "jira") {
+    return { text: "TraceBug removes the Jira token from this browser (the site and email stay, for reconnecting). " +
+      "Issues already filed stay in Jira. To revoke a Cloud token too: ", link: "Atlassian API tokens", url: JIRA_TOKENS_URL };
+  }
   return { text: "TraceBug signs out of " + t.label + " and forgets any pasted key on this browser. Issues already filed stay in " + t.label + "." };
 }
 
@@ -1119,6 +1205,7 @@ try {
 const TOKEN_PANES = {
   github: { pane: "github-token", field: "ghToken" },
   linear: { pane: "linear", field: "lnKey" },
+  jira: { pane: "jira", field: "jiraSite" },
   slack: { pane: "slack", field: "slHook" },
 };
 
@@ -1134,7 +1221,7 @@ function showTokenForm(id) {
   if (!f) return;
   openConnect(id, { pane: f.pane });
   if (id === "linear") $("lnAdvanced").open = true;
-  $(f.field).focus();
+  $(id === "jira" && $("jiraSite").value ? "jiraToken" : f.field).focus();
 }
 
 async function showConnect(id) {
@@ -1148,7 +1235,7 @@ async function showConnect(id) {
 }
 
 function followIntegrationsLink() {
-  const m = /^#integrations(?::(connect|token)=(github|linear|slack))?$/.exec(location.hash);
+  const m = /^#integrations(?::(connect|token)=(github|linear|jira|slack))?$/.exec(location.hash);
   if (!m || !m[1]) return;
   if (m[1] === "connect") showConnect(m[2]);
   else showTokenForm(m[2]);
@@ -1162,23 +1249,6 @@ refreshPills();
 renderTrackerAccounts();
 showMigrationNotices();
 renderLlmSites();
-renderAccount();
-
-// ── Site Audit account (ADR 009) ────────────────────────────────────────────
-// Only the signed-in email (what signin.html stores and shows); sign in, sign
-// out and delete stay on signin.html.
-async function renderAccount() {
-  const acct = ((await get(["tb_audit_gate_v1"])).tb_audit_gate_v1 || {}).account;
-  const email = acct && acct.email ? String(acct.email) : "";
-  pill($("accountPill"), !!email, ["Signed in", "Not signed in"]);
-  $("accountHelp").textContent = email
-    ? "Signed in as " + email + ". Site Audit needs it after 3 audits."
-    : "Needed after 3 audits: email and a code, no password.";
-  $("accountLink").textContent = email ? "Manage" : "Sign in";
-}
-try {
-  chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && changes.tb_audit_gate_v1) renderAccount(); });
-} catch {}
 
 // Recording → Microphone: the ⓘ shows why it's granted on this page.
 $("micWhyBtn").addEventListener("click", () => {

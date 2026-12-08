@@ -14,6 +14,8 @@ const ACTIVE_CAPTURE_MODE_KEY = "tracebug_active_capture_mode";
 // Start time of a HUD-driven events-only capture — see
 // getEventsCaptureStartedAt() for why this is a timestamp and not a boolean.
 const EVENTS_CAPTURE_START_KEY = "tracebug_events_capture_started";
+/** Set while a "Record test" capture runs, so a page load keeps it a test recording. */
+const EVENTS_CAPTURE_AS_TEST_KEY = "tracebug_events_capture_as_test";
 // The session the toolbar's ■ track button started — see getTrackedSessionId().
 const TRACKED_SESSION_KEY = "tracebug_tracked_session";
 export type ActiveCaptureMode = "events" | "video";
@@ -96,6 +98,16 @@ export function setEventsCaptureStartedAt(ts: number): void {
 
 export function clearEventsCaptureStartedAt(): void {
   try { localStorage.removeItem(EVENTS_CAPTURE_START_KEY); } catch {}
+  try { localStorage.removeItem(EVENTS_CAPTURE_AS_TEST_KEY); } catch {}
+}
+
+/** Is the running events capture a "Record test" one (Stop saves a test)? */
+export function getEventsCaptureAsTest(): boolean {
+  try { return localStorage.getItem(EVENTS_CAPTURE_AS_TEST_KEY) === "1"; } catch { return false; }
+}
+
+export function setEventsCaptureAsTest(on: boolean): void {
+  try { if (on) localStorage.setItem(EVENTS_CAPTURE_AS_TEST_KEY, "1"); else localStorage.removeItem(EVENTS_CAPTURE_AS_TEST_KEY); } catch {}
 }
 
 /** How the active session was armed. Defaults to "events" when a session is
@@ -597,6 +609,54 @@ export function setSessionPriority(sessionId: string, priority: BugPriority): vo
   scheduleFlush();
 }
 
+// ── Expected-result checks added or removed from the ticket (Record & Replay) ──
+// A check made while capturing arrives through appendEvent like any event.
+// These two serve the ticket's Actions tab: a check added after the capture
+// stopped goes after the last recorded event (the spec asserts it at the end),
+// and a check can be taken out before export. Only `assertion` events can be
+// removed here: the recorded steps themselves are evidence and stay.
+
+export function addSessionCheck(sessionId: string, data: TraceBugEvent["data"]): TraceBugEvent | null {
+  const session = getCachedSessions().find((s) => s.sessionId === sessionId);
+  if (!session) return null;
+  const last = session.events.reduce((m, e) => Math.max(m, e.timestamp), 0);
+  const ev: TraceBugEvent = {
+    id: "chk_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    sessionId,
+    projectId: session.projectId,
+    type: "assertion",
+    page: session.events[session.events.length - 1]?.page || (typeof location !== "undefined" ? location.pathname : "/"),
+    timestamp: Math.max(Date.now(), last + 1),
+    data,
+  };
+  session.events.push(ev);
+  session.updatedAt = Date.now();
+  scheduleFlush();
+  return ev;
+}
+
+export function removeSessionCheck(sessionId: string, eventId: string): boolean {
+  const session = getCachedSessions().find((s) => s.sessionId === sessionId);
+  if (!session) return false;
+  const before = session.events.length;
+  session.events = session.events.filter((e) => !(e.id === eventId && e.type === "assertion"));
+  if (session.events.length === before) return false;
+  session.updatedAt = Date.now();
+  scheduleFlush();
+  return true;
+}
+
+// ── Attach an earlier recording to this ticket (owner, 2026-12-01) ───────
+
+export function setSessionAttachedVideo(sessionId: string, startedAt: number): void {
+  const sessions = getCachedSessions();
+  const session = sessions.find((s) => s.sessionId === sessionId);
+  if (!session) return;
+  session.attachedVideoAt = startedAt;
+  session.updatedAt = Date.now();
+  scheduleFlush();
+}
+
 // ── Mark session as explicitly saved by the user ─────────────────────────
 
 export function markSessionSaved(sessionId: string): boolean {
@@ -625,6 +685,38 @@ export function markSessionSaved(sessionId: string): boolean {
   if (!ok && !wasSaved) session.saved = false;
   if (ok) emitTicketsChanged();
   return ok;
+}
+
+/**
+ * Extension mode (ADR 011): the ticket was saved, and verified, in the
+ * extension's store. The local session becomes a working copy: `inStore`, and
+ * no longer `saved`, so it never counts against the page's saved tickets and
+ * may be trimmed later. Its ticket is safe in the store either way.
+ */
+export function markSessionInStore(sessionId: string): void {
+  const session = getCachedSessions().find((s) => s.sessionId === sessionId);
+  if (!session) return;
+  session.inStore = true;
+  session.saved = false;
+  session.updatedAt = Date.now();
+  // Best effort: if this write fails the ticket is still in the store, and the
+  // local copy just keeps its old flags until the next flush.
+  flushPendingEvents();
+  emitTicketsChanged();
+}
+
+/**
+ * Put a ticket read back from the extension's store into the page's sessions
+ * so the ticket modal can open it (by id, like any session). Replaces a stale
+ * local copy with the same id.
+ */
+export function adoptStoredSession(ticket: StoredSession): void {
+  if (!ticket || typeof ticket.sessionId !== "string") return;
+  const sessions = getCachedSessions();
+  const copy: StoredSession = { ...ticket, saved: false, inStore: true };
+  const i = sessions.findIndex((s) => s.sessionId === ticket.sessionId);
+  if (i === -1) sessions.push(copy); else sessions[i] = copy;
+  scheduleFlush();
 }
 
 /** UI hook: fired when the saved-tickets set changes (save/delete) so the

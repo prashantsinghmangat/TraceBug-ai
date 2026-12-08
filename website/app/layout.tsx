@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Space_Grotesk, JetBrains_Mono } from "next/font/google";
 import { SDK_VERSION } from "@/lib/version";
+import { CONTACT_EMAIL, LINKS } from "@/lib/site";
 import ConsoleEgg from "@/components/ConsoleEgg";
 import MascotWalker from "@/components/MascotWalker";
 import PageCounter from "@/components/PageCounter";
@@ -14,14 +15,26 @@ const mono = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500"], variab
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://tracebug.dev"),
-  title: "TraceBug — Capture a browser bug, let AI fix it",
+  // Home title and description lead with what people search for ("bug reporting
+  // tool", the trackers, the logs); the brand line stays in Open Graph below.
+  title: "TraceBug — Bug Reporting Tool for QA and AI Coding Agents",
   description:
-    "Capture a browser bug in one offline file your AI coding agent reads over MCP and fixes: replay, console errors, network. Free, local-first, no backend.",
+    "Free bug reporting tool: screen recording, console and network logs, repro steps. File GitHub, Jira or Linear issues, or let your AI agent fix it.",
   applicationName: "TraceBug",
   // Note: Google ignores meta keywords (since 2009). Kept aligned with the
   // positioning for minor Bing use and self-documentation — the real ranking
   // signals are the per-page <title>, H1, content, and backlinks.
   keywords: [
+    "bug reporting tool",
+    "bug report",
+    "bug capture",
+    "screen recording for bug reports",
+    "GitHub issue from browser",
+    "Jira bug report",
+    "Linear bug report",
+    "QA testing tool",
+    "console and network logs",
+    "Playwright test from bug",
     "AI debugging",
     "AI agent debugging",
     "AI debugging tool",
@@ -115,6 +128,7 @@ export default function RootLayout({
               "@context": "https://schema.org",
               "@type": "SoftwareApplication",
               name: "TraceBug",
+              alternateName: ["Trace Bug", "TraceBug AI"],
               description: "Local-first tool that captures a browser bug into one offline .html file an AI coding agent reads over MCP (Claude Code, Cursor, Windsurf) to reproduce and fix — session replay, console errors, network logs, repro timeline, and a generated failing test.",
               applicationCategory: "DeveloperApplication",
               operatingSystem: "Chrome, Firefox, Edge, Brave",
@@ -130,10 +144,39 @@ export default function RootLayout({
                 "https://github.com/prashantsinghmangat/tracebug-ai",
                 "https://www.npmjs.com/package/tracebug-sdk",
                 "https://www.npmjs.com/package/tracebug",
+                "https://www.youtube.com/@tracebugdev",
               ],
               softwareVersion: SDK_VERSION,
               license: "https://opensource.org/licenses/MIT",
             }),
+          }}
+        />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify([
+              {
+                "@context": "https://schema.org",
+                "@type": "Organization",
+                "@id": "https://tracebug.dev/#organization",
+                name: "TraceBug",
+                alternateName: "Trace Bug",
+                url: "https://tracebug.dev",
+                logo: "https://tracebug.dev/favicon.svg",
+                email: CONTACT_EMAIL,
+                founder: { "@type": "Person", name: "Prashant Singh Mangat", url: "https://github.com/prashantsinghmangat" },
+                sameAs: [LINKS.repo, LINKS.x, "https://www.youtube.com/@tracebugdev", LINKS.chrome, LINKS.firefox, LINKS.npm],
+              },
+              {
+                "@context": "https://schema.org",
+                "@type": "WebSite",
+                "@id": "https://tracebug.dev/#website",
+                name: "TraceBug",
+                alternateName: "Trace Bug",
+                url: "https://tracebug.dev",
+                publisher: { "@id": "https://tracebug.dev/#organization" },
+              },
+            ]),
           }}
         />
       </head>

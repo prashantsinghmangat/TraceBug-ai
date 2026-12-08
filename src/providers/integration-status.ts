@@ -6,10 +6,10 @@
 // result. The page under test only ever gets `pageIntegrationHint` (an id and
 // a boolean): repo, team and account names are private.
 
-export type IntegrationId = "github" | "linear" | "slack";
+export type IntegrationId = "github" | "linear" | "jira" | "slack";
 export type ConnectionState = "connected" | "reconnect" | "error";
 
-export const INTEGRATION_ORDER: readonly IntegrationId[] = ["github", "linear", "slack"];
+export const INTEGRATION_ORDER: readonly IntegrationId[] = ["github", "linear", "jira", "slack"];
 
 /** One tb:tracker:status row (plus Slack), as the worker builds it. */
 export interface StatusInput {
@@ -19,7 +19,7 @@ export interface StatusInput {
   via?: "oauth" | "token" | "webhook" | null;
   account?: string;
   needsReconnect?: boolean;
-  /** Where new issues start: repo for GitHub, team for Linear. */
+  /** Where new issues start: repo for GitHub, team for Linear, project for Jira. */
   container?: string;
   containerLabel?: string;
   /** false = the API host permission was removed; undefined = unknown. */
@@ -76,6 +76,7 @@ function containerName(row: StatusInput): string {
 
 function detailFor(row: StatusInput, state: ConnectionState): string {
   if (state === "reconnect") return "Your " + row.label + " sign-in expired. Reconnect to keep filing issues.";
+  // Jira's site is the user's own: its permission is per site, re-asked on Test.
   if (state === "error") return "TraceBug lost access to " + row.label + ". Test the connection to allow it again.";
   return "";
 }
@@ -86,7 +87,7 @@ export function statusTooltip(conn: Connection | null): string {
 }
 
 /**
- * Rows in the fixed order (GitHub, Linear, Slack). The default is the stored
+ * Rows in the fixed order (GitHub, Linear, Jira, Slack). The default is the stored
  * choice while it is still a connection, else the first connection — so
  * disconnecting the default never leaves the send button pointing nowhere.
  */

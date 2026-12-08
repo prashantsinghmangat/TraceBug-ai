@@ -13,7 +13,10 @@
 // ahead of background.js in manifest background.scripts instead — hence the
 // guard. Either way the globals exist before the first message arrives.
 if (typeof importScripts === "function" && typeof TraceBugProviderBridge === "undefined") {
-  try { importScripts("tracebug-provider-api.js", "provider-bridge.js", "page-support.js", "diagnostics.js"); } catch (e) {
+  try { importScripts("tracebug-provider-api.js", "provider-bridge.js", "page-support.js", "diagnostics.js", "ticket-store.js", "test-store.js");
+    // Replay (ADR 013): Chrome / Edge only. Firefox has no debugger API and
+    // no importScripts in its event page, so it never reaches this line.
+    importScripts("tracebug-replay.js"); } catch (e) {
     console.error("[TraceBug] failed to load provider scripts", e);
   }
 }
@@ -278,6 +281,8 @@ function persistState() {
   // the tab closing, and the toolbar's ✕. Hooking the single choke point
   // here is why a held update cannot be forgotten by one of them.
   maybeApplyUpdate();
+  // Same choke point for capture state: early capture option B follows it.
+  syncEarlyRegistration().catch(() => {});
 }
 
 /**
@@ -632,6 +637,8 @@ async function handleComboAction(message, sender) {
     blurFirst: !!message.blurFirst,
     delaySec: message.delaySec || 0,
     surfaceMode: message.surfaceMode || undefined,
+    // Record a test (popup card, Home): an events-only capture whose Stop saves a test.
+    asTest: !!message.asTest,
     // Screenshot-only flows: crop (region-select) vs the default instant
     // viewport shot. Meaningless for other action types, same as the fields
     // above already are for theirs.
@@ -664,9 +671,120 @@ async function handleComboAction(message, sender) {
   }
 }
 
+// ── Early capture: errors while a captured page loads ───────────────────────
+// The SDK comes back only on "complete" (below), the end of the whole load; on
+// a heavy page errors logged before that never reached the ticket (real-site
+// pass, 2026-12; docs/launch/PLAN-early-capture.md). So the moment a CAPTURED
+// tab starts loading, a tiny buffer (early-capture.js) goes into the page; the
+// SDK drains it when it arrives. Only capture tabs, only the top frame, no new
+// permission: same executeScript access the re-injection below already uses.
+//
+// "loading" can arrive before the new document exists, and the stub then lands
+// in the page being left. It says so ("old": that page still has the SDK), and
+// we try again until it lands in the new one or the time runs out.
+const EARLY_TRIES = 200;
+const EARLY_GAP_MS = 10;
+const _earlyRunning = new Set();
+let _earlyImmediate = true; // cleared if this browser rejects injectImmediately
+
+async function injectEarlyCapture(tabId) {
+  if (_earlyRunning.has(tabId)) return;
+  _earlyRunning.add(tabId);
+  try {
+    for (let i = 0; i < EARLY_TRIES; i++) {
+      let where = "";
+      try {
+        const opts = { target: { tabId, frameIds: [0] }, files: ["early-capture.js"], world: "MAIN" };
+        if (_earlyImmediate) opts.injectImmediately = true;
+        const [res] = await chrome.scripting.executeScript(opts);
+        where = res && res.result;
+      } catch (err) {
+        if (_earlyImmediate && /injectImmediately/i.test(String(err && err.message))) { _earlyImmediate = false; continue; }
+        // No document to inject into yet (mid-commit) or a page we can't run on.
+      }
+      if (where === "new") return;
+      await new Promise((r) => setTimeout(r, EARLY_GAP_MS));
+    }
+  } finally {
+    _earlyRunning.delete(tabId);
+  }
+}
+
+// ── Early capture, option B (PLAN-early-capture.md step 5) ──────────────────
+// Option A lands a few ms after a new document starts, so a <head> script can
+// run first. Where the user already granted access to a captured site, register
+// the same stub at document_start for that site — no new permission: the grant
+// is the optional <all_urls> or that origin. A registration covers every tab on
+// the site, so early-capture-gate.js (isolated world) asks tb:early:mine and
+// switches the stub off anywhere but the captured tab. Kept in step with
+// capture state on every persistState(); recomputed at worker start, which also
+// clears a registration a crashed worker left behind. A browser that refuses a
+// MAIN-world registration (feature detection, not the user agent) stays on A.
+var EARLY_IDS = ["tb-early-main", "tb-early-gate"];
+var _earlyRegKey = null;
+var _earlyRegSupported = true;
+var _earlySync = Promise.resolve();
+
+/** "https://shop.test/*" for each captured origin TraceBug may already run on. */
+async function earlyOriginPatterns() {
+  const origins = new Set();
+  for (const v of captureTabs.values()) if (v && v.origin) origins.add(v.origin);
+  if (_recordingTabId != null) {
+    try {
+      // tab.url is there only where host access is granted — exactly B's case.
+      const t = await chrome.tabs.get(_recordingTabId);
+      if (t && t.url) origins.add(new URL(t.url).origin);
+    } catch {}
+  }
+  const out = [];
+  for (const o of origins) {
+    let u;
+    try { u = new URL(o); } catch { continue; }
+    if (u.protocol !== "https:" && u.protocol !== "http:") continue;
+    const pattern = u.protocol + "//" + u.hostname + "/*";
+    if (!out.includes(pattern) && (await hasHostAccess(pattern))) out.push(pattern);
+  }
+  return out.sort();
+}
+
+function syncEarlyRegistration() {
+  // `var`s above: persistState() can run before these lines have.
+  if (!_earlySync) _earlySync = Promise.resolve();
+  _earlySync = _earlySync.then(async () => {
+    const sc = chrome.scripting;
+    if (!EARLY_IDS || !_earlyRegSupported || !sc || typeof sc.registerContentScripts !== "function") return;
+    const patterns = await earlyOriginPatterns();
+    const key = patterns.join(" ");
+    if (key === _earlyRegKey) return;
+    try { await sc.unregisterContentScripts({ ids: EARLY_IDS }); } catch { /* none registered */ }
+    _earlyRegKey = "";
+    if (!patterns.length) return;
+    try {
+      await sc.registerContentScripts([
+        { id: "tb-early-main", matches: patterns, js: ["early-capture.js"], runAt: "document_start", world: "MAIN", allFrames: false, persistAcrossSessions: false },
+        { id: "tb-early-gate", matches: patterns, js: ["early-capture-gate.js"], runAt: "document_start", allFrames: false, persistAcrossSessions: false },
+      ]);
+      _earlyRegKey = key;
+    } catch (err) {
+      // No MAIN-world registration here (or another refusal): option A only.
+      if (/world|MAIN/i.test(String(err && err.message))) _earlyRegSupported = false;
+      try { await sc.unregisterContentScripts({ ids: EARLY_IDS }); } catch {}
+    }
+  });
+  return _earlySync;
+}
+
+// Worker start: drop anything a previous worker registered, then match state.
+_hydrated.then(() => { _earlyRegKey = null; return syncEarlyRegistration(); }).catch(() => {});
+
 // ── Auto-inject on navigation complete ──────────────────────────────────────
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status === "loading") {
+    try { await _hydrated; } catch {}
+    if (captureTabs.has(tabId) || _recordingTabId === tabId) injectEarlyCapture(tabId).catch(() => {});
+    return;
+  }
   // Only act on full page load (not partial updates).
   //
   // Deliberately does NOT look at tab.url. Phase 1 made <all_urls> an optional
@@ -740,7 +858,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
       const hostAbsent = HAS_OFFSCREEN ? !(await offscreenDocumentExists()) : _recorderWindowId == null;
       if (!hostAbsent) {
         await new Promise((resolve) => {
-          chrome.runtime.sendMessage({ type: "tb:rec:stop", _toOffscreen: true }, () => {
+          chrome.runtime.sendMessage({ type: "tb:rec:stop", _toOffscreen: true, reason: "tab-closed" }, () => {
             void chrome.runtime.lastError; // no listener left to answer is fine — best-effort finalize
             resolve();
           });
@@ -924,18 +1042,34 @@ if (chrome.commands && chrome.commands.onCommand) {
 // ── Message handler ─────────────────────────────────────────────────────────
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // Early capture option B's gate: is the asking tab's top frame the captured
+  // tab? Only our own content script asks; the answer is one boolean.
+  if (message && message.type === "tb:early:mine") {
+    const tabId = sender && sender.tab && sender.tab.id;
+    _hydrated.then(() => {
+      const mine = sender.id === chrome.runtime.id && sender.frameId === 0 && typeof tabId === "number" &&
+        (captureTabs.has(tabId) || _recordingTabId === tabId);
+      sendResponse({ mine });
+    }).catch(() => sendResponse({ mine: false }));
+    return true;
+  }
+
   // GET_STATE now returns whether the SDK is currently injected on the tab,
   // not whether the site is on a persistent allowlist (allowlist is gone).
   // The popup uses this to show a "loaded / not loaded" indicator.
   if (message.type === "GET_STATE") {
     const tabId = message.tabId || sender?.tab?.id;
-    sendResponse({
-      loaded: tabId ? injectedTabs.has(tabId) : false,
-      // The popup uses this to avoid silently clobbering a capture already
-      // running on this tab — starting a new one ends the active session.
-      capturing: tabId ? captureTabs.has(tabId) : false,
+    // EXT-9: if this message woke the worker, answer from the rehydrated
+    // state, not the empty sets it starts with.
+    _hydrated.catch(() => {}).then(() => {
+      sendResponse({
+        loaded: tabId ? injectedTabs.has(tabId) : false,
+        // The popup uses this to avoid silently clobbering a capture already
+        // running on this tab — starting a new one ends the active session.
+        capturing: tabId ? captureTabs.has(tabId) : false,
+      });
     });
-    return false;
+    return true;
   }
 
   // ── Is this tab's capture still running? (Phase 1.11.1) ─────────────────
@@ -1100,13 +1234,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // instead of the tab under test. (Chrome's offscreen host can never be
     // focused, so null was always safe there.)
     const windowId = sender?.tab?.windowId ?? null;
-    chrome.tabs.captureVisibleTab(windowId, { format: "png" }, (dataUrl) => {
+    const shoot = () => chrome.tabs.captureVisibleTab(windowId, { format: "png" }, (dataUrl) => {
       if (chrome.runtime.lastError) {
         sendResponse({ error: chrome.runtime.lastError.message });
       } else {
         sendResponse({ dataUrl });
       }
     });
+    // The pixels go back to the asking page. A page in a BACKGROUND tab must
+    // not get a picture of whatever tab is in front (another site, webmail):
+    // only the tab that is itself showing may ask.
+    if (sender?.tab?.id != null) {
+      chrome.tabs.get(sender.tab.id, (tab) => {
+        if (chrome.runtime.lastError || !tab || !tab.active) {
+          sendResponse({ error: "This tab is not the one showing; switch to it and try again." });
+          return;
+        }
+        shoot();
+      });
+    } else {
+      shoot();
+    }
     return true;
   }
 
@@ -1133,6 +1281,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       chrome.tabs.create({ url: chrome.runtime.getURL("options.html#mic") });
     } catch {}
     sendResponse({ ok: true });
+    return true;
+  }
+
+  // Open Home (ADR 011). From the page's Saved Tickets popover via the content
+  // script, which can't open extension pages itself. A new tab each time: the
+  // worker has no "tabs" permission to find an open one, and won't ask for it.
+  if (message.type === "TB_OPEN_HOME") {
+    // After Save, the page names the ticket ("#capture/<encoded id>") or the
+    // saved test ("#test/<encoded id>"), in encodeURIComponent's alphabet;
+    // anything else opens the list.
+    const hash = typeof message.hash === "string" && /^#(capture|test)\/[A-Za-z0-9%._~!*'()-]{1,400}$/.test(message.hash) ? message.hash : "";
+    try { chrome.tabs.create({ url: chrome.runtime.getURL("home.html") + hash }); } catch {}
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  // Home (Phase 4): file a saved ticket as a GitHub issue. Same confirm
+  // window and Create panel as the ticket's send; accepted ONLY from home.html.
+  // Home: share a saved ticket's .html replay as a secret Gist (the user's own
+  // GitHub). Accepted ONLY from home.html; the token never leaves this worker.
+  if (message.type === "tb:home:share-gist") {
+    homeShareGist(message, sender)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: (err && err.message) || "Could not create the Gist." }));
+    return true;
+  }
+
+  if (message.type === "tb:home:create-issue") {
+    homeCreateIssue(message, sender)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: (err && err.message) || "Could not start the issue." }));
     return true;
   }
 
@@ -1170,7 +1349,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // replay) — was dead code end-to-end. Fan out to all tabs: at broadcast
   // time _recordingTabId may not be set yet (the start RPC is still in
   // flight), and unrelated tabs safely ignore it.
-  if (message.type === "tb:rec:started") {
+  // tb:rec:live (frames are really flowing) takes the same route.
+  if (message.type === "tb:rec:started" || message.type === "tb:rec:live") {
     (async () => {
       try {
         const tabs = await chrome.tabs.query({});
@@ -1231,7 +1411,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // abuse them — a destination, a credential — is absent from the wire format
   // by design, and every tracker send is confirmed by the user in a window
   // this worker owns. See provider-bridge.js for the full reasoning.
-  if (message.type === "tb:provider:send" || message.type === "tb:llm:analyze") {
+  if (message.type === "tb:provider:send" || message.type === "tb:llm:analyze" || message.type === "tb:ai:local") {
     handleProviderRequest(message, sender)
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ error: (err && err.message) || "Request failed." }));
@@ -1291,6 +1471,40 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     handlePanelMessage(message, sender)
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: (err && err.message) || "Request failed." }));
+    return true;
+  }
+
+  // ADR 011: saved tickets in the extension's IndexedDB. A page reaches only
+  // its own site's tickets; every site at once is for extension pages.
+  if (typeof message.type === "string" && message.type.indexOf("tb:tickets:") === 0) {
+    handleTicketMessage(message, sender)
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false, code: "failed", error: "The ticket store is unavailable." }));
+    return true;
+  }
+
+  // ADR 013: saved tests, same scoping as tickets.
+  if (typeof message.type === "string" && message.type.indexOf("tb:tests:") === 0) {
+    handleTestMessage(message, sender)
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false, code: "failed", error: "The test store is unavailable." }));
+    return true;
+  }
+
+  // ADR 013: Replay a saved test. Home only.
+  if (typeof message.type === "string" && message.type.indexOf("tb:replay:") === 0) {
+    handleReplayMessage(message, sender)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, code: "failed", error: (err && err.message) || "Replay failed to start." }));
+    return true;
+  }
+
+  // Phase 5: Home's Site Audits log. A page adds its own audit's summary;
+  // extension pages list and delete.
+  if (typeof message.type === "string" && message.type.indexOf("tb:audits:") === 0) {
+    handleAuditLogMessage(message, sender)
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false, code: "failed", error: "The audit log is unavailable." }));
     return true;
   }
 
@@ -1421,7 +1635,7 @@ if (chrome.windows?.onRemoved) {
     if (windowId !== _recorderWindowId) return;
     _recorderWindowId = null;
     if (_recordingTabId != null) {
-      forwardAutoStopToTabs({ type: "tb:rec:auto-stopped", recording: null });
+      forwardAutoStopToTabs({ type: "tb:rec:auto-stopped", recording: null, reason: "recorder-closed" });
       _recordingTabId = null;
     }
     persistState();
@@ -1461,10 +1675,57 @@ async function closeRecorderHost() {
   return HAS_OFFSCREEN ? closeOffscreenDocument() : closeRecorderWindow();
 }
 
+// ── Who may touch a recording ─────────────────────────────────────────────
+// tb:rec:* verbs arrive from ANY page TraceBug is injected into (the content
+// script relays them), and any script on that page can fire the event. The
+// recording itself can show other sites (desktop mode shares the screen), so
+// only the tab that started it may control a live one, and only the origin
+// that owns it may read the finished one back.
+const REC_OWNER_KEY = "tb_rec_owner_v1";
+
+function isOwnExtensionSender(sender) {
+  if (!sender || sender.id !== chrome.runtime.id) return false;
+  let base = "";
+  try { base = chrome.runtime.getURL(""); } catch {}
+  return !!base && typeof sender.url === "string" && sender.url.indexOf(base) === 0;
+}
+
+async function recordingOwner() {
+  try {
+    const d = await chrome.storage.local.get(REC_OWNER_KEY);
+    const o = d && d[REC_OWNER_KEY];
+    return o && typeof o.origin === "string" ? o : null;
+  } catch { return null; }
+}
+
+async function setRecordingOwner(sender) {
+  const origin = senderOrigin(sender, null);
+  if (!/^https?:\/\//.test(origin)) return;
+  try { await chrome.storage.local.set({ [REC_OWNER_KEY]: { origin, tabId: sender?.tab?.id ?? null } }); } catch {}
+}
+
+/** { allowed: true } or { allowed: false, answer } — the reply to give instead. */
+async function recordingAccess(message, sender) {
+  const type = message && message.type;
+  if (type === "tb:rec:start" || type === "tb:rec:status") return { allowed: true };
+  if (isOwnExtensionSender(sender)) return { allowed: true };
+  const answer = type === "tb:rec:comment" ? { ok: false } : null;
+  const tabId = sender && sender.tab ? sender.tab.id : null;
+  if (_recordingTabId != null) {
+    // Live recording: only its own tab (it may have navigated to another site).
+    return tabId === _recordingTabId ? { allowed: true } : { allowed: false, answer };
+  }
+  const owner = await recordingOwner();
+  const origin = senderOrigin(sender, null);
+  return owner && origin && owner.origin === origin ? { allowed: true } : { allowed: false, answer };
+}
+
 async function handleRecordingMessage(message, sender) {
   // Hydrate before reading _recorderWindowId (Firefox host-absent gate) or
   // mutating _recordingTabId below — either can be the wake event.
   try { await _hydrated; } catch {}
+  const access = await recordingAccess(message, sender);
+  if (!access.allowed) return access.answer;
   // Desktop mode (the default) always routes to getDisplayMedia so the user
   // gets the browser's native "Choose what to share" picker. Tab mode
   // (surfaceMode: "tab", optional `tabCapture` permission) is resolved below —
@@ -1524,6 +1785,10 @@ async function handleRecordingMessage(message, sender) {
       }
       case "tb:rec:comment":
         return { ok: false };
+      case "tb:rec:discard":
+        // No recorder running: the stored copy is all there is (PRIV-7).
+        try { await chrome.storage.local.remove(["tb_rec_data_v2", "tb_rec_meta_v2"]); } catch {}
+        return { ok: true };
       default:
         // tb:rec:stop / tb:rec:capture with no recorder → nothing to return.
         return null;
@@ -1571,6 +1836,7 @@ async function handleRecordingMessage(message, sender) {
   if (message.type === "tb:rec:start" && result && !result.error && result.ok !== false) {
     _recordingTabId = sender?.tab?.id || null;
     persistState();
+    await setRecordingOwner(sender);
   }
   // Start didn't happen (user cancelled the gesture or the picker, or it
   // errored) — close the host instead of leaving a blank popup (Firefox) or
@@ -1588,6 +1854,9 @@ async function handleRecordingMessage(message, sender) {
   if (message.type === "tb:rec:stop" && result && !result.error) {
     _recordingTabId = null;
     persistState();
+    // The ticket opens where Stop was pressed, which may be a later page of
+    // the same tab on another site: that origin now owns the finished video.
+    if (!isOwnExtensionSender(sender)) await setRecordingOwner(sender);
     // Close the recorder host on BOTH browsers. Firefox: the popup would
     // linger as a blank window. Chrome: the offscreen document (exempt from
     // auto-teardown with USER_MEDIA/DISPLAY_MEDIA reasons) would otherwise
@@ -1692,7 +1961,7 @@ const PAYLOAD_PREFIX = "tb_send_payload_";
 const ATTACH_PREFIX = "tb_send_attach_";
 const CONFIRM_ALARM = "tb:confirm:expire:";
 
-const TB_PROVIDER_LABELS = { github: "GitHub", linear: "Linear", slack: "Slack" };
+const TB_PROVIDER_LABELS = { github: "GitHub", linear: "Linear", slack: "Slack", jira: "Jira" };
 const TB_AI_LABELS = { anthropic: "Anthropic (Claude)", openai: "OpenAI", ollama: "Ollama (local)" };
 
 function bridgeLib() {
@@ -1848,6 +2117,20 @@ async function handleProviderRequest(message, sender) {
     delete payload.attachments;
   }
 
+  // "Write it for me" on this computer: Chrome's built-in model, run here.
+  // Nothing leaves the machine, so there is no confirmation; still rate-limited
+  // per site like the key-based path, so a page can't spin the model.
+  if (v.kind === "local-ai") {
+    const rates = await sessionGet(RATE_KEY, {});
+    const rl = b.rateLimit(origin, Date.now(), rates);
+    await sessionSet({ [RATE_KEY]: rl.state });
+    if (!rl.allow) return ackError(rl.error);
+    runLocalAi(payload.prompt)
+      .then((result) => tellTab(tabId, { type: "tb:provider:result", id, ok: true, result }))
+      .catch((err) => tellTab(tabId, { type: "tb:provider:result", id, error: (err && err.message) || "On-device AI failed." }));
+    return { pending: true, id };
+  }
+
   const cfgAll = await localGet([INT_KEY, AI_CFG_KEY, LLM_SITES_KEY, TRACKER_AUTH_KEY], {});
 
   if (v.kind === "llm") {
@@ -1918,6 +2201,15 @@ async function handleProviderRequest(message, sender) {
 function capTrackerPayload(target, payload) {
   const api = providerApi();
   if (!api || typeof api.capProviderBody !== "function") return { payload };
+  // Jira gets the wiki markup, cut by its own rules (blocks closed, not fences).
+  if (target === "jira" && typeof api.capJiraWiki === "function") {
+    const w = api.capJiraWiki(typeof payload.wiki === "string" ? payload.wiki : payload.body || "");
+    if (!w.cut) return { payload };
+    return {
+      payload: Object.assign({}, payload, { wiki: w.text }),
+      warning: "Shortened to fit Jira: a Jira description takes about 32,000 characters. The full report goes as the attached .html file.",
+    };
+  }
   const field = target === "slack" ? "text" : "body";
   const capped = api.capProviderBody(target, payload[field] || "");
   if (!capped.cutFrom) return { payload };
@@ -1936,6 +2228,7 @@ function hasProviderConfig(target, integrations, authMap) {
   const a = authMap || {};
   if (target === "github") return !!((i.github && i.github.token) || a.github);
   if (target === "linear") return !!((i.linear && i.linear.apiKey) || a.linear);
+  if (target === "jira") return !!(i.jira && i.jira.site && i.jira.token);
   if (target === "slack") return !!(i.slack && i.slack.webhookUrl);
   return false;
 }
@@ -2017,6 +2310,10 @@ async function queueConfirmation(req) {
     panelFrameId: null,
     // Names, types and sizes only; the bytes wait under ATTACH_PREFIX + id.
     attachments: (req.files || []).map((f) => ({ name: f.name, type: f.type, size: Math.floor(f.data.length * 3 / 4) })),
+    // Home (Phase 4): the saved ticket this issue is filed from, for its badge.
+    ticketId: typeof req.ticketId === "string" ? req.ticketId : undefined,
+    // The panel's parent page when it isn't the ticket's site (Home).
+    panelParent: typeof req.panelParent === "string" ? req.panelParent : undefined,
   };
   all[req.id] = record;
   await sessionSet({ [PENDING_KEY]: all });
@@ -2075,7 +2372,8 @@ function confirmViewOf(req) {
     providerLabel: req.providerLabel,
     destination: req.destination,
     title: (req.payload && req.payload.title) || "",
-    body: bodyTextOf(req.payload),
+    // Jira gets the wiki markup: show that, the text that will be sent.
+    body: req.target === "jira" && req.payload && typeof req.payload.wiki === "string" ? req.payload.wiki : bodyTextOf(req.payload),
     warnings: req.warnings || [],
     shortened: !!req.shortened,
     expiresAt: req.expiresAt,
@@ -2186,6 +2484,7 @@ async function runPanelCreate(api, id, req, choice, opts) {
   try {
     const result = await callTrackerFromWorker(api, run);
     result.shown = true;
+    await noteIssueOnTicket(req, result);
     if (req.mode === "panel") result.panel = true;
     const was = await dropPending(id);
     try { chrome.alarms.clear(CONFIRM_ALARM + id); } catch {}
@@ -2212,6 +2511,7 @@ async function runPanelCreate(api, id, req, choice, opts) {
       reconnect: authGone(err),
       unclear,
       sso: ssoOf(api, err),
+      openUrl: await jiraOpenUrlOf(api, err),
     };
   }
 }
@@ -2273,8 +2573,9 @@ async function handlePanelMessage(message, sender) {
     case "tb:panel:hello": {
       const got = await panelRequestFor(message, sender, true);
       if (got.error) return { ok: false, error: got.error };
-      // The frame's parent must be the page that asked.
-      if (message.parentOrigin !== got.req.origin) return { ok: false, error: "Rejected." };
+      // The frame's parent must be the page that asked: the ticket's site, or
+      // Home (panelParent) for an issue filed from there.
+      if (message.parentOrigin !== (got.req.panelParent || got.req.origin)) return { ok: false, error: "Rejected." };
       return { ok: true, request: confirmViewOf(got.req) };
     }
     case "tb:panel:create": {
@@ -2384,6 +2685,7 @@ async function runAndReport(id, tabId, req) {
     const result = req.kind === "llm"
       ? await callLLMFromWorker(api, req)
       : await callTrackerFromWorker(api, req);
+    if (req.kind === "tracker") await noteIssueOnTicket(req, result);
     tellTab(tabId, { type: "tb:provider:result", id, ok: true, result });
   } catch (err) {
     const label = req.providerLabel || req.target || "the provider";
@@ -2519,6 +2821,9 @@ function connectableTrackers() {
   if (!api || typeof api.trackerAdapter !== "function" || !oauthUiSupported()) return out;
   const panelTokens = panelBuild();
   for (const id of api.ISSUE_TRACKERS) {
+    // Jira's sign-in (site, email, token, and the site's permission) is in
+    // Settings, not the panel: the ticket offers it once it's set up.
+    if (id === "jira") continue;
     const a = api.trackerAdapter(id);
     if (a && (a.connect() || panelTokens)) out[id] = true;
   }
@@ -2536,6 +2841,11 @@ function panelBuild() {
 function authContext(adapter, integrations) {
   const c = adapter.connect();
   return { store: trackerAuthStore, tracker: adapter.id, label: adapter.label, integrations, spec: c ? c.spec : null };
+}
+
+/** The hosts a tracker's calls need: fixed for GitHub/Linear, the saved site for Jira. */
+function trackerHostsFor(api, adapter, integrations) {
+  return typeof api.trackerHosts === "function" ? api.trackerHosts(adapter.id, integrations) : adapter.apiHosts;
 }
 
 async function hasAllHosts(patterns) {
@@ -2629,7 +2939,8 @@ async function rememberChoice(tracker, container, fields, containerLabel) {
 }
 
 async function createViaAdapter(api, adapter, req, integrations) {
-  if (!(await hasAllHosts(adapter.apiHosts))) throw new Error(noAccessMessage(hostOfPattern(adapter.apiHosts[0])));
+  const hosts = trackerHostsFor(api, adapter, integrations);
+  if (!(await hasAllHosts(hosts))) throw new Error(noAccessMessage(hostOfPattern(hosts[0])));
   const choice = req.choice || null;
   const container = (choice && choice.container) || api.legacyContainer(adapter.id, integrations);
   if (!container) throw new Error("Pick a " + adapter.containerNoun.toLowerCase() + " to file the issue in.");
@@ -2664,12 +2975,12 @@ async function createViaAdapter(api, adapter, req, integrations) {
     }
     if (skipped) {
       const r = await adapter.createIssue(auth, container, fields,
-        { title: req.payload.title, body: req.payload.body, sendId, attachments }, AbortSignal.timeout(CREATE_TIMEOUT_MS));
+        { title: req.payload.title, body: req.payload.body, wiki: req.payload.wiki, sendId, attachments }, AbortSignal.timeout(CREATE_TIMEOUT_MS));
       r.notAttached = skipped.concat(r.notAttached || []);
       return r;
     }
     return adapter.createIssue(auth, container, fields,
-      { title: req.payload.title, body: req.payload.body, sendId, attachments },
+      { title: req.payload.title, body: req.payload.body, wiki: req.payload.wiki, sendId, attachments },
       // Uploads ride on the same request: allow them their own time.
       AbortSignal.timeout(CREATE_TIMEOUT_MS + (attachments.length ? 90 * 1000 : 0)));
   });
@@ -2685,10 +2996,17 @@ async function createViaAdapter(api, adapter, req, integrations) {
   // window.open after an async round trip is a blocked popup.
   // Only an https URL on the tracker's own host — the URL came over the network.
   const openAfter = (await localGet([OPEN_AFTER_KEY], {}))[OPEN_AFTER_KEY] !== false;
-  if ((openAfter || !req.fromPanel) && api.isTrustedIssueUrl(adapter.id, result.url)) {
+  if ((openAfter || !req.fromPanel) && api.isTrustedIssueUrl(adapter.id, result.url, integrations)) {
     try { await chrome.tabs.create({ url: result.url, active: true }); result.opened = true; } catch {}
   }
   return result;
+}
+
+/** A Jira refusal's "finish it in Jira" page, only on the connected site. */
+async function jiraOpenUrlOf(api, err) {
+  if (!err || err.name !== "JiraRequestError" || typeof err.openUrl !== "string") return undefined;
+  const integrations = (await localGet([INT_KEY], {}))[INT_KEY] || {};
+  return api.isTrustedIssueUrl("jira", err.openUrl, integrations) ? err.openUrl : undefined;
 }
 
 /** Linear's upload origin(s) as host patterns, and whether they're granted. */
@@ -2712,6 +3030,7 @@ async function trackerStatusList(api, req) {
     const a = api.trackerAdapter(id);
     const c = ui ? a.connect() : null;
     const p = prefs[id];
+    const hosts = trackerHostsFor(api, a, integrations);
     return Object.assign(id === "linear" ? upload : {}, {
       id,
       label: a.label,
@@ -2722,7 +3041,7 @@ async function trackerStatusList(api, req) {
       // this from the click handler itself — an await first would lose the
       // user gesture the browser requires.
       connectPermissions: c ? { permissions: c.flow === "pkce" ? ["identity"] : [], origins: c.hosts } : null,
-      apiHosts: a.apiHosts,
+      apiHosts: hosts,
       // "Add repositories" link — only meaningful once signed in through the app.
       manageUrl: map[id] && !map[id].needsReconnect ? (a.manageUrl || null) : null,
       last: p
@@ -2733,11 +3052,19 @@ async function trackerStatusList(api, req) {
       site: req && !req.incognito ? await siteChoice(req.origin, id, accountKey(api, id, got, integrations)) : null,
       // false = the API host was granted once and has since been removed: the
       // hub shows Error. Asked only where there is a credential to use it.
-      hostsGranted: map[id] || api.describeAuth(id, map, integrations).connected ? await hasAllHosts(a.apiHosts) : undefined,
+      hostsGranted: map[id] || api.describeAuth(id, map, integrations).connected ? await hasAllHosts(hosts) : undefined,
       // A saved token, masked ("ghp_…wxyz"), so the panel can show which one.
       tokenHint: integrations[id] ? maskedSecret(integrations[id].token || integrations[id].apiKey) : "",
-    }, api.describeAuth(id, map, integrations));
+    }, id === "jira" ? jiraDisplay(api, integrations) : {}, api.describeAuth(id, map, integrations));
   }));
+}
+
+/** Jira's site and email for extension pages (not secrets): the form prefills,
+ *  the panel trusts issue links on that host only. */
+function jiraDisplay(api, integrations) {
+  const j = (integrations && integrations.jira) || {};
+  const site = typeof api.normalizeJiraSite === "function" ? api.normalizeJiraSite(j.site || "") : "";
+  return { site, siteHost: api.jiraSiteHost ? api.jiraSiteHost(integrations) : "", email: typeof j.email === "string" ? j.email : "" };
 }
 
 /** Slack's webhook as a hub row — it has no adapter, sign-in or default. */
@@ -3060,6 +3387,8 @@ async function disconnectTracker(api, adapter, alsoToken) {
     if (all[adapter.id]) {
       delete all[adapter.id].token;
       delete all[adapter.id].apiKey;
+      // Jira: the site and email stay so reconnecting is just a new token.
+      if (adapter.id === "jira") delete all.jira.project;
       await localSet({ [INT_KEY]: all });
     }
   }
@@ -3101,6 +3430,7 @@ async function disconnectGitHub(api) {
 // It is checked against the API first, saved only if it works, read back to
 // make sure the write landed, and never echoed: the answer is the account.
 async function saveTrackerToken(api, adapter, message) {
+  if (adapter.id === "jira") return saveJiraToken(api, message);
   if (!(await hasAllHosts(adapter.apiHosts))) return { needsAccess: adapter.apiHosts };
   const secret = typeof message.secret === "string" ? message.secret.trim() : "";
   const container = typeof message.container === "string" ? message.container.trim().slice(0, 300) : "";
@@ -3118,6 +3448,43 @@ async function saveTrackerToken(api, adapter, message) {
   const back = (((await localGet([INT_KEY], {}))[INT_KEY] || {})[adapter.id] || {})[field];
   if (back !== secret) return { error: "TraceBug couldn't save it. Try again." };
   return { ok: true, account: r.account || "" };
+}
+
+/**
+ * Jira: the site, the account email (Cloud) and the token, checked against
+ * the site first (`/myself`), then saved together and read back. The page
+ * asked for the site's permission in the click (chrome.permissions.request
+ * needs that gesture); without it there is nothing to check against yet.
+ * A different site starts clean: its projects and picks aren't this one's.
+ */
+async function saveJiraToken(api, message) {
+  const site = api.normalizeJiraSite(message.site);
+  if (!site) return { error: "That isn't a Jira address. Use your site's address, like https://your-team.atlassian.net.", code: "invalid" };
+  const pattern = api.jiraHostPattern(site);
+  if (!pattern || !(await hasHostAccess(pattern))) return { needsAccess: pattern ? [pattern] : [] };
+  const secret = typeof message.secret === "string" ? message.secret.trim() : "";
+  const email = typeof message.email === "string" ? message.email.trim().slice(0, 254) : "";
+  const container = typeof message.container === "string" ? message.container.trim().slice(0, 300) : "";
+  const r = await api.checkTrackerSecret("jira", secret, container, undefined, { site, email });
+  if (!r.ok) return { error: r.error, code: r.code };
+  const all = (await localGet([INT_KEY], {}))[INT_KEY] || {};
+  const prev = all.jira || {};
+  const sameSite = api.normalizeJiraSite(prev.site || "") === r.site;
+  all.jira = { site: r.site, token: secret };
+  if (email) all.jira.email = email;
+  const project = container || (sameSite ? prev.project : "");
+  if (project) all.jira.project = project;
+  await localSet({ [INT_KEY]: all });
+  const back = ((await localGet([INT_KEY], {}))[INT_KEY] || {}).jira || {};
+  if (back.token !== secret || back.site !== r.site) return { error: "TraceBug couldn't save it. Try again." };
+  if (!sameSite) {
+    const got = await localGet([TRACKER_PREFS_KEY], {});
+    const prefs = got[TRACKER_PREFS_KEY] || {};
+    delete prefs.jira;
+    await localSet({ [TRACKER_PREFS_KEY]: prefs });
+    await forgetSitesFor("jira");
+  }
+  return { ok: true, account: r.account || "", site: r.site };
 }
 
 /** "ghp_…wxyz": enough to recognise a saved token, for extension pages only. */
@@ -3222,6 +3589,644 @@ async function requestForUi(message, sender) {
   return sender && sender.tab && req.windowId != null && sender.tab.windowId === req.windowId ? req : null;
 }
 
+// ── Home: file a saved ticket as a GitHub issue (Phase 4) ──────────────────
+// Home builds the issue text the way the ticket does (src/home/app.ts) and
+// hands it here. From then on it is the ticket's own send: the payload is
+// validated and capped, and nothing is filed until the user picks the repo
+// and presses Create in the worker's confirm window. Home can't name a repo,
+// a token or a destination. The ticket must exist in the store; the created
+// issue's link is written back to it for the Captures badge.
+async function homeShareGist(message, sender) {
+  const b = bridgeLib();
+  let base = "";
+  try { base = chrome.runtime.getURL(""); } catch {}
+  if (!b || !b.validateExtensionPageSender(sender, chrome.runtime.id, base, ["home.html"])) return { ok: false, code: "rejected", error: "Rejected." };
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  if (typeof data.filename !== "string" || typeof data.content !== "string") return { ok: false, code: "bad_payload", error: "Nothing to share." };
+  const got = await localGet([INT_KEY, TRACKER_AUTH_KEY], {});
+  const integrations = got[INT_KEY] || {};
+  if (!hasProviderConfig("github", integrations, got[TRACKER_AUTH_KEY])) {
+    return { ok: false, code: "not_connected", error: "Connect GitHub in Settings first (a classic token with the \"gist\" scope)." };
+  }
+  const api = providerApi();
+  if (!api || typeof api.createSecretGist !== "function") return { ok: false, error: "TraceBug could not load its GitHub code. Reload the extension." };
+  if (!(await hasHostAccess(api.PROVIDER_ORIGINS.github))) return { ok: false, code: "no_access", error: noAccessMessage("api.github.com") };
+  const adapter = api.trackerAdapter("github");
+  try {
+    const r = await api.withTrackerAuth(authContext(adapter, integrations), (auth) => api.createSecretGist(auth, {
+      filename: data.filename,
+      content: data.content,
+      description: "TraceBug bug report — download the .html file (Raw → Save) and open it in a browser to replay.",
+    }, AbortSignal.timeout(60 * 1000)));
+    return { ok: true, url: r.url };
+  } catch (err) {
+    return { ok: false, code: err && err.name === "GistNotAllowedError" ? "no_gist" : "error", error: api.mapProviderError(err, "GitHub") };
+  }
+}
+
+async function homeCreateIssue(message, sender) {
+  const b = bridgeLib();
+  if (!b) return { ok: false, error: "TraceBug could not start the send (provider scripts missing). Reload the extension." };
+  let base = "";
+  try { base = chrome.runtime.getURL(""); } catch {}
+  if (!b.validateExtensionPageSender(sender, chrome.runtime.id, base, ["home.html"]) || !sender.tab || typeof sender.tab.id !== "number") {
+    return { ok: false, code: "rejected", error: "Rejected." };
+  }
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  const store = ticketStore();
+  if (!store) return { ok: false, code: "unavailable", error: "The ticket store is unavailable." };
+  const got = await store.get(typeof data.ticketId === "string" ? data.ticketId : "", null);
+  if (!got || !got.ok) return { ok: false, code: "not_found", error: "Ticket not found." };
+  // The tracker Create starts on (Home asks for the default); the panel can switch.
+  const target = b.isIssueTracker(data.tracker) ? data.tracker : "github";
+  const v = b.validatePayload(target, data.payload);
+  if (!v.ok) return { ok: false, code: "bad_payload", error: v.error };
+
+  const cfgAll = await localGet([INT_KEY, TRACKER_AUTH_KEY], {});
+  const integrations = cfgAll[INT_KEY] || {};
+  if (!hasProviderConfig(target, integrations, cfgAll[TRACKER_AUTH_KEY]) && !connectableTrackers()[target]) {
+    return { ok: false, code: "not_connected", error: "Connect " + TB_PROVIDER_LABELS[target] + " in Settings first." };
+  }
+  const files = Array.isArray(v.payload.attachments) ? v.payload.attachments : [];
+  const payload = Object.assign({}, v.payload);
+  delete payload.attachments;
+  const cap = capTrackerPayload(target, payload);
+  // Chrome builds frame the Create panel on Home itself (owner, 2026-12-01);
+  // its parent is Home, not the ticket's site, so the hello checks that.
+  let homeOrigin = "";
+  try { homeOrigin = new URL(chrome.runtime.getURL("")).origin; } catch {}
+  const inPage = data.panel === true && panelBuild() && !!homeOrigin;
+  const res = await queueConfirmation({
+    id: "home-" + crypto.randomUUID(),
+    tabId: sender.tab.id,
+    origin: got.meta.origin,
+    kind: "tracker",
+    target,
+    providerLabel: TB_PROVIDER_LABELS[target],
+    destination: b.destinationLabel(target, integrations),
+    payload: cap.payload,
+    cutWarning: cap.warning,
+    panel: inPage,
+    panelParent: inPage ? homeOrigin : undefined,
+    files,
+    incognito: !!sender.tab.incognito,
+    ticketId: got.meta.id,
+  });
+  if (!res || res.error) return { ok: false, code: "busy", error: (res && res.error) || "Could not open the confirm window." };
+  return { ok: true, pending: true, panel: res.panel && res.panel.nonce ? { id: res.id, nonce: res.panel.nonce } : null };
+}
+
+/** A created GitHub issue → its link on the saved ticket (Home's badge). */
+async function noteIssueOnTicket(req, result) {
+  if (!req || !req.ticketId || !result || typeof result.url !== "string") return;
+  const tracker = req.choice && req.choice.tracker ? req.choice.tracker : req.target;
+  if (tracker !== "github" && tracker !== "jira" && tracker !== "linear") return;
+  const store = ticketStore();
+  if (!store || typeof store.setIssue !== "function") return;
+  const issue = { url: result.url, ref: result.ref || "" };
+  if (tracker !== "github") issue.tracker = tracker;
+  try { await store.setIssue(req.ticketId, issue); } catch {}
+}
+
+// ── Saved tickets (ADR 011) ─────────────────────────────────────────────────
+// The scope of every call comes from WHO is asking, never from the message:
+//   a page (content script, top frame)  → its own origin, from senderOrigin()
+//   an extension page (Home, player)    → every site, or one it names
+// Anything else is rejected. ticket-store.js enforces the scope again.
+const TICKET_UI_PAGES = ["home.html", "player.html", "options.html"];
+// tb:tickets:video-put: one piece of the ticket's recording, from its own site
+// (owner, 2026-12-01). tb:tickets:video-get: a piece back, for Home.
+const TICKET_PAGE_VERBS = ["tb:tickets:save", "tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage", "tb:tickets:video-put"];
+const TICKET_EXT_VERBS = ["tb:tickets:list", "tb:tickets:get", "tb:tickets:delete", "tb:tickets:usage", "tb:tickets:video-get", "tb:tickets:set-status", "tb:tickets:set-description", "tb:tickets:import", "tb:tickets:video-import", "tb:tickets:set-title"];
+let _ticketStore = null;
+
+function ticketStore() {
+  if (_ticketStore) return _ticketStore;
+  const s = typeof TBTicketStore !== "undefined" ? TBTicketStore : null;
+  if (!s) return null;
+  _ticketStore = s.createTicketStore(s.idbBackend());
+  return _ticketStore;
+}
+
+/** "page:<origin>", "ext", or null when the sender may not use the store. */
+function ticketCaller(sender) {
+  if (!sender || sender.id !== chrome.runtime.id) return null;
+  let base = "";
+  try { base = chrome.runtime.getURL(""); } catch {}
+  const b = typeof TraceBugProviderBridge !== "undefined" ? TraceBugProviderBridge : null;
+  if (base && typeof sender.url === "string" && sender.url.indexOf(base) === 0) {
+    return b && b.validateExtensionPageSender(sender, chrome.runtime.id, base, TICKET_UI_PAGES) ? { ext: true } : null;
+  }
+  if (!sender.tab || sender.frameId !== 0) return null;
+  const origin = senderOrigin(sender, null);
+  if (!/^https?:\/\//.test(origin) || typeof TBTicketStore === "undefined" || !TBTicketStore.isOrigin(origin)) return null;
+  return { ext: false, origin };
+}
+
+async function handleTicketMessage(message, sender) {
+  const store = ticketStore();
+  if (!store) return { ok: false, code: "unavailable", error: "The ticket store is unavailable." };
+  const caller = ticketCaller(sender);
+  if (!caller) return { ok: false, code: "rejected", error: "Rejected." };
+  const verbs = caller.ext ? TICKET_EXT_VERBS : TICKET_PAGE_VERBS;
+  if (verbs.indexOf(message.type) === -1) return { ok: false, code: "rejected", error: "Unsupported request type." };
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  let scope = caller.ext ? null : caller.origin;
+  if (caller.ext && typeof data.origin === "string" && data.origin) {
+    if (!TBTicketStore.isOrigin(data.origin)) return { ok: false, code: "bad_origin", error: "Not allowed." };
+    scope = data.origin;
+  }
+  switch (message.type) {
+    case "tb:tickets:save": return store.save(caller.origin, data.ticket);
+    case "tb:tickets:list": return store.list(scope);
+    case "tb:tickets:get": return store.get(data.id, scope);
+    case "tb:tickets:delete": return store.remove(data.id, scope);
+    case "tb:tickets:usage": return store.usage(scope);
+    case "tb:tickets:video-put": return store.putVideo(caller.origin, data);
+    case "tb:tickets:video-get": return store.getVideo(data.id, data.i, scope);
+    case "tb:tickets:set-status": return store.setStatus(data.id, data.status, scope);
+    case "tb:tickets:set-description": return store.setDescription(data.id, data.description, scope);
+    case "tb:tickets:set-title": return store.setTitle(data.id, data.title, scope);
+    // Restore from a backup (Home only). The site comes from the backup and is
+    // checked by the store; a video piece goes to the ticket's own site.
+    case "tb:tickets:import": return store.importTicket(data.origin, data.ticket, data.extras);
+    case "tb:tickets:video-import": {
+      const r = await store.get(typeof data.id === "string" ? data.id : "", null);
+      if (!r.ok) return r;
+      return store.putVideo(r.meta.origin, data);
+    }
+  }
+  return { ok: false, code: "rejected", error: "Unsupported request type." };
+}
+
+// ── Saved tests (ADR 013) ───────────────────────────────────────────────────
+// Same callers as tickets (ticketCaller): a page saves and lists its own
+// site's tests; Home lists, reads, edits and deletes any site's. An edit from
+// Home is saved under the test's stored site, never one the message names for
+// an existing test (test-store.js refuses an id that belongs to another site).
+const TEST_PAGE_VERBS = ["tb:tests:save", "tb:tests:list"];
+const TEST_EXT_VERBS = ["tb:tests:list", "tb:tests:get", "tb:tests:save", "tb:tests:delete", "tb:tests:runs", "tb:tests:record"];
+let _testStore = null;
+
+function testStore() {
+  if (_testStore) return _testStore;
+  const s = typeof TBTestStore !== "undefined" ? TBTestStore : null;
+  if (!s) return null;
+  _testStore = s.createTestStore(s.idbBackend());
+  return _testStore;
+}
+
+async function handleTestMessage(message, sender) {
+  const store = testStore();
+  if (!store) return { ok: false, code: "unavailable", error: "The test store is unavailable." };
+  const caller = ticketCaller(sender);
+  if (!caller) return { ok: false, code: "rejected", error: "Rejected." };
+  const verbs = caller.ext ? TEST_EXT_VERBS : TEST_PAGE_VERBS;
+  if (verbs.indexOf(message.type) === -1) return { ok: false, code: "rejected", error: "Unsupported request type." };
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  let scope = caller.ext ? null : caller.origin;
+  if (caller.ext && typeof data.origin === "string" && data.origin) {
+    if (!TBTestStore.isOrigin(data.origin)) return { ok: false, code: "bad_origin", error: "Not allowed." };
+    scope = data.origin;
+  }
+  switch (message.type) {
+    case "tb:tests:list": return store.listTests(scope);
+    case "tb:tests:get": return store.getTest(data.id, scope);
+    case "tb:tests:delete": return store.removeTest(data.id, scope);
+    case "tb:tests:runs": return store.listRuns(data.id, scope);
+    case "tb:tests:record": return startTestRecording(data.url);
+    case "tb:tests:save": {
+      if (!caller.ext) {
+        // EXT-4: a page adds new tests only. Editing or replacing a saved test
+        // (even its own site's) is for Home, so a script on the site can't
+        // quietly change what a test does.
+        const pid = data.test && typeof data.test.id === "string" ? data.test.id : "";
+        if (pid && (await store.getTest(pid, null)).ok) return { ok: false, code: "conflict", error: "That test already exists." };
+        return store.saveTest(caller.origin, data.test);
+      }
+      // Home edits an existing test only, under its stored site.
+      const id = data.test && typeof data.test.id === "string" ? data.test.id : "";
+      const cur = await store.getTest(id, null);
+      // Save as test on a capture in Home: a new test, asked for by name (create), never over an existing one.
+      if (data.create === true) {
+        if (cur.ok) return { ok: false, code: "conflict", error: "That test already exists." };
+        const origin = data.test && typeof data.test.origin === "string" ? data.test.origin : "";
+        if (!TBTestStore.isOrigin(origin)) return { ok: false, code: "bad_origin", error: "Not allowed." };
+        return store.saveTest(origin, data.test, { links: true });
+      }
+      if (!cur.ok) return cur;
+      return store.saveTest(cur.test.origin, data.test, { links: true });
+    }
+  }
+  return { ok: false, code: "rejected", error: "Unsupported request type." };
+}
+
+// ── Record a test from Home (ADR 013) ───────────────────────────────────────
+// Home's "Record a test": open the start page in a new tab and start an
+// events-only capture there, as the popup's Capture Bug does. Home has no
+// activeTab grant on that tab, so it first asks for access to that one site
+// (from the click); without it, Home tells the tester to start the capture
+// from the toolbar icon instead. The tester stops the capture and chooses
+// Save as test in the ticket as usual.
+const RECORD_LOAD_MS = 30000;
+
+function waitTabComplete(tabId, ms) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { chrome.tabs.onUpdated.removeListener(onUpd); } catch {}
+      resolve(ok);
+    };
+    const onUpd = (id, info) => { if (id === tabId && info.status === "complete") finish(true); };
+    const timer = setTimeout(() => finish(false), ms);
+    chrome.tabs.onUpdated.addListener(onUpd);
+    chrome.tabs.get(tabId).then((t) => { if (t && t.status === "complete" && t.url && t.url !== "about:blank") finish(true); }).catch(() => finish(false));
+  });
+}
+
+async function startTestRecording(rawUrl) {
+  let u;
+  try { u = new URL(String(rawUrl || "")); } catch { return { ok: false, code: "bad_url", error: "Enter the full address of the page, starting with https://." }; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return { ok: false, code: "bad_url", error: "Recording works on http(s) pages only." };
+  let access = false;
+  try { access = await chrome.permissions.contains({ origins: [u.origin + "/*"] }); } catch {}
+  const tab = await chrome.tabs.create({ url: u.href, active: true });
+  if (!access) return { ok: true, started: false, tabId: tab.id };
+  const loaded = await waitTabComplete(tab.id, RECORD_LOAD_MS);
+  if (!loaded) return { ok: true, started: false, tabId: tab.id };
+  try {
+    await handleComboAction({ type: "TB_START_RECORDING", tabId: tab.id, video: false, asTest: true }, null);
+    return { ok: true, started: true, tabId: tab.id };
+  } catch (e) {
+    return { ok: true, started: false, tabId: tab.id, error: String((e && e.message) || e).slice(0, 200) };
+  }
+}
+
+// ── Replay a saved test (ADR 013) ───────────────────────────────────────────
+// Home asks; the worker opens the test's start page in a new tab, attaches the
+// debugger (required in the Chrome build; Chrome refuses it as optional), runs the
+// steps with the engine in tracebug-replay.js, keeps the run (newest 20 per
+// test) and detaches. One replay at a time. Values asked at run live only in
+// this function's memory for the run: never stored, never in a progress
+// message. Chrome's "started debugging this browser" bar shows meanwhile; its
+// Cancel detaches, which stops the run.
+const REPLAY_MAX_SHOT_CHARS = 2 * 1024 * 1024;
+let _replay = null;
+
+// The debugger API exists only in the Chrome / Edge build. Every use goes through this one accessor, behind
+// replayAvailable(): Firefox (no such API) never reaches a call.
+function debuggerApi() {
+  return typeof chrome !== "undefined" && chrome.debugger ? chrome.debugger : null;
+}
+
+function replayAvailable() {
+  const d = debuggerApi();
+  return !!d && typeof d.attach === "function" && typeof TraceBugReplay !== "undefined";
+}
+
+function replayState() {
+  if (!_replay) return null;
+  return { testId: _replay.testId, index: _replay.index, total: _replay.total, label: _replay.label, startedAt: _replay.startedAt };
+}
+
+function broadcastReplay(type, extra) {
+  try {
+    const p = chrome.runtime.sendMessage(Object.assign({ type }, extra));
+    if (p && typeof p.catch === "function") p.catch(() => {});
+  } catch {}
+}
+
+async function handleReplayMessage(message, sender) {
+  const caller = ticketCaller(sender);
+  if (!caller || !caller.ext) return { ok: false, code: "rejected", error: "Rejected." };
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  switch (message.type) {
+    case "tb:replay:status": return { ok: true, available: replayAvailable(), running: replayState() };
+    case "tb:replay:stop":
+      if (_replay && (!data.id || data.id === _replay.testId)) { _replay.stop = true; if (!_replay.why) _replay.why = "user"; }
+      return { ok: true };
+    case "tb:replay:start": return startReplay(data, sender);
+  }
+  return { ok: false, code: "rejected", error: "Unsupported request type." };
+}
+
+// One Replay tab at a time. A failed run leaves its tab open (it shows where the run stopped);
+// the next run reuses it instead of opening another. A passed run closes its tab.
+// Kept in chrome.storage.session too, so a worker restart doesn't lose it.
+let _replayTabId = null;
+const REPLAY_TAB_KEY = "tb_replay_tab";
+async function rememberReplayTab(id) {
+  _replayTabId = id;
+  try { await chrome.storage.session.set({ [REPLAY_TAB_KEY]: id }); } catch {}
+}
+// A worker that restarted mid-run has no run, but Chrome may still have TraceBug attached to the Replay tab.
+async function releaseOrphanReplayTab() {
+  if (_replay || !debuggerApi()) return;
+  let id = null;
+  try { id = (await chrome.storage.session.get(REPLAY_TAB_KEY))[REPLAY_TAB_KEY]; } catch {}
+  if (typeof id !== "number") return;
+  try { await debuggerApi().detach({ tabId: id }); } catch { /* not attached: nothing to do */ }
+}
+setTimeout(() => { releaseOrphanReplayTab(); }, 0);
+
+async function reusableReplayTab() {
+  let id = _replayTabId;
+  if (id == null) { try { id = (await chrome.storage.session.get(REPLAY_TAB_KEY))[REPLAY_TAB_KEY]; } catch {} }
+  if (typeof id !== "number") return null;
+  try {
+    const t = await chrome.tabs.get(id);
+    return t && !t.discarded ? t : null;
+  } catch { return null; }
+}
+
+async function startReplay(data, sender) {
+  if (!replayAvailable()) return { ok: false, code: "no_permission", error: "Replay isn't available in this browser." };
+  if (_replay) return { ok: false, code: "busy", error: "A replay is already running." };
+  const store = testStore();
+  if (!store) return { ok: false, code: "unavailable", error: "The test store is unavailable." };
+  const got = await store.getTest(typeof data.id === "string" ? data.id : "", null);
+  if (!got.ok) return got;
+  const test = got.test;
+  if (!/^https?:\/\//.test(test.startUrl)) return { ok: false, code: "bad_test", error: "Replay opens http(s) pages only." };
+  // Only the asked-at-run steps take a value, and only a string.
+  const values = {};
+  const given = data.values && typeof data.values === "object" ? data.values : {};
+  test.steps.forEach((s, i) => {
+    if (s.askAtRun && typeof given[i] === "string") values[i] = given[i].slice(0, 2000);
+  });
+  const missing = test.steps.findIndex((s, i) => s.askAtRun && values[i] === undefined);
+  if (missing !== -1) return { ok: false, code: "missing_value", error: `Step ${missing + 1} needs a value.` };
+
+  // Claim the slot before the first await that could interleave a second start.
+  _replay = { testId: test.id, index: -1, total: test.steps.length, label: "Opening the start page", startedAt: Date.now(), stop: false, tabId: null };
+  let tab;
+  try {
+    const old = await reusableReplayTab();
+    if (old) {
+      tab = await chrome.tabs.update(old.id, { url: "about:blank", active: true });
+      try { await chrome.windows.update(old.windowId, { focused: true }); } catch {}
+    } else {
+      tab = await chrome.tabs.create({ url: "about:blank", active: true });
+    }
+    _replay.tabId = tab.id;
+    await rememberReplayTab(tab.id);
+    await debuggerApi().attach({ tabId: tab.id }, "1.3");
+  } catch (e) {
+    _replay = null;
+    if (tab && tab.id) { try { await chrome.tabs.remove(tab.id); } catch {} }
+    return { ok: false, code: "attach_failed", error: "Replay couldn't control the new tab. Close DevTools on it if it is open, then try again." };
+  }
+  const homeTabId = sender && sender.tab ? sender.tab.id : null;
+  runReplay(test, tab.id, values, homeTabId);
+  return { ok: true, running: replayState() };
+}
+
+function replayStopMessage(why) {
+  switch (why) {
+    case "user": return "You pressed Stop.";
+    case "cancel": return "Chrome's debugging bar was cancelled (Cancel on “TraceBug started debugging this browser”).";
+    case "closed": return "The replay tab was closed.";
+    case "extension-frame": return "Another extension kept putting its own frame into the page, and Chrome won't let TraceBug control a tab that shows another extension's frame. Turn that extension off for this site (or replay in a profile without it), then press Replay again.";
+    case "taken": return "Another tool (DevTools or an extension) took over the replay tab's debugger.";
+  }
+  return "Stopped before the end.";
+}
+
+// Chrome takes the debugger away when a tab shows another extension's frame (Jam, ad blockers and password
+// managers inject them): onDetach "target_closed", and attaching again fails with "Cannot access a
+// chrome-extension:// URL of different extension" until the frame is gone. The engine's page guard removes
+// such frames, so the worker re-attaches, sets the session up again and carries on; a command that failed in
+// the gap is retried once.
+const REPLAY_REATTACH_MAX = 6;
+const REPLAY_REATTACH_TRIES = 8;
+
+async function runReplay(test, tabId, values, homeTabId) {
+  const target = { tabId };
+  const listeners = new Set();
+  const ownOrigin = chrome.runtime.getURL("").replace(/\/$/, "");
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  let detached = false;
+  let reattaching = null;
+  let reattaches = 0;
+  let lastAttachError = "";
+  const dbg = debuggerApi();
+  const emit = (method, params) => listeners.forEach((l) => { try { l(method, params); } catch {} });
+  const onEvent = (src, method, params) => {
+    if (src.tabId !== tabId) return;
+    emit(method, params);
+  };
+  const giveUp = (why) => {
+    detached = true;
+    if (_replay) { _replay.stop = true; if (!_replay.why) _replay.why = why; }
+  };
+  const setUp = async () => {
+    for (const m of ["Page.enable", "Runtime.enable", "Network.enable"]) await dbg.sendCommand(target, m, {});
+    const guard = TraceBugReplay.otherExtensionFrameGuard(ownOrigin);
+    await dbg.sendCommand(target, "Page.addScriptToEvaluateOnNewDocument", { source: guard });
+    await dbg.sendCommand(target, "Runtime.evaluate", { expression: guard });
+    // The load may have finished while detached: tell the engine so it doesn't wait for an event it missed.
+    const rs = await dbg.sendCommand(target, "Runtime.evaluate", { expression: "document.readyState", returnByValue: true });
+    if (rs && rs.result && rs.result.value === "complete") emit("Page.loadEventFired", {});
+  };
+  const reattach = async () => {
+    for (let i = 0; i < REPLAY_REATTACH_TRIES; i++) {
+      if (!_replay || _replay.stop) return false;
+      try { await chrome.tabs.get(tabId); } catch { giveUp("closed"); return false; }
+      try { await dbg.attach(target, "1.3"); await setUp(); return true; } catch (e) {
+        lastAttachError = String((e && e.message) || e);
+        await pause(250);
+      }
+    }
+    giveUp(/chrome-extension:\/\//.test(lastAttachError) ? "extension-frame" : "taken");
+    return false;
+  };
+  const onDetach = (src, reason) => {
+    if (src.tabId !== tabId) return;
+    if (reason === "canceled_by_user") { giveUp("cancel"); return; }
+    if (reattaching) return;
+    if (++reattaches > REPLAY_REATTACH_MAX) { giveUp("extension-frame"); return; }
+    reattaching = reattach().finally(() => { reattaching = null; });
+  };
+  dbg.onEvent.addListener(onEvent);
+  dbg.onDetach.addListener(onDetach);
+  const cdp = {
+    send: async (method, params) => {
+      for (let k = 0; ; k++) {
+        if (reattaching && !(await reattaching)) throw new Error("The debugger was detached.");
+        try { return await dbg.sendCommand(target, method, params || {}); } catch (e) {
+          const msg = String((e && e.message) || e);
+          // Attached, but Chrome refuses the tab while another extension's frame is in it.
+          if (/chrome-extension:\/\//.test(msg)) {
+            lastAttachError = msg;
+            if (k < 3) { await pause(300); continue; }
+            giveUp("extension-frame");
+            throw e;
+          }
+          await pause(80);
+          if (!detached && (reattaching || (k < 2 && reattaches))) continue;
+          throw e;
+        }
+      }
+    },
+    onEvent: (cb) => { listeners.add(cb); return () => listeners.delete(cb); },
+  };
+  let result;
+  try {
+    result = await TraceBugReplay.runTest(test, cdp, {
+      values,
+      ownOrigin,
+      shouldStop: () => !_replay || _replay.stop,
+      onProgress: (p) => {
+        if (!_replay) return;
+        _replay.index = p.index; _replay.total = p.total; _replay.label = p.label;
+        broadcastReplay("tb:replay:progress", { running: replayState() });
+      },
+    });
+    // A re-attach still in progress decides whether an error was really the debugger going away.
+    if (reattaching) await reattaching;
+    if (detached && result.result === "error") result = Object.assign({}, result, { result: "stopped" });
+    if (result.result === "stopped") result.message = replayStopMessage(_replay && _replay.why);
+    if (result.result === "failed" && !detached) {
+      // The page's masked regions (tb-mask / tb-block) are painted as solid
+      // boxes first (src/mask-regions.ts); if that fails, the run keeps no
+      // screenshot rather than one that shows them.
+      let mask = null;
+      try {
+        const r = await cdp.send("Runtime.evaluate", { expression: TraceBugReplay.captureMaskOnExpression(), returnByValue: true });
+        mask = r && r.result ? r.result.value : null;
+      } catch {}
+      try {
+        if (mask && mask.applied) {
+          let shot = await cdp.send("Page.captureScreenshot", { format: "webp", quality: 60 });
+          let url = shot && shot.data ? "data:image/webp;base64," + shot.data : "";
+          if (url.length > REPLAY_MAX_SHOT_CHARS) {
+            shot = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 35 });
+            url = shot && shot.data ? "data:image/jpeg;base64," + shot.data : "";
+          }
+          if (url && url.length <= REPLAY_MAX_SHOT_CHARS) result.screenshot = url;
+        }
+      } catch {}
+      try { await cdp.send("Runtime.evaluate", { expression: TraceBugReplay.CAPTURE_MASK_OFF_EXPRESSION }); } catch {}
+    }
+  } catch (e) {
+    result = { result: "error", startedAt: _replay ? _replay.startedAt : Date.now(), durationMs: 0, message: String((e && e.message) || e).slice(0, 300), consoleErrors: [], failedRequests: [] };
+  } finally {
+    dbg.onEvent.removeListener(onEvent);
+    dbg.onDetach.removeListener(onDetach);
+    // Always let go, whatever ended the run. giveUp() marks a run "detached" when it stops trying, which is not
+    // the same as Chrome having detached: skipping this left TraceBug attached, and Chrome's "started debugging
+    // this browser" bar on every tab, until the browser restarted. A re-attach still in flight lands first.
+    if (reattaching) { try { await reattaching; } catch {} }
+    try { await dbg.detach(target); } catch { /* already detached */ }
+  }
+  let saved = null;
+  try {
+    const store = testStore();
+    const r = store ? await store.addRun(test.id, result, null) : null;
+    saved = r && r.ok ? r.run : null;
+  } catch {}
+  _replay = null;
+  broadcastReplay("tb:replay:done", { testId: test.id, run: saved ? { id: saved.id, result: saved.result, failedStep: saved.failedStep } : { result: result.result } });
+  if (homeTabId != null) { try { await chrome.tabs.update(homeTabId, { active: true }); } catch {} }
+  // A pass needs nothing more from its tab; anything else keeps it for a look, and the next run reuses it.
+  if (result && result.result === "passed") {
+    await rememberReplayTab(null);
+    try { await chrome.tabs.remove(tabId); } catch {}
+  }
+}
+
+// ── Site Audits log (ADR 011, Phase 5) ─────────────────────────────────────
+// A summary of each audit run in this browser, for Home. A page may only ADD
+// a summary, tagged with its own origin (from the sender, never the message);
+// only extension pages (TICKET_UI_PAGES) list or delete. Every field is
+// rebuilt here: numbers clamped, strings capped, unknown keys dropped. No
+// finding text or page content is ever kept (src/audit/summary.ts).
+const AUDIT_LOG_KEY = "tb_audit_log_v1";
+const AUDIT_LOG_MAX = 50;
+const AUDIT_SCANS = ["full", "auto-review", "accessibility", "performance-seo"];
+const AUDIT_CATS = ["accessibility", "ui", "mobile", "performance", "seo", "runtime"];
+const AUDIT_SEVS = ["critical", "serious", "moderate", "minor"];
+let _auditLogChain = Promise.resolve();
+
+function cleanAuditSummary(raw, origin) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const int = (v, max) => (typeof v === "number" && isFinite(v) ? Math.max(0, Math.min(max, Math.round(v))) : 0);
+  const id = typeof raw.id === "string" ? raw.id.slice(0, 80) : "";
+  if (!id) return null;
+  let url = "";
+  try {
+    const u = new URL(String(raw.url || ""));
+    // The run's own page only: same site as the sender.
+    if (u.origin !== origin) return null;
+    url = u.href.slice(0, 500);
+  } catch { return null; }
+  const categories = {};
+  const cats = raw.categories && typeof raw.categories === "object" ? raw.categories : {};
+  for (const c of AUDIT_CATS) if (typeof cats[c] === "number" && isFinite(cats[c])) categories[c] = int(cats[c], 100);
+  const counts = {};
+  const cnt = raw.counts && typeof raw.counts === "object" ? raw.counts : {};
+  for (const s of AUDIT_SEVS) counts[s] = int(cnt[s], 100000);
+  return {
+    id,
+    origin,
+    url,
+    scan: AUDIT_SCANS.indexOf(raw.scan) !== -1 ? raw.scan : "full",
+    scannedAt: int(raw.scannedAt, 8.64e15) || Date.now(),
+    overall: typeof raw.overall === "number" && isFinite(raw.overall) ? int(raw.overall, 100) : null,
+    categories,
+    counts,
+    truncated: int(raw.truncated, 100000),
+  };
+}
+
+async function readAuditLog() {
+  const got = await localGet([AUDIT_LOG_KEY], {});
+  const list = got[AUDIT_LOG_KEY];
+  return Array.isArray(list) ? list : [];
+}
+
+/** Serialized: two audits finishing together must not drop one another. */
+function updateAuditLog(fn) {
+  const next = _auditLogChain.then(async () => {
+    const list = await readAuditLog();
+    const out = fn(list);
+    await localSet({ [AUDIT_LOG_KEY]: out.list });
+    return out.result;
+  });
+  _auditLogChain = next.catch(() => undefined);
+  return next;
+}
+
+async function handleAuditLogMessage(message, sender) {
+  const caller = ticketCaller(sender);
+  if (!caller) return { ok: false, code: "rejected", error: "Rejected." };
+  const data = message.data && typeof message.data === "object" ? message.data : {};
+  if (message.type === "tb:audits:record") {
+    if (caller.ext) return { ok: false, code: "rejected", error: "Rejected." };
+    const s = cleanAuditSummary(data.summary, caller.origin);
+    if (!s) return { ok: false, code: "bad_summary", error: "Not an audit summary." };
+    return updateAuditLog((list) => {
+      const rest = list.filter((x) => x && x.id !== s.id);
+      rest.push(s);
+      rest.sort((a, b) => (b.scannedAt || 0) - (a.scannedAt || 0));
+      return { list: rest.slice(0, AUDIT_LOG_MAX), result: { ok: true } };
+    });
+  }
+  if (!caller.ext) return { ok: false, code: "rejected", error: "Rejected." };
+  if (message.type === "tb:audits:list") {
+    const list = await readAuditLog();
+    return { ok: true, audits: list.slice().sort((a, b) => (b.scannedAt || 0) - (a.scannedAt || 0)) };
+  }
+  if (message.type === "tb:audits:delete") {
+    const id = typeof data.id === "string" ? data.id : "";
+    return updateAuditLog((list) => ({ list: list.filter((x) => x && x.id !== id), result: { ok: true } }));
+  }
+  return { ok: false, code: "rejected", error: "Unsupported request type." };
+}
+
 async function handleTrackerUi(message, sender) {
   const b = bridgeLib();
   const api = providerApi();
@@ -3247,7 +4252,7 @@ async function handleTrackerUi(message, sender) {
     };
   }
   if (message.type === "tb:tracker:set-primary") {
-    if (["github", "linear", "slack"].indexOf(message.tracker) === -1) return { error: "Unknown tracker." };
+    if (["github", "linear", "jira", "slack"].indexOf(message.tracker) === -1) return { error: "Unknown tracker." };
     await localSet({ [TRACKER_DEFAULT_KEY]: message.tracker });
     return { ok: true };
   }
@@ -3255,10 +4260,11 @@ async function handleTrackerUi(message, sender) {
   const adapter = api.trackerAdapter(message.tracker);
   if (!adapter) return { error: "Unknown tracker." };
   const integrations = (await localGet([INT_KEY], {}))[INT_KEY] || {};
+  const hosts = trackerHostsFor(api, adapter, integrations);
   try {
     switch (message.type) {
       case "tb:tracker:containers": {
-        if (!(await hasAllHosts(adapter.apiHosts))) return { needsAccess: adapter.apiHosts };
+        if (!(await hasAllHosts(hosts))) return { needsAccess: hosts };
         const items = await api.withTrackerAuth(authContext(adapter, integrations), (auth) => adapter.listContainers(auth));
         // Repositories now: any "waiting for approval" note is over.
         if (adapter.id === "github" && items.length) await localRemove([INSTALL_PENDING_KEY]);
@@ -3272,7 +4278,7 @@ async function handleTrackerUi(message, sender) {
       case "tb:tracker:fields": {
         const container = typeof message.container === "string" ? message.container.trim().slice(0, 300) : "";
         if (!container) return { fields: [] };
-        if (!(await hasAllHosts(adapter.apiHosts))) return { needsAccess: adapter.apiHosts };
+        if (!(await hasAllHosts(hosts))) return { needsAccess: hosts };
         const fields = await api.withTrackerAuth(authContext(adapter, integrations), (auth) => adapter.listFields(auth, container));
         return { fields };
       }
@@ -3296,7 +4302,7 @@ async function handleTrackerUi(message, sender) {
       case "tb:tracker:check-container": {
         const container = typeof message.container === "string" ? message.container.trim().slice(0, 300) : "";
         if (!container) return { ok: false };
-        if (!(await hasAllHosts(adapter.apiHosts))) return { needsAccess: adapter.apiHosts };
+        if (!(await hasAllHosts(hosts))) return { needsAccess: hosts };
         const ok = await api.withTrackerAuth(authContext(adapter, integrations), (auth) => api.containerAccessible(adapter.id, auth, container));
         return { ok: !!ok };
       }
@@ -3337,8 +4343,13 @@ function ssoOf(api, err) {
 
 async function callLLMFromWorker(api, req) {
   const got = await localGet([AI_CFG_KEY], {});
-  const cfg = got[AI_CFG_KEY];
+  let cfg = got[AI_CFG_KEY];
   if (!cfg || !cfg.provider) throw new Error("No AI provider configured — open TraceBug settings.");
+  // Settings only ever offer a base URL for Ollama. One on a cloud provider
+  // came from somewhere else (the old page-localStorage migration, which a
+  // page could pre-seed) and would send the prompt and API key to that host
+  // while the permission check below passes for the real provider.
+  if (cfg.provider !== "ollama" && cfg.baseUrl) cfg = { ...cfg, baseUrl: undefined };
 
   // A user-edited Ollama baseUrl can point anywhere. Phase 1 made <all_urls>
   // an optional host permission, so a custom host is no longer a refusal: the
@@ -3370,7 +4381,29 @@ async function callLLMFromWorker(api, req) {
   if (pattern && !(await hasHostAccess(pattern))) {
     throw new Error(noAccessMessage(hostLabel));
   }
-  return api.callLLM(cfg, req.payload.prompt);
+  return api.callLLM(cfg, req.payload.prompt, undefined,
+    req.payload.task === "write" ? api.WRITER_SYSTEM_PROMPT : api.SYSTEM_PROMPT);
+}
+
+/**
+ * Chrome's built-in model (Prompt API, extensions: Chrome 138+), in this
+ * worker. Feature-detected: Firefox and Chrome without the model answer
+ * { unavailable } and the ticket falls back to the user's key or Copy for
+ * agent. A model that still needs downloading isn't started from here (that
+ * takes a click in a TraceBug page); the answer says so.
+ */
+async function runLocalAi(prompt) {
+  const LM = typeof self !== "undefined" ? self.LanguageModel : undefined;
+  if (!LM || typeof LM.availability !== "function") return { unavailable: "none" };
+  let state = "unavailable";
+  try { state = await LM.availability(); } catch {}
+  if (state !== "available") return { unavailable: state };
+  const session = await LM.create();
+  try {
+    return { text: String(await session.prompt(String(prompt || "").slice(0, 20000))) };
+  } finally {
+    try { session.destroy(); } catch {}
+  }
 }
 
 // ── Expiry, window-close, tab-close ────────────────────────────────────────

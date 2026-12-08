@@ -6,10 +6,12 @@ description: Verify TraceBug changes. Use whenever tests, typecheck, lint, build
 Always go through `node scripts/check.mjs`. Never run the npm gates one at a time, and never paste
 their full output — a passing `ext:lint` alone is 751 lines that have been byte-identical for phases.
 
-- Code only: `node scripts/check.mjs`  (typecheck, lint, test, build)
-- Extension files touched: `node scripts/check.mjs --full`  (adds build:ext, ext:lint, check:versions and
-  the wired-in e2e suites: quality, audit, audit-ext, audit-gate, email-ask, annotate, trim, video-cut,
-  ticket-view, shot-editor). Takes ~7 min — run it in the background and filter:
+- **During development (owner, 2026-12-02): run only the gates the change touches**, named on one line:
+  `node scripts/check.mjs typecheck lint test build build:ext e2e:jira e2e:tracker`. Always the four fast
+  ones (`node scripts/check.mjs` = typecheck, lint, test, build); add `build:ext`, `ext:lint` and only the
+  e2e suites whose area changed (e.g. tracker code → `e2e:tracker e2e:hub e2e:firefox-token`; Home → `e2e:home`).
+- **`--full` only for a release** (or when the owner asks): `node scripts/check.mjs --full` adds every wired-in
+  e2e suite and takes a long time — run it in the background and filter:
   `node scripts/check.mjs --full 2>&1 | grep -E "^(PASS|FAIL)|gate"`.
 - Ending a change? The `finish` skill does build → gates → docs → report in one pass.
 - **Firefox is NOT a gate.** `npm run ext:firefox` is `web-ext run`: it opens Firefox and stays

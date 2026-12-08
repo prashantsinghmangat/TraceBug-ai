@@ -382,6 +382,23 @@ function pageStyleNonce(): string | null {
  * but carry the host page's own CSP nonce when it uses one. Safe everywhere
  * else: a page with no nonce-based `style-src` ignores the extra attribute.
  */
+/** Keeps TraceBug's outline icons outlined on pages that style every SVG. Mirrored in
+ *  tracebug-extension/tracebug-injected-styles.css (tests/svg-guard.test.ts keeps them equal). */
+export const SVG_GUARD_CSS = `
+/* TraceBug's icons are outline SVGs drawn with fill="none". A page rule such as
+   "svg path { fill: currentColor }" beats an SVG attribute and turns every outline
+   into a solid blob (seen on app.netlify.com). Put the attributes back. */
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="none"],
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="none"] :is(path, circle, rect, line, polyline, polygon, ellipse):not([fill]),
+:is([id^="tracebug-"], [data-tracebug]) svg [fill="none"] { fill: none !important; }
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="currentColor"],
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="currentColor"] :is(path, circle, rect, line, polyline, polygon, ellipse):not([fill]),
+:is([id^="tracebug-"], [data-tracebug]) svg [fill="currentColor"] { fill: currentColor !important; }
+:is([id^="tracebug-"], [data-tracebug]) svg[stroke="currentColor"],
+:is([id^="tracebug-"], [data-tracebug]) svg[stroke="currentColor"] :is(path, circle, rect, line, polyline, polygon, ellipse):not([stroke]),
+:is([id^="tracebug-"], [data-tracebug]) svg [stroke="currentColor"] { stroke: currentColor !important; }
+`;
+
 export function createStyleTag(id?: string): HTMLStyleElement {
   const style = document.createElement("style");
   if (id) style.id = id;

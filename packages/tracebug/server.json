@@ -1,18 +1,18 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.prashantsinghmangat/tracebug",
-  "description": "Local MCP server: AI agents read TraceBug bug reports and Site Audits from disk.",
+  "description": "Local MCP server: AI agents read TraceBug bug reports (console, network, repro steps) and audits.",
   "repository": {
     "url": "https://github.com/prashantsinghmangat/tracebug-ai",
     "source": "github"
   },
   "websiteUrl": "https://tracebug.dev",
-  "version": "1.14.0",
+  "version": "2.0.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "tracebug",
-      "version": "1.14.0",
+      "version": "2.0.0",
       "transport": {
         "type": "stdio"
       },

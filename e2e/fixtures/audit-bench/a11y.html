@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmark: accessibility</title>
+<meta name="description" content="A fixture page for TraceBug's audit benchmark with planted accessibility problems and clean look-alikes.">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; color: #111; background: #fff; }
+  .low { color: #c8c8c8; background: #fff; }
+  .ok-contrast { color: #222; background: #fff; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+</style></head><body>
+<main>
+<h1>Accessibility benchmark</h1>
+<!-- Planted problems -->
+<img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'/%3E" width="40" height="40" id="bad-img">
+<button id="bad-btn"><svg width="16" height="16" aria-hidden="true"><rect width="16" height="16"/></svg></button>
+<input id="bad-input" type="text">
+<p class="low" id="bad-contrast">Delivery in three to five working days</p>
+<a href="/somewhere" id="bad-link"><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="8"/></svg></a>
+<!-- Clean look-alikes (traps: none of these may be flagged) -->
+<img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'/%3E" alt="" width="40" height="40" id="ok-decorative">
+<img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'/%3E" alt="Company logo" width="40" height="40" id="ok-img">
+<button id="ok-btn" aria-label="Close"><svg width="16" height="16" aria-hidden="true"><rect width="16" height="16"/></svg></button>
+<label for="ok-input-hidden-label" class="sr-only">Search</label><input id="ok-input-hidden-label" type="search">
+<label>Email <input id="ok-input" type="email"></label>
+<p class="ok-contrast" id="ok-contrast">High contrast text that reads fine</p>
+<a href="/docs" id="ok-link">Read the docs</a>
+</main>
+</body></html>

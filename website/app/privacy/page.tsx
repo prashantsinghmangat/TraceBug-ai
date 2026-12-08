@@ -5,9 +5,9 @@ import { social } from "@/lib/social";
 export const metadata = {
   title: "Privacy Policy — TraceBug",
   description:
-    "TraceBug privacy policy. Your bug reports never go to TraceBug. You choose what's sent to GitHub, Linear, Slack or your AI provider.",
+    "TraceBug privacy policy. Your bug reports never go to TraceBug. You choose what's sent to GitHub, Linear, Jira, Slack or your AI provider.",
   alternates: { canonical: "/privacy" },
-  ...social("TraceBug privacy policy", "Your bug reports never go to TraceBug. You choose what is sent to GitHub, Linear, Slack or your AI provider.", { url: "https://tracebug.dev/privacy" }),
+  ...social("TraceBug privacy policy", "Your bug reports never go to TraceBug. You choose what is sent to GitHub, Linear, Jira, Slack or your AI provider.", { url: "https://tracebug.dev/privacy" }),
 };
 
 export default function PrivacyPage() {
@@ -18,7 +18,7 @@ export default function PrivacyPage() {
 
         <h1 className="mb-2 text-h2 font-medium text-text-primary">Privacy Policy</h1>
         <p className="text-text-muted mb-10">
-          Last updated: November 17, 2026
+          Last updated: December 4, 2026
         </p>
 
         <div className="space-y-8 text-text-muted leading-relaxed">
@@ -36,7 +36,7 @@ export default function PrivacyPage() {
               . There is no TraceBug server that receives your reports. A
               capture&apos;s content stays on your device until you choose to
               send it somewhere, and the only destinations are services you
-              configure yourself: GitHub, Linear, Slack, or an AI provider.
+              configure yourself: GitHub, Linear, Jira, Slack, or an AI provider.
             </p>
           </section>
 
@@ -92,8 +92,11 @@ export default function PrivacyPage() {
               <li>
                 <strong className="text-text-primary">Voice transcripts</strong>{" "}
                 — speech-to-text transcriptions when the user explicitly uses
-                the Voice Note feature, processed by the browser&apos;s built-in
-                Web Speech API
+                the Voice Note feature. The browser does the speech recognition
+                (the Web Speech API): in Chrome your voice is sent to Google&apos;s
+                speech service and in Edge to Microsoft&apos;s, under their
+                privacy policies. TraceBug never receives the audio and keeps
+                only the text
               </li>
             </ul>
           </section>
@@ -104,12 +107,37 @@ export default function PrivacyPage() {
             </h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>
-                A capture&apos;s events and the bug tickets you save are stored
-                in the{" "}
-                <strong className="text-text-primary">localStorage</strong> of
-                the website you captured. That storage belongs to the website,
-                so the website&apos;s own scripts can read it. Saved tickets stay
-                until you delete them.
+                <strong className="text-text-primary">Browser extension (2.0 and later):</strong>{" "}
+                the bug tickets you save, with their screen recordings, are
+                stored in the extension&apos;s own storage (IndexedDB), which
+                websites cannot read; a website can
+                reach only the tickets saved on that same website, and only the
+                extension&apos;s own pages (such as Home) list them all. Tickets
+                saved by earlier versions are moved there the next time you open
+                that website. While a capture is running, its events are kept in
+                the{" "}
+                <strong className="text-text-primary">localStorage</strong> of the
+                website you are capturing, which that website&apos;s own scripts
+                can read. Saved tickets stay until you delete them.
+              </li>
+              <li>
+                <strong className="text-text-primary">Saved tests (extension 2.0 and later):</strong>{" "}
+                a capture you save as a test (its steps and checks) and the results
+                of each Replay run (the failed step, the errors seen and a
+                screenshot; the newest 20 per test) are stored in the
+                extension&apos;s own storage, which websites cannot read. Values
+                TraceBug masked at capture, such as passwords, are never stored:
+                Replay asks you for them before a run and forgets them when you
+                close the Home tab, or, if you tick Remember, when you close
+                the browser (they are kept in its session storage, not on disk). Nothing is sent anywhere unless you choose
+                Send to AI or export the run to a file.
+              </li>
+              <li>
+                <strong className="text-text-primary">npm SDK, and extension versions before 2.0:</strong>{" "}
+                a capture&apos;s events and the tickets you save are stored in
+                the localStorage of the website you captured. That storage
+                belongs to the website, so the website&apos;s own scripts can
+                read it.
               </li>
               <li>
                 Screen recordings, your settings and the recording options are
@@ -118,11 +146,22 @@ export default function PrivacyPage() {
                 websites cannot read. So are three counters (audits run, tickets
                 saved, reports exported) that decide when the popup offers its
                 optional email signup; they never leave your machine unless you
-                tick the box to send them with your email.
+                tick the box to send them with your email. The extension also
+                keeps a short summary of each Site Audit you run (the site and
+                page address, scores and how many problems were found; no page
+                content) so its Home page can list them, and which
+                getting-started steps you have done. Neither ever leaves your
+                device. Home&apos;s Back up writes your tickets (with their screen
+                recordings, if you tick that box) and your saved tests to a file on
+                your own computer; it never includes your tracker tokens, AI keys or
+                settings, and TraceBug sends the file nowhere.
               </li>
               <li>
-                Voice-note transcripts are produced by your browser&apos;s
-                built-in speech recognition; TraceBug keeps only the text.
+                Voice-note transcripts come from your browser&apos;s speech
+                recognition, which in Chrome and Edge sends the audio to Google&apos;s
+                or Microsoft&apos;s speech service while you speak. TraceBug keeps
+                only the text, and never receives the audio. Don&apos;t use Voice
+                Note if that isn&apos;t acceptable for what you would say.
               </li>
               <li>
                 <strong className="text-text-primary">
@@ -132,7 +171,7 @@ export default function PrivacyPage() {
                 when&rdquo; below.
               </li>
               <li>
-                API tokens and keys you enter (GitHub, Linear, Slack, OpenAI,
+                API tokens and keys you enter (GitHub, Linear, Jira, Slack, OpenAI,
                 Anthropic, Ollama) are stored in{" "}
                 <code className="text-accent">chrome.storage.local</code> on
                 your own device, and are sent only to the service they belong
@@ -163,6 +202,7 @@ export default function PrivacyPage() {
             </p>
             <ul className="list-disc pl-6 space-y-1">
               <li>Password fields — values replaced with <code className="text-accent">[REDACTED]</code></li>
+              <li>Email and phone fields — what you type is replaced with <code className="text-accent">[REDACTED]</code>; a replayed test asks for the value when it runs</li>
               <li>Credit card numbers — detected and redacted</li>
               <li>Social Security Numbers — detected and redacted</li>
               <li>API tokens and authorization headers — detected and redacted</li>
@@ -200,12 +240,35 @@ export default function PrivacyPage() {
                 <strong className="text-text-primary">
                   A report you send to an issue tracker or an AI provider
                 </strong>{" "}
-                — when you click Send for GitHub, Linear, Slack, or ask for AI
+                — when you click Send for GitHub, Linear, Jira, Slack, or ask for AI
                 analysis, the report content is sent directly from your browser
-                to that service, using the token you supplied. In the extension
+                to that service, using the token you supplied. For Jira that is
+                your own Jira site (the address you enter), and nowhere else. In the extension
                 you see the full report and the destination in a confirmation
                 window first, and nothing is sent until you approve it. Those
                 services then handle that data under their own privacy policies.
+              </li>
+              <li>
+                <strong className="text-text-primary">&ldquo;Write it for me&rdquo;</strong>{" "}
+                — fills the ticket&apos;s title and steps with Chrome&apos;s on-device
+                AI where your browser has it: the text stays on your computer.
+                Without it, and only if you saved your own AI key, it goes to that
+                AI provider like AI analysis does, after you confirm.
+              </li>
+              <li>
+                <strong className="text-text-primary">Share link</strong>{" "}
+                — when you click it in TraceBug Home and confirm, the report&apos;s
+                .html replay is saved as a secret Gist in your own GitHub account,
+                using your GitHub token. Anyone you give the link to can open it.
+                You can delete it on GitHub at any time.
+              </li>
+              <li>
+                <strong className="text-text-primary">Report a problem</strong>{" "}
+                — opens a GitHub issue or an email in your own mail app, filled in
+                with what you typed and, if you leave it ticked, TraceBug&apos;s
+                diagnostics (its version, your browser, its permissions and recent
+                TraceBug errors; no web addresses or page content). You see it
+                first and send it yourself.
               </li>
               <li>
                 <strong className="text-text-primary">
@@ -297,7 +360,7 @@ export default function PrivacyPage() {
                 the extension only tells itself that you are signed in. A separate, unticked box
                 adds you to the email list above; signing in alone does not. You can delete the
                 account from the extension (the account icon in the popup → Delete account, or
-                Options → Site Audit account), or by writing to us (see Contact). Deleting it
+                Home → Account), or by writing to us (see Contact). Deleting it
                 also removes your address from the email list. In Firefox, the browser asks for
                 your OK before your email address is first sent to us.
               </li>
@@ -382,14 +445,25 @@ export default function PrivacyPage() {
                 your device. Chrome only.
               </div>
               <div>
+                <strong className="text-text-primary">debugger</strong>{" "}
+                — To replay a saved test. Chrome doesn&apos;t let extensions ask
+                for it later, so it is part of the install. TraceBug uses it only
+                when you press Replay on a saved test: Replay opens the test&apos;s start page in its own tab,
+                controls only that tab to do the saved steps, and lets go when
+                the run ends or you press Stop. Chrome shows its debugging bar
+                on every tab while it runs (Chrome&apos;s own notice; TraceBug controls only the Replay tab), and it goes away when the run ends. Results stay on your device. Chrome and Edge only.
+              </div>
+              <div>
                 <strong className="text-text-primary">
                   Optional host permissions
                 </strong>{" "}
                 — <strong className="text-text-primary">Not requested at
                 install.</strong> TraceBug captures the tab you are on from your
                 own click. It asks for access to one specific address only when
-                you save a GitHub, Linear, Slack, OpenAI, Anthropic or Ollama
-                integration. Older versions could also ask for access to all
+                you save a GitHub, Linear, Jira, Slack, OpenAI, Anthropic or Ollama
+                integration (for Jira, your own Jira site&apos;s address), or
+                when you press Record a test in Home, for the one site you
+                typed. Older versions could also ask for access to all
                 sites; if you granted that, you can remove it in TraceBug
                 settings.
               </div>

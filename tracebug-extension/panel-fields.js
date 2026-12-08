@@ -22,9 +22,17 @@
     (specs || []).forEach((spec) => {
       const have = ids(spec);
       const preset = remembered ? remembered[spec.key] : undefined;
+      if (spec.kind === "text") {
+        // Typed (Jira labels): what was used last time here, else empty.
+        const v = Array.isArray(preset) ? preset.join(" ") : preset;
+        picks[spec.key] = typeof v === "string" ? v.slice(0, 300) : "";
+        return;
+      }
       if (spec.kind === "single") {
         const v = Array.isArray(preset) ? preset[0] : preset;
-        picks[spec.key] = v != null && have.indexOf(String(v)) !== -1 ? String(v) : "";
+        picks[spec.key] = v != null && have.indexOf(String(v)) !== -1 ? String(v)
+          // Required (Jira's issue type): never empty — the first ("Bug" when there is one).
+          : spec.required && have.length ? have[0] : "";
         return;
       }
       if (preset === undefined) {
@@ -57,6 +65,10 @@
     (specs || []).forEach((spec) => {
       const v = picks ? picks[spec.key] : undefined;
       const have = ids(spec);
+      if (spec.kind === "text") {
+        if (typeof v === "string" && v.trim()) fields[spec.key] = v.trim().slice(0, 300);
+        return;
+      }
       if (spec.kind === "single") {
         if (typeof v === "string" && v && have.indexOf(v) !== -1) fields[spec.key] = v;
         return;

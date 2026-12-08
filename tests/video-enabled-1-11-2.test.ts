@@ -1,5 +1,5 @@
 // 1.11.2 restores screen recording in the extension — see
-// docs/launch/video-1.11.1.md ("Flipping the switch"). This file replaces
+// docs-internal/plans/done/video-1.11.1.md ("Flipping the switch"). This file replaces
 // tests/video-paused-1-11.test.ts, which pinned the OPPOSITE behaviour for
 // 1.11/1.11.1. Per that doc's own instruction ("Replace it, don't weaken it"),
 // this pins the restored behaviour rather than just deleting the old pin.
@@ -12,7 +12,7 @@
 // offscreen RPC (`tb:rec:mic-mute` + `micIncluded`/`micMuted` on
 // `tb:rec:status`/`tb:rec:started`) rather than left disabled — see the "no
 // mic control" describe block below for what's still pinned there, and
-// docs/audit/capture-flow-1.11.3.md for the fix.
+// docs-internal/research/capture-flow-1.11.3.md for the fix.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +48,7 @@ describe('the switch itself', () => {
     // One switch to flip. If this count grows, flipping it stops being reliable.
     const vr = src('video-recorder.ts');
     expect((vr.match(/VIDEO_ENABLED_IN_EXTENSION\s*=/g) ?? [])).toHaveLength(1);
-    expect(vr).toContain('docs/launch/video-1.11.1.md');
+    expect(vr).toContain('docs/launch/video-1.11.1.md' /* old path kept in src comments; now docs-internal/plans/done/ */);
   });
 
   it('is offered everywhere now — page and extension alike', () => {
@@ -96,9 +96,11 @@ describe('a stored video:true is honoured again', () => {
     // `video` flag, which reaches prepareRecording.
     const index = src('index.ts');
     const i = index.indexOf('prepareRecording(opts: {');
-    const body = index.slice(i, i + 1200);
+    // Wide enough for the PRIV-7 branch (no video while anything is masked).
+    const body = index.slice(i, i + 2000);
     expect(body).toContain('if (!opts.video || !isVideoOffered())');
     expect(body).toContain('startEventsCapture');
+    expect(body).toContain('if (hasMaskedRegions(document))');
     expect(body).toContain('startVideoRecording');
   });
 

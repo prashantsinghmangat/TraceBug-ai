@@ -10,6 +10,7 @@
 import type { BugReport } from "./types";
 import { summarizeRedactions, formatRedactionSummary } from "./redaction-summary";
 import { getConsoleCapped } from "./collectors";
+import { RECORDING_LIMIT_S } from "./recording-end";
 
 export interface EvidenceSummary {
   captured: string[];
@@ -25,8 +26,8 @@ export interface EvidenceSummary {
 
 const ACTION_TYPES = new Set(["click", "input", "select_change", "form_submit", "route_change"]);
 
-/** Recordings auto-stop at 2 minutes (video-recorder.ts MAX_CLOUD_RECORDING_S). */
-const VIDEO_CAP_MS = 120_000;
+/** Recordings auto-stop at the limit (recording-end.ts RECORDING_LIMIT_S). */
+const VIDEO_CAP_MS = RECORDING_LIMIT_S * 1000;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -83,7 +84,7 @@ export function summarizeEvidence(report: BugReport): EvidenceSummary {
   const capped = getConsoleCapped();
   if (capped.length) dropped.push(`console.${capped.join(", console.")} output after the first 50 of each`);
   if (hasVideo && (report.video!.durationMs || 0) >= VIDEO_CAP_MS - 500) {
-    dropped.push("everything after 2 minutes of screen video (recordings stop at the 2-minute limit)");
+    dropped.push(`everything after ${RECORDING_LIMIT_S / 60} minutes of screen video (recordings stop at the ${RECORDING_LIMIT_S / 60}-minute limit)`);
   }
   if (hasReplay && pages.length > 1) {
     dropped.push(`DOM replay of the earlier pages (${pages.slice(0, -1).join(", ")}); the replay covers only ${lastPage}`);

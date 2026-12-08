@@ -16,13 +16,15 @@
   // ── Verb allowlist ────────────────────────────────────────────────────────
   // Exactly two. Anything else — including the tb:rec:* recording verbs, which
   // have their own separate allowlist — is rejected here.
-  var VERBS = ["tb:provider:send", "tb:llm:analyze"];
+  // tb:ai:local: "Write it for me" with Chrome's on-device model, run by the
+  // worker. Nothing leaves the machine, so no window; rate-limited like LLM.
+  var VERBS = ["tb:provider:send", "tb:llm:analyze", "tb:ai:local"];
 
-  var TRACKERS = ["github", "linear", "slack"];
+  var TRACKERS = ["github", "linear", "slack", "jira"];
 
   // Trackers that take a title + body and can be picked in the confirm
   // window's Create panel (ADR 010). Slack is a webhook with its own shape.
-  var ISSUE_TRACKERS = ["github", "linear"];
+  var ISSUE_TRACKERS = ["github", "linear", "jira"];
 
   // ADR 010 §4: the Create panel's list/connect messages. These return repo,
   // team and account NAMES, which are private, so they are accepted only from
@@ -55,8 +57,9 @@
   ];
 
   // The pages allowed to send them.
-  // The popup shows the Integrations hub and the header status icon.
-  var TRACKER_UI_PAGES = ["confirm-send.html", "options.html", "welcome.html", "popup.html"];
+  // The popup shows the Integrations hub and the header status icon; Home
+  // (ADR 011, Phase 5) mounts the same hub in Connections.
+  var TRACKER_UI_PAGES = ["confirm-send.html", "options.html", "welcome.html", "popup.html", "home.html"];
 
   // What a Create-panel choice may carry, at most.
   var MAX_CONTAINER_CHARS = 300;
@@ -72,6 +75,7 @@
   var SHAPES = {
     github: ["title", "body"],
     linear: ["title", "body"],
+    jira: ["title", "body"],
     slack: ["text"],
     llm: ["prompt"],
   };
@@ -85,7 +89,12 @@
   // are a denial-of-service guard on our own messaging, not a product limit.
   // Optional fields, per target. Phase 13 step 4: files for the tracker to
   // attach (Linear uploads them; GitHub can't and ignores them).
-  var OPTIONAL = { github: ["attachments"], linear: ["attachments"] };
+  // `wiki`: the same report as Jira wiki markup, on every issue send, so the
+  // Create panel can switch to (or from) Jira after the page built the body.
+  var OPTIONAL = { github: ["attachments", "wiki"], linear: ["attachments", "wiki"], jira: ["attachments", "wiki"], llm: ["task"] };
+  // An LLM request's task: absent = the debugging analysis, "write" = the
+  // ticket writer (its own system prompt, chosen by the worker).
+  var LLM_TASKS = ["write"];
   var ATTACH_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "text/html": "html" };
   // GitHub only: the recording rides along for the panel's "Download
   // recording" after Create. GitHub's API never receives files, and Linear
@@ -284,6 +293,17 @@
       total += len;
       out[k] = v;
     }
+    if (payload.task !== undefined) {
+      if (LLM_TASKS.indexOf(payload.task) === -1) return { ok: false, error: "Unknown task." };
+      out.task = payload.task;
+    }
+    if (payload.wiki !== undefined) {
+      if (typeof payload.wiki !== "string") return { ok: false, error: 'Field "wiki" must be a string.' };
+      var wlen = byteLen(payload.wiki);
+      if (wlen > MAX_FIELD_BYTES) return { ok: false, error: "This report is too large to file — export the .html instead." };
+      total += wlen;
+      out.wiki = payload.wiki;
+    }
     if (total > MAX_TOTAL_BYTES) {
       return { ok: false, error: "This report is too large to file — export the .html instead." };
     }
@@ -337,10 +357,10 @@
     if (!validateSender(sender, runtimeId)) return { ok: false, error: "Request rejected." };
     if (!data || typeof data !== "object") return { ok: false, error: "Malformed request." };
 
-    if (verb === "tb:llm:analyze") {
+    if (verb === "tb:llm:analyze" || verb === "tb:ai:local") {
       var p = validatePayload("llm", data.payload);
       if (!p.ok) return p;
-      return { ok: true, kind: "llm", target: "llm", payload: p.payload, bytes: p.bytes, viaStorage: p.viaStorage };
+      return { ok: true, kind: verb === "tb:ai:local" ? "local-ai" : "llm", target: "llm", payload: p.payload, bytes: p.bytes, viaStorage: p.viaStorage };
     }
 
     var provider = data.provider;
@@ -432,6 +452,7 @@
     switch (target) {
       case "github": return (c.github && c.github.repo) || "(choose a repository)";
       case "linear": return (c.linear && c.linear.teamId) ? "team " + c.linear.teamId : "(choose a team)";
+      case "jira": return (c.jira && c.jira.project) ? "project " + c.jira.project : "(choose a project)";
       case "slack": return "your configured Slack webhook";
       default: return "";
     }

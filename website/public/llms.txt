@@ -2,11 +2,12 @@
 
 > TraceBug captures a browser bug — session replay, console errors, failed network requests and repro steps — into one offline .html file that AI coding agents (Claude Code, Cursor, Windsurf) read over a local MCP server and fix. Free, open source (MIT), no account, no backend, nothing uploaded.
 
-TraceBug is a Chrome and Firefox extension plus an npm SDK (`tracebug-sdk`). Testers press Capture Bug, reproduce the problem, and export a self-contained report, or file it straight to GitHub as an issue (repro steps, console errors, failed requests and environment included; one-time sign-in on GitHub's own page in Chrome, a personal access token on Firefox). Developers run `npx -y tracebug mcp` so their agent can read the report with tools such as `get_bug_report`, `get_fix_context` and `get_playwright_test`. The Site Audit checks a page for accessibility, layout, performance, SEO and phone-width problems and exports them the same way.
+TraceBug is a Chrome and Firefox extension plus an npm SDK (`tracebug-sdk`). Testers press Capture Bug, reproduce the problem, and export a self-contained report, or file it straight to GitHub or Jira as an issue (repro steps, console errors, failed requests and environment included; GitHub: one-time sign-in on GitHub's own page in Chrome, a personal access token on Firefox; Jira Cloud or Data Center: your site and API token). Developers run `npx -y tracebug mcp` so their agent can read the report with tools such as `get_bug_report`, `get_fix_context` and `get_playwright_test`. The Site Audit checks a page for accessibility, layout, performance, SEO and phone-width problems and exports them the same way.
 
 ## Docs
 - [Getting started](https://tracebug.dev/docs): install the extension or SDK and capture a first bug
 - [Site Audit](https://tracebug.dev/docs#audit): score a page for accessibility, layout, phone width, speed and SEO, with fixes your agent applies
+- [Saved tests + Replay](https://tracebug.dev/docs#tests): save a captured bug as a test and replay it in Chrome or Edge after the fix; a failed run goes to your agent (MCP kind "test-run")
 - [MCP server](https://tracebug.dev/docs/mcp): connect Claude Code, Cursor or Windsurf to TraceBug reports
 - [Claude Code setup](https://tracebug.dev/docs/mcp/claude-code): one-command setup
 - [Cursor setup](https://tracebug.dev/docs/mcp/cursor): MCP config for Cursor
@@ -22,6 +23,12 @@ TraceBug is a Chrome and Firefox extension plus an npm SDK (`tracebug-sdk`). Tes
 - [Proof](https://tracebug.dev/proof): real bugs captured and fixed by an AI agent
 - [Claude Code bug reports](https://tracebug.dev/claude-code-bug-reports): hand a captured bug to Claude Code
 - [Cursor bug reports](https://tracebug.dev/cursor-bug-reports): hand a captured bug to Cursor
+- [Windsurf](https://tracebug.dev/windsurf-bug-reports), [VS Code](https://tracebug.dev/vscode-bug-reports), [Codex](https://tracebug.dev/codex-bug-reports): the same for those agents
+- [GitHub issues from the browser](https://tracebug.dev/github-issue-from-browser): file a captured bug as a GitHub issue
+- [Jira bug reports](https://tracebug.dev/jira-bug-report): Jira Cloud and Data Center, screenshots inline and the replay attached
+- [Linear bug reports](https://tracebug.dev/linear-bug-report): create a Linear issue from the capture
+- [Screen recording for bug reports](https://tracebug.dev/screen-recording-bug-report): video with the console and network logs beside it
+- [For QA testers](https://tracebug.dev/qa-bug-reporting-tool): a bug reporting tool for manual and exploratory testing
 - [Source code](https://github.com/prashantsinghmangat/tracebug-ai): MIT licence
 
 ## Optional

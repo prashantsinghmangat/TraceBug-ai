@@ -1,6 +1,6 @@
 // Run: node e2e/ext-video-recording.e2e.mjs   (--headful to watch)
 //
-// Dedicated real-browser repro for docs/launch/video-1.11.1.md Bug 1 — "a
+// Dedicated real-browser repro for docs-internal/plans/done/video-1.11.1.md Bug 1 — "a
 // recording is lost on stop" — the WORST of the four bugs that paused screen
 // recording in the extension. The doc's own instructions for diagnosing it:
 // flip VIDEO_ENABLED_IN_EXTENSION, record for real, and check whether
@@ -17,7 +17,7 @@
 // Both passed when this file was written against commit dda5ac8's
 // stash-then-refresh rework of showQuickBugCapture, which looks to have
 // already fixed the race the doc's hypothesis described — see
-// tests/video-enabled-1-11-2.test.ts and docs/launch/video-1.11.1.md for the
+// tests/video-enabled-1-11-2.test.ts and docs-internal/plans/done/video-1.11.1.md for the
 // surrounding context. If this file starts failing, Bug 1 is back.
 import { chromium } from "playwright";
 import { mkdtempSync } from "node:fs";

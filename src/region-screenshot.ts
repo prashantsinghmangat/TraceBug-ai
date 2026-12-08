@@ -5,21 +5,15 @@
 // the html2canvas fallback in plain-SDK context — no new heavy deps.
 
 import { ScreenshotData } from "./types";
-import { captureScreenshot, loadHtml2CanvasShared, pushScreenshot, isNonRenderingLink, isExtensionContext } from "./screenshot";
+import { captureScreenshot, loadHtml2CanvasShared, pushScreenshot, isNonRenderingLink, isExtensionContext, afterPaint } from "./screenshot";
+import { maskForCapture } from "./mask-regions";
 
 interface Rect { x: number; y: number; w: number; h: number; }
 
-/** Resolve after the browser has actually painted pending DOM changes.
- *  Double-rAF puts us after the next frame's paint; the extra timeout gives
- *  the compositor a beat. Needed before captureVisibleTab: removing the
- *  selection overlay and capturing in the same tick can photograph a stale
- *  frame that still contains the overlay (or the just-hidden ticket modal) —
- *  observed on Firefox, where the capture path is slower to reflect DOM. */
-function afterPaint(): Promise<void> {
-  return new Promise((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 50)));
-  });
-}
+// afterPaint before captureVisibleTab: removing the selection overlay and
+// capturing in the same tick can photograph a stale frame that still contains
+// the overlay (or the just-hidden ticket modal) — observed on Firefox, where
+// the capture path is slower to reflect DOM.
 
 /** Show a fullscreen overlay; user drags a rectangle; returns cropped ScreenshotData. */
 export function captureRegionScreenshot(): Promise<ScreenshotData | null> {
@@ -117,7 +111,10 @@ export function captureRegionScreenshot(): Promise<ScreenshotData | null> {
         if (renderer) {
           const docX = window.scrollX + rect.x;
           const docY = window.scrollY + rect.y;
+          // Masked regions become solid boxes in html2canvas's copy (mask-regions.ts).
+          let cloneMasked = true;
           const canvas = await renderer(document.body, {
+            onclone: (doc: Document) => { cloneMasked = maskForCapture(doc).applied; },
             useCORS: true,
             allowTaint: true,
             logging: false,
@@ -137,6 +134,11 @@ export function captureRegionScreenshot(): Promise<ScreenshotData | null> {
               return false;
             },
           });
+          if (!cloneMasked) {
+            console.warn("[TraceBug] Region screenshot skipped: the page's masked areas could not be hidden.");
+            resolve(null);
+            return;
+          }
           const dataUrl = canvas.toDataURL("image/png", 0.92);
           const ts = Date.now();
           const ss: ScreenshotData = {

@@ -3,17 +3,25 @@
 // Analyzes the event timeline and produces human-readable steps.
 
 import { TraceBugEvent } from "./types";
-import { isNoiseRequest } from "./url-hygiene";
+import { describeCheck } from "./checks";
+import { isNoiseRequest, isIdSegment } from "./url-hygiene";
 import { isFailedRequest } from "./request-status";
+// Second pass over page-logged text for sessions stored before the capture
+// scrub (audit PRIV-4): repro steps go into every ticket and AI prompt.
+import { sanitizeLogText } from "./sanitize/cloud-upload";
 
 export interface ReproResult {
   reproSteps: string;
   errorSummary: string;
 }
 
+/** What the tester does; a failed request repeated across one of these is a
+ *  new step, not a repeat. */
+const USER_ACTION_TYPES = new Set(["click", "input", "select_change", "form_submit", "route_change", "assertion"]);
+
 const TYPING_BOUNDARY = new Set([
   "click", "input", "select_change", "form_submit", "route_change",
-  "error", "unhandled_rejection", "console_error",
+  "error", "unhandled_rejection", "console_error", "assertion",
 ]);
 
 /**
@@ -51,9 +59,18 @@ export function generateReproSteps(
   errorStack?: string,
   // false when errorMessage is only a stand-in ("Issue reported by tester").
   hadError = !!errorMessage,
+  options: { screenshots?: ReadonlyArray<{ timestamp: number; filename: string }> } = {},
 ): ReproResult {
   const steps: string[] = [];
   let stepNum = 1;
+  // When each step happened (the event that wrote it), so a screenshot can be
+  // listed under the step it followed. Filled lazily at the top of the next
+  // iteration, which also covers a `continue` inside the switch.
+  const stepTs: number[] = [];
+  let prevTs = 0;
+  // The same failed request again, with no user action since, is one step
+  // with a count: a blocked analytics call retried 18 times was 18 steps.
+  const failRuns = new Map<string, { idx: number; num: number; count: number }>();
 
   // Track state for smarter descriptions
   // Track last step text to avoid duplicates
@@ -62,6 +79,9 @@ export function generateReproSteps(
   const typed = new Map<string, string>();
 
   for (const event of collapseTyping(events)) {
+    while (stepTs.length < steps.length) stepTs.push(prevTs);
+    prevTs = event.timestamp;
+    if (USER_ACTION_TYPES.has(event.type)) failRuns.clear();
     switch (event.type) {
       case "route_change": {
         const to = event.data.to || event.page;
@@ -130,11 +150,17 @@ export function generateReproSteps(
         // as step 1 it sent readers (and the AI) after the wrong request.
         // Aborted, opaque and status-unknown rows are not failures either.
         if (isFailedRequest(req) && !isNoiseRequest(req?.url)) {
-          steps.push(
-            `${stepNum++}. API call fails: ${req.method} ${shortenUrl(req.url)} → ${
-              req.statusCode === 0 ? "Network Error" : `HTTP ${req.statusCode}`
-            }`
-          );
+          const text = `API call fails: ${req.method ? req.method + " " : ""}${shortenUrl(req.url)} → ${
+            req.statusCode === 0 ? "Network Error" : `HTTP ${req.statusCode}`
+          }`;
+          const run = failRuns.get(text);
+          if (run) {
+            run.count++;
+            steps[run.idx] = `${run.num}. ${text} (×${run.count})`;
+          } else {
+            failRuns.set(text, { idx: steps.length, num: stepNum, count: 1 });
+            steps.push(`${stepNum++}. ${text}`);
+          }
         }
         // Skip successful API calls — they clutter the steps
         break;
@@ -142,7 +168,7 @@ export function generateReproSteps(
 
       case "error":
       case "unhandled_rejection": {
-        const errMsg = event.data.error?.message || errorMessage;
+        const errMsg = sanitizeLogText(event.data.error?.message || errorMessage || "");
         const stepText = `❌ Error: "${errMsg}"`;
         if (stepText !== lastStepText) {
           steps.push(`${stepNum++}. ${stepText}`);
@@ -151,8 +177,15 @@ export function generateReproSteps(
         break;
       }
 
+      case "assertion": {
+        // The tester's expected result at this point: what "fixed" looks like.
+        steps.push(`${stepNum++}. Expected: ${describeCheck(event.data)}`);
+        lastStepText = "";
+        break;
+      }
+
       case "console_error": {
-        const msg = event.data.error?.message || "";
+        const msg = sanitizeLogText(event.data.error?.message || "");
         // Only include if it looks like a real error, skip React dev warnings etc.
         if (msg.length > 0 && !msg.includes("Warning:") && !msg.includes("DevTools")) {
           const stepText = `Console error: "${msg.slice(0, 120)}"`;
@@ -165,6 +198,9 @@ export function generateReproSteps(
       }
     }
   }
+
+  while (stepTs.length < steps.length) stepTs.push(prevTs);
+  linkScreenshots(steps, stepTs, options.screenshots);
 
   // If no steps were generated, add a generic one — "before the error" only
   // when there was one (U6).
@@ -182,6 +218,30 @@ export function generateReproSteps(
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+
+/** Name each screenshot on the step it followed: the last step at or before
+ *  the moment it was taken ("4. Click Pay → screenshot 02_click_Pay.png").
+ *  A shot taken before the first step goes on step 1 as "before". An agent
+ *  reading the steps then knows which image shows which moment. */
+function linkScreenshots(
+  steps: string[],
+  stepTs: number[],
+  shots: ReadonlyArray<{ timestamp: number; filename: string }> | undefined,
+): void {
+  if (!shots?.length || !steps.length) return;
+  const after = new Map<number, string[]>();
+  const before: string[] = [];
+  for (const s of [...shots].sort((a, b) => a.timestamp - b.timestamp)) {
+    if (!s.filename) continue;
+    let idx = -1;
+    for (let i = 0; i < stepTs.length; i++) if (stepTs[i] <= s.timestamp) idx = i;
+    if (idx < 0) before.push(s.filename);
+    else after.set(idx, [...(after.get(idx) || []), s.filename]);
+  }
+  const label = (names: string[]) => `screenshot${names.length > 1 ? "s" : ""} ${names.join(", ")}`;
+  if (before.length) steps[0] += ` (${label(before)} taken before this step)`;
+  for (const [i, names] of after) steps[i] += ` → ${label(names)}`;
+}
 
 /** The element-summary fields captured by the click collector that this
  *  helper reads. Payloads come off `event.data`, so everything is optional. */
@@ -234,8 +294,9 @@ function friendlyPageName(path: string): string {
   const parts = path
     .split("/")
     .filter(Boolean)
+    .filter((p) => !isIdSegment(p)) // the path in brackets still has the ID
     .map((p) => p.charAt(0).toUpperCase() + p.slice(1));
-  return parts.join(" ") + " page";
+  return parts.length ? parts.join(" ") + " page" : "Home page";
 }
 
 function shortenUrl(url: string): string {
@@ -254,7 +315,7 @@ function buildErrorSummary(
 ): string {
   const parts: string[] = [];
 
-  parts.push(`Error: ${errorMessage}`);
+  parts.push(`Error: ${sanitizeLogText(errorMessage || "")}`);
 
   // Try to extract the source location from the stack
   if (errorStack) {

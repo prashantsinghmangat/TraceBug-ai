@@ -17,10 +17,10 @@ One pass, in this order. Each step has a cheap way and an expensive way; use the
 3. **Docs — only what this change made untrue.**
    - User docs: the one page for the feature you touched (`docs/annotate-and-draw.md`,
      `docs/bug-reporting.md`, `docs/ticket-flow.md`, …). Find it with `rg -l "<feature word>" docs`.
-   - `docs/launch/CODEMAP.md`: one line for a new file or a moved/renamed symbol. No essays.
-   - `docs/launch/STATE.md`: **rewrite** the bullet for this area (replace, never append); keep the file
+   - `docs/dev/CODEMAP.md`: one line for a new file or a moved/renamed symbol. No essays.
+   - `docs-internal/now/STATE.md`: **rewrite** the bullet for this area (replace, never append); keep the file
      under ~80 lines; update the Gates line with the new counts from step 2.
-   - `docs/launch/PROGRESS.md`: append ≤5 lines (what changed, files, how verified, what's open). Never
+   - `docs-internal/now/PROGRESS.md`: append ≤5 lines (what changed, files, how verified, what's open). Never
      read it whole — `tail -5` it.
    - `CHANGELOG.md` only when users would notice.
 

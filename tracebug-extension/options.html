@@ -10,13 +10,14 @@
        loads: Inter only if the system has it. -->
   <link rel="stylesheet" href="tb-theme.css" />
   <style>
-    /* Page: sidebar + content; the content wraps under the sidebar when narrow. */
-    .page {
-      max-width: 1120px; margin: 0 auto; padding: 32px 24px 64px;
-      display: flex; flex-wrap: wrap; align-items: flex-start; gap: 32px;
+    /* Full width like Home (owner, 2026-12-02): a fixed sidebar flush left, the
+       content uses the window. Same grid, sizes and breakpoint as home.html. */
+    .page { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
+    .side {
+      position: sticky; top: 0; height: 100vh; overflow-y: auto; box-sizing: border-box;
+      padding: 20px 12px 24px; border-right: 1px solid var(--border);
     }
-    .side { flex: 1 1 240px; max-width: 240px; position: sticky; top: 32px; }
-    .content { flex: 999 1 560px; min-width: 0; }
+    .content { min-width: 0; padding: 28px clamp(20px, 3vw, 40px) 64px; max-width: 1680px; box-sizing: border-box; }
     .brand { display: flex; align-items: center; gap: 10px; font-size: var(--text-md); font-weight: 600; margin: 0 0 20px 8px; }
     .nav { display: flex; flex-direction: column; gap: 2px; }
     .nav-item {
@@ -48,8 +49,9 @@
     .steps { display: flex; justify-content: center; gap: 8px; margin: 0 0 12px; font-size: var(--text-xs); color: var(--muted); }
     .steps .cur { color: var(--text); font-weight: 600; }
     @media (max-width: 863px) {
-      .page { padding: 16px 16px 48px; gap: 16px; }
-      .side { position: static; max-width: none; flex-basis: 100%; min-width: 0; }
+      .page { display: block; }
+      .side { position: static; height: auto; overflow: visible; padding: 16px 16px 8px; border-right: 0; border-bottom: 1px solid var(--border); }
+      .content { padding: 16px 16px 48px; }
       .brand { margin: 0 0 12px 0; }
       .nav { flex-direction: row; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 2px 16px 4px; }
       .nav::-webkit-scrollbar { display: none; }
@@ -112,7 +114,7 @@
     }
     .iconbtn:hover:not(:disabled), .iconbtn[aria-expanded="true"] { background: var(--tile); color: var(--text); border: 0; }
     label.field { display: block; font-size: var(--text-sm); font-weight: 500; color: var(--label); }
-    input[type="text"], input[type="password"], input:not([type]), select, textarea {
+    input[type="text"], input[type="password"], input[type="url"], input[type="email"], input[type="search"], input:not([type]), select, textarea {
       display: block; width: 100%; margin-top: 6px; padding: 0 12px; height: 38px;
       border: 1px solid var(--field-line); border-radius: var(--radius); background: var(--field); color: var(--text);
       font: 400 var(--text-base) var(--font-sans);
@@ -255,18 +257,33 @@
       vertical-align: middle;
     }
     .info:hover:not(:disabled), .info[aria-expanded="true"] { background: var(--tile); color: var(--text); border: 0; }
+    /* Home's sections above Settings' own (ADR 011, Phase 6). */
+    .nav-group { margin: 18px 0 6px 10px; color: var(--muted); font-size: var(--text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    @media (max-width: 863px) { .nav-group { margin: 10px 0 4px; } }
   </style>
 </head>
 <body>
   <div class="page">
     <aside class="side">
       <div class="brand"><svg width="28" height="28" viewBox="0 0 96 96" fill="none" aria-hidden="true"><rect x="3" y="3" width="90" height="90" rx="22" fill="#0B0D14"/><rect x="3.75" y="3.75" width="88.5" height="88.5" rx="21.25" fill="none" stroke="#252A38" stroke-width="1.5"/><path d="M30 33 L47 48 L30 63" fill="none" stroke="#EEF0F5" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><rect x="52" y="41" width="14" height="14" rx="4" fill="#FF5C6C"/></svg>TraceBug</div>
-      <nav class="nav" aria-label="Settings sections">
+      <!-- Home (ADR 011, Phase 6): Settings shares Home's sidebar, so the two
+           read as one app. Home's sections are links to home.html. -->
+      <nav class="nav" aria-label="Home" data-home-nav>
+        <a class="nav-item" href="home.html" data-home-link="captures"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Captures</a>
+        <a class="nav-item" href="home.html#tests" data-home-link="tests"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>Tests</a>
+        <a class="nav-item" href="home.html#audits" data-home-link="audits"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Site Audits</a>
+        <a class="nav-item" href="home.html#connections" data-home-link="connections"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>Connections</a>
+        <a class="nav-item" href="home.html#usage" data-home-link="usage"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></svg>Usage</a>
+        <a class="nav-item" href="home.html#account" data-home-link="account"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</a>
+        <a class="nav-item" href="home.html#share" data-home-link="share"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>Share TraceBug</a>
+        <a class="nav-item" href="home.html#help" data-home-link="help"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>Report a problem</a>
+      </nav>
+      <p class="nav-group" id="settingsNavLabel">Settings</p>
+      <nav class="nav" aria-labelledby="settingsNavLabel">
         <a class="nav-item" href="#integrations" data-section="integrations"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a6 6 0 0 1-12 0V8z"/></svg>Integrations<span class="nav-count" id="navIntCount" hidden></span></a>
         <a class="nav-item" href="#ai" data-section="ai"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 17l.8 2.2L22 20l-2.2.8L19 23l-.8-2.2L16 20l2.2-.8z"/></svg>AI Debugger</a>
         <a class="nav-item" href="#recording" data-section="recording"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></svg>Recording</a>
         <a class="nav-item" href="#privacy" data-section="privacy"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Privacy</a>
-        <a class="nav-item" href="#account" data-section="account"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</a>
         <a class="nav-item" href="#help" data-section="help"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>Help</a>
       </nav>
       <p class="side-note">Everything here stays in this browser. Nothing is sent to TraceBug.</p>
@@ -349,6 +366,30 @@
                 </div>
               </div>
             </div>
+            <div class="conn-row tracker-acct" data-tracker="jira" hidden>
+              <span class="icon-tile int-logo" data-logo="jira"></span>
+              <div class="conn-text">
+                <p class="conn-name">Jira <span class="pill default-pill" hidden>Default</span></p>
+                <p class="acct-line"></p>
+                <label class="conn-default acct-default-wrap" hidden><span>Default project</span>
+                  <select class="acct-default"></select><span class="saved" aria-live="polite"></span>
+                </label>
+                <p class="status acct-status"></p>
+              </div>
+              <div class="conn-side">
+                <span class="state" id="jiraPill">Not connected</span>
+                <div class="menu-wrap">
+                  <button class="iconbtn menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Jira options"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+                  <div class="menu" role="menu" aria-label="Jira options" hidden>
+                    <button type="button" role="menuitem" class="acct-reconnect" hidden>Reconnect Jira</button>
+                    <hr class="acct-reconnect-hr" hidden />
+                    <button type="button" role="menuitem" class="acct-jira-token">Change site or token</button>
+                    <hr />
+                    <button type="button" role="menuitem" class="danger acct-disconnect">Disconnect</button>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div class="conn-row" data-tracker="slack" id="slRow" hidden>
               <span class="icon-tile int-logo" data-logo="slack"></span>
               <div class="conn-text">
@@ -383,6 +424,11 @@
               <div class="tile-top"><span class="icon-tile int-logo" data-logo="linear"></span>
                 <div><h3>Linear</h3><p>Issues in your Linear teams.</p></div></div>
               <button class="secondary tile-connect" type="button" data-tracker="linear" aria-label="Connect Linear">Connect</button>
+            </div>
+            <div class="add-tile" data-tracker="jira">
+              <div class="tile-top"><span class="icon-tile int-logo" data-logo="jira"></span>
+                <div><h3>Jira</h3><p>Issues in your Jira Cloud or Data Center projects.</p></div></div>
+              <button class="secondary tile-connect" type="button" data-tracker="jira" aria-label="Connect Jira">Connect</button>
             </div>
             <div class="add-tile" data-tracker="slack">
               <div class="tile-top"><span class="icon-tile int-logo" data-logo="slack"></span>
@@ -547,24 +593,6 @@
       </section>
 
       <!-- ══ Account ══ Site Audit (ADR 009): sign in, sign out, delete — all on signin.html. -->
-      <section class="section" id="section-account" data-section="account" aria-labelledby="accountTitle" hidden>
-        <header class="sec-head">
-          <h1 id="accountTitle" tabindex="-1">Account</h1>
-          <p>Only Site Audit needs one. Nothing else in TraceBug does.</p>
-        </header>
-        <section class="card" id="accountCard" aria-labelledby="accountLabel">
-          <div class="row">
-            <div class="row-text">
-              <p class="row-label" id="accountLabel">Site Audit account <span class="pill" id="accountPill">Not signed in</span></p>
-              <p class="row-help" id="accountHelp">Needed after 3 audits: email and a code, no password.</p>
-            </div>
-            <div class="row-control">
-              <a class="btn secondary" id="accountLink" href="signin.html" target="_blank" rel="noopener">Sign in</a>
-            </div>
-          </div>
-        </section>
-      </section>
-
       <!-- ══ Help ══ TraceBug sends nothing anywhere, so the only route for a
            bug report is the user's own clipboard — both buttons produce the SAME
            scrubbed text (see diagnostics.js). -->
@@ -686,6 +714,30 @@
           <p class="status" id="lnStatus" role="status" aria-live="polite"></p>
           <div class="dlg-actions"><button id="lnSave" type="button">Save</button></div>
         </details>
+      </div>
+      <!-- Jira (ADR 010: no OAuth without a secret): the site, the account email
+           (Cloud) and a token. Save asks for this one site's permission in the
+           click, then the worker checks the token against the site. -->
+      <div class="pane" data-pane="jira">
+        <div>
+          <label class="field" for="jiraSite">Jira site</label>
+          <input id="jiraSite" type="url" autocomplete="off" spellcheck="false" placeholder="https://your-team.atlassian.net" />
+        </div>
+        <div>
+          <label class="field" for="jiraEmail">Atlassian account email</label>
+          <input id="jiraEmail" type="email" autocomplete="off" spellcheck="false" placeholder="you@example.com" aria-describedby="jiraEmailHelp" />
+          <p class="hint" id="jiraEmailHelp" style="margin-top:6px">For Jira Cloud. Leave it empty for Jira Data Center with a personal access token.</p>
+        </div>
+        <div>
+          <div class="link-row">
+            <label class="field" for="jiraToken">API token</label>
+            <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener noreferrer" id="jiraTokenLink">Get a token ↗</a>
+          </div>
+          <input id="jiraToken" type="password" autocomplete="off" spellcheck="false" aria-describedby="jiraTokenHelp" />
+          <p class="hint" id="jiraTokenHelp" style="margin-top:6px">Your browser asks once to let TraceBug reach this site. The token stays in this browser and goes only to your Jira site.</p>
+        </div>
+        <p class="status" id="jiraStatus" role="status" aria-live="polite"></p>
+        <div class="dlg-actions"><button id="jiraSave" type="button">Verify and save</button></div>
       </div>
       <!-- Slack: the incoming webhook (frozen: as before). -->
       <div class="pane" data-pane="slack">

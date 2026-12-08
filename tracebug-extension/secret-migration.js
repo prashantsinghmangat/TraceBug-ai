@@ -4,8 +4,9 @@
 // keeps them in chrome.storage.local instead (see docs/launch/PLAN.md Phase 2).
 //
 // There is no way to enumerate which origins hold old keys without reading
-// every site, so migration is LAZY: whenever the content script runs on an
-// origin that still has them, it moves them and deletes the page copy.
+// every site, so cleanup is LAZY: whenever the content script runs on an
+// origin that still has them, it deletes the page copy and records a notice.
+// Since 2.0 nothing is imported (EXT-3: a page can plant these keys).
 //
 // This file holds only the decision — what to write, what to discard, what to
 // tell the user — so it can be unit-tested directly. content-script.js does
@@ -19,13 +20,15 @@
   var NOTICE_KEY = "tb_migration_notices";
 
   /**
-   * Decide what to do with secrets found in one origin's page storage.
+   * Decide what to do with config found in one origin's page storage.
    *
-   * Conflict rule: if extension storage already holds a config we KEEP it and
-   * discard the page copy. Users may have saved different tokens on different
-   * sites, so overwriting could replace a newer token with an older one — but
-   * a silent discard would lose work, so the discard is reported back and the
-   * options page shows a one-time notice naming the site.
+   * Nothing is imported any more (EXT-3). The page's localStorage is writable
+   * by the page itself, so a site could plant a tracker host and token (or an
+   * AI config) under these keys and have TraceBug adopt it as the user's own,
+   * sending their bug reports to the site's tracker. A real pre-1.11 copy and a
+   * planted one look the same, so both are treated alike: the page copy is
+   * deleted and the options page shows a one-time notice naming the site, so a
+   * user who still needs it re-enters it in Settings.
    *
    * @param {object|null} pageInt   parsed `tracebug_integrations` from the page
    * @param {object|null} pageAi    parsed `tracebug_ai_config` from the page
@@ -39,17 +42,8 @@
     var discarded = [];
     var s = stored || {};
 
-    if (pageInt) {
-      if (s[INT_KEY]) discarded.push("integration tokens");
-      else writes[INT_KEY] = pageInt;
-    }
-
-    // A full ai_config wins over the bare legacy key when both are present.
-    var incomingAi = pageAi || pageLegacyAi;
-    if (incomingAi) {
-      if (s[AI_KEY]) discarded.push("an AI key");
-      else writes[AI_KEY] = incomingAi;
-    }
+    if (pageInt) discarded.push("integration tokens");
+    if (pageAi || pageLegacyAi) discarded.push("an AI key");
 
     if (discarded.length) {
       // Cap the backlog: a user who visits many stale origins should not grow
@@ -62,9 +56,9 @@
     return {
       writes: writes,
       discarded: discarded,
-      // The page copy always goes: it is either migrated or redundant. Callers
-      // must still wait for the write to resolve before deleting, so a failed
-      // write cannot destroy the user's only copy.
+      // The page copy always goes: secrets must not stay readable by the page.
+      // Callers still wait for the notice write to resolve before deleting, so
+      // the user is always told what was removed.
       removeFromPage: !!(pageInt || pageAi || pageLegacyAi),
     };
   }

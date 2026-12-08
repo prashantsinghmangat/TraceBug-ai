@@ -3,9 +3,11 @@
 // Returns a cleanup function to detach everything.
 
 import { EventType } from "./types";
-import { sanitizeTokenShapes } from "./sanitize/cloud-upload";
+import { sanitizeLogText, sanitizeTokenShapes } from "./sanitize/cloud-upload";
 import { isCustomSensitiveKey } from "./sanitize/custom-redaction";
 import { redactUrl } from "./url-hygiene";
+import { looksGeneratedId, looksGeneratedClass } from "./stable-id";
+import { isInMaskedRegion, unmaskedText } from "./mask-regions";
 
 type Emit = (type: EventType, data: Record<string, unknown>) => void;
 
@@ -27,6 +29,10 @@ export interface NetworkFailure {
 
 const NETWORK_FAILURE_LIMIT = 10;
 const RESPONSE_SNIPPET_CHARS = 200;
+/** How much of a failed body is read and scrubbed BEFORE it is cut to the
+ *  snippet: cutting first could split `"password":"…"` mid-value and slip
+ *  past the key-based scrub (audit PRIV-4). */
+const SCRUB_WINDOW_CHARS = 4000;
 const _networkFailures: NetworkFailure[] = [];
 
 /** Told about each failure (snippet already scrubbed) so the SDK can persist
@@ -44,7 +50,7 @@ function pushNetworkFailure(failure: NetworkFailure): void {
     // snippet at capture — error bodies like `{"error":"bad key: sk_live_…"}`
     // would otherwise flow verbatim into the modal and the shared .html
     // export (the cloud path re-sanitizes, but local export didn't).
-    if (failure.response) failure.response = sanitizeTokenShapes(failure.response).slice(0, RESPONSE_SNIPPET_CHARS);
+    if (failure.response) failure.response = sanitizeLogText(failure.response).slice(0, RESPONSE_SNIPPET_CHARS);
     _networkFailures.push(failure);
     if (_failureListener) try { _failureListener({ ...failure }); } catch {}
     if (_networkFailures.length > NETWORK_FAILURE_LIMIT) {
@@ -91,7 +97,7 @@ async function readResponseBodySafe(response: Response): Promise<string> {
       // (Truncate after the fact; we can't do better without streams.)
       try {
         const text = await response.text();
-        return typeof text === "string" ? text.slice(0, RESPONSE_SNIPPET_CHARS) : "";
+        return typeof text === "string" ? text.slice(0, SCRUB_WINDOW_CHARS) : "";
       } catch { return ""; }
     }
 
@@ -100,7 +106,7 @@ async function readResponseBodySafe(response: Response): Promise<string> {
     let collected = "";
     let bytesRead = 0;
 
-    while (bytesRead < MAX_BODY_BYTES && collected.length < RESPONSE_SNIPPET_CHARS) {
+    while (bytesRead < MAX_BODY_BYTES && collected.length < SCRUB_WINDOW_CHARS) {
       const { value, done } = await reader.read();
       if (done) break;
       if (value) {
@@ -110,7 +116,7 @@ async function readResponseBodySafe(response: Response): Promise<string> {
     }
     try { await reader.cancel(); } catch {}
 
-    return collected.slice(0, RESPONSE_SNIPPET_CHARS);
+    return collected.slice(0, SCRUB_WINDOW_CHARS);
   } catch {
     return "";
   }
@@ -182,27 +188,39 @@ export function collectClicks(emit: Emit): () => void {
       if (!t || isTraceBugElement(t)) return;
 
       const tag = t.tagName.toLowerCase();
+      const isSvg = typeof SVGElement !== "undefined" && (t as Element) instanceof SVGElement;
+      // A masked region (tb-mask / tb-block / blur tool) keeps nothing it shows:
+      // no text, accessible name, chart label or link. Masked parts of a
+      // clicked parent's text become "[masked]". Selector and box stay, so the
+      // step can still be replayed.
+      const masked = isInMaskedRegion(t);
+      // SVG has no innerText: a chart label's words are its textContent.
+      const words = unmaskedText(t);
       const el: Record<string, unknown> = {
         tag,
-        text: (t.innerText || "").slice(0, 120),
+        text: isSvg ? words.replace(/\s+/g, " ").trim().slice(0, 120) : words.slice(0, 120),
         id: t.id || "",
-        className: typeof t.className === "string" ? t.className : "",
+        className: t.getAttribute("class") || "",
       };
+      if (masked) el.masked = true;
+      // A chart point or icon has no words of its own: name it after its title or a labelled ancestor.
+      if (isSvg && !masked) { const name = svgName(t as unknown as SVGElement); if (name) el.label = name; }
       const data: Record<string, unknown> = { element: el };
-      if (tag === "a") el.href = redactUrl((t as HTMLAnchorElement).href || "");
+      if (tag === "a" && !masked) el.href = redactUrl((t as HTMLAnchorElement).href || "");
       if (tag === "button" || (t as HTMLButtonElement).type === "submit") {
         el.buttonType = (t as HTMLButtonElement).type || "button";
         el.disabled = (t as HTMLButtonElement).disabled;
       }
       if (tag === "label") el.forField = (t as HTMLLabelElement).htmlFor || "";
-      const ariaLabel = t.getAttribute("aria-label");
+      const ariaLabel = masked ? "" : t.getAttribute("aria-label");
       if (ariaLabel) el.ariaLabel = ariaLabel;
       const role = t.getAttribute("role");
       if (role) el.role = role;
       const testId = t.getAttribute("data-testid");
       if (testId) el.testId = testId;
       const form = t.closest("form");
-      if (form) { el.formId = form.id || ""; el.formAction = form.action || ""; }
+      // form.action defaults to the page URL, query and all: mask it like every other URL.
+      if (form) { el.formId = form.id || ""; el.formAction = redactUrl(form.action || ""); }
       try {
         const fields = clickContextFields(t);
         if (fields.length) data.fields = fields;
@@ -211,10 +229,15 @@ export function collectClicks(emit: Emit): () => void {
       // CSS selector for precise reproduction
       try { el.selector = buildSelector(t); } catch {}
 
-      // Bounding box for visual reproduction
+      // Bounding box for visual reproduction, and where in it the click landed
+      // (Replay clicks the same spot: the middle of a large box can be something else).
       try {
         const r = t.getBoundingClientRect();
         el.boundingBox = { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+        if (typeof e.clientX === "number" && (e.clientX || e.clientY)) {
+          const ox = Math.round(e.clientX - r.left), oy = Math.round(e.clientY - r.top);
+          if (ox >= 0 && oy >= 0 && ox <= r.width && oy <= r.height) el.clickAt = { x: ox, y: oy };
+        }
       } catch {}
 
       emit("click", data);
@@ -226,14 +249,40 @@ export function collectClicks(emit: Emit): () => void {
   return () => document.removeEventListener("click", handler, { capture: true });
 }
 
+/** A name for an SVG part (chart point, legend item, icon): its own aria-label or <title>, its words, or those of
+ *  the nearest labelled ancestor inside the drawing. "" when there is none. */
+export function svgName(t: SVGElement): string {
+  const clean = (s: string | null | undefined) => (s || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const own = (n: Element): string => {
+    const aria = clean(n.getAttribute("aria-label"));
+    if (aria) return aria;
+    const title = Array.from(n.children).find((c) => c.tagName.toLowerCase() === "title");
+    if (title) return clean(title.textContent);
+    const tag = n.tagName.toLowerCase();
+    if (tag === "text" || tag === "tspan" || tag === "textpath") return clean(n.textContent);
+    return "";
+  };
+  let n: Element | null = t;
+  for (let i = 0; n && i < 6; i++, n = n.parentElement) {
+    const name = own(n);
+    if (name) return name;
+    if (n.tagName.toLowerCase() === "svg") break;
+  }
+  // A group with a single text inside (a legend item: swatch + words).
+  const g = t.closest("g");
+  const texts = g ? g.querySelectorAll("text") : null;
+  return texts && texts.length === 1 ? clean(texts[0].textContent) : "";
+}
+
 /**
  * Build a stable CSS selector for an element. Prefers id, then data-testid,
  * then walks up the tree using nth-of-type for uniqueness.
  * Capped at 4 levels deep to keep selectors readable.
  */
-function buildSelector(el: HTMLElement | null): string {
+export function buildSelector(el: HTMLElement | null): string {
   if (!el) return "";
-  if (el.id) return `#${CSS.escape(el.id)}`;
+  // An id the page makes up on each load (highcharts-q0az17f-0) would never match again.
+  if (el.id && !looksGeneratedId(el.id)) return `#${CSS.escape(el.id)}`;
   const testId = el.getAttribute("data-testid");
   if (testId) return `[data-testid="${testId}"]`;
 
@@ -242,8 +291,9 @@ function buildSelector(el: HTMLElement | null): string {
   let depth = 0;
   while (node && node !== document.body && depth < 4) {
     let part = node.tagName.toLowerCase();
-    if (node.id) { parts.unshift(`#${CSS.escape(node.id)}`); break; }
-    const cls = typeof node.className === "string" ? node.className.trim().split(/\s+/).filter(Boolean)[0] : "";
+    if (node.id && !looksGeneratedId(node.id)) { parts.unshift(`#${CSS.escape(node.id)}`); break; }
+    // getAttribute: an SVG element's className is an object, not a string.
+    const cls = (node.getAttribute("class") || "").trim().split(/\s+/).filter((c) => c && !looksGeneratedClass(c))[0] || "";
     if (cls) part += `.${CSS.escape(cls)}`;
     // Add :nth-of-type if there are siblings with the same tag
     const parent: HTMLElement | null = node.parentElement;
@@ -268,8 +318,20 @@ export const INPUT_VALUE_MAX = 200;
 
 /** Does this field's name/id/label mark it as something we must not record?
  *  One function so `<input>` and `contenteditable` cannot drift apart. */
-export const SENSITIVE_FIELD_WORDS = ["password", "secret", "token", "ssn", "credit"] as const;
+// Substrings, matched case-insensitively (also as CSS `*=` selectors in
+// replay-masking.ts, so keep them specific enough not to hit ordinary words).
+export const SENSITIVE_FIELD_WORDS = [
+  "password", "passwd", "pwd", "secret", "token", "ssn", "credit",
+  "cardnumber", "card-number", "card_number", "card number", "ccnum", "cvv", "cvc", "csc",
+  "securitycode", "security-code", "security_code", "security code", "one-time", "onetime", "otp", "iban",
+  // Owner decision 2026-12-07: typed email addresses and phone numbers are
+  // personal data and are not recorded either (Replay asks for them at run).
+  "email", "e-mail", "phone",
+] as const;
 const SENSITIVE_FIELD_RE = new RegExp(SENSITIVE_FIELD_WORDS.join("|"), "i");
+/** `autocomplete` tokens that name card data, passwords, one-time codes,
+ *  email addresses or phone numbers (tel, tel-national, ...). */
+const SENSITIVE_AUTOCOMPLETE_RE = /\bcc-|password|one-time-code|\bemail\b|\btel\b/i;
 
 /** Attributes that can carry a field's human name, best first. A rich editor
  *  rarely has name/id; it almost always has one of the rest. Exported so the
@@ -278,10 +340,30 @@ export const FIELD_LABEL_ATTRS = ["name", "id", "aria-label", "data-placeholder"
 
 export function isSensitiveField(name: string, inputType = ""): boolean {
   return (
-    ["password", "credit-card", "ssn"].includes(inputType) ||
+    ["password", "credit-card", "ssn", "email", "tel"].includes(inputType) ||
     SENSITIVE_FIELD_RE.test(name || "") ||
     isCustomSensitiveKey(name)
   );
+}
+
+/**
+ * The one check for "must this field's value never be recorded?", used by
+ * typed input, form submits, selects, click context and checks. Looks past
+ * name/id: the `autocomplete` token (cc-number, cc-csc, one-time-code,
+ * current-password), every label attribute, the original type of a
+ * show-password field, and the `tb-mask`/`tb-block` markers the host page or
+ * the blur tool put on a region.
+ */
+export function isSensitiveElement(el: Element | null | undefined, inputType = ""): boolean {
+  if (!el || typeof (el as Element).getAttribute !== "function") return false;
+  const type = (inputType || el.getAttribute("type") || "").toLowerCase();
+  if (isSensitiveField("", type)) return true;
+  if (SENSITIVE_AUTOCOMPLETE_RE.test(el.getAttribute("autocomplete") || "")) return true;
+  const named = el as Element & { name?: unknown };
+  const labels = [typeof named.name === "string" ? named.name : "", el.id || ""];
+  for (const attr of FIELD_LABEL_ATTRS) labels.push(el.getAttribute(attr) || "");
+  if (labels.some((l) => l && isSensitiveField(l))) return true;
+  return isInMaskedRegion(el);
 }
 
 // ── Click context: the fields a clicked button acts on ────────────────────
@@ -328,7 +410,7 @@ export function clickContextFields(target: HTMLElement): Array<{ name: string; v
     if (CLICK_CONTEXT_SKIP_TYPES.has(type)) continue;
     if (CLICK_CONTEXT_SKIP_AUTOCOMPLETE.test(f.getAttribute("autocomplete") || "")) continue;
     const name = fieldLabel(f);
-    if (!name || isSensitiveField(name, type)) continue;
+    if (!name || isSensitiveField(name, type) || isSensitiveElement(f, type)) continue;
     const value = (f.value || "").trim();
     if (!value) continue;
     const field: { name: string; value: string; selector?: string } = {
@@ -437,7 +519,7 @@ export function collectInputs(emit: Emit): () => void {
             // innerText, not textContent: it is what the user can actually
             // see, and it keeps the line breaks a block editor renders.
             const rawValue = editable ? editableText(editable) : (t.value || "");
-            const isSensitive = isSensitiveField(name, inputType);
+            const isSensitive = isSensitiveField(name, inputType) || isSensitiveElement(editable || t, editable ? "" : inputType);
 
             const element: Record<string, unknown> = {
               tag, name, type: inputType,
@@ -453,7 +535,7 @@ export function collectInputs(emit: Emit): () => void {
               element.checked = (t as HTMLInputElement).checked;
               element.value = (t as HTMLInputElement).checked ? "checked" : "unchecked";
             }
-            if (!editable && (inputType === "number" || inputType === "range")) { element.value = t.value; }
+            if (!editable && !isSensitive && (inputType === "number" || inputType === "range")) { element.value = t.value; }
             emit("input", data);
           } catch (err) {
             if (typeof console !== 'undefined') console.warn('[TraceBug] Input capture error:', err);
@@ -489,12 +571,16 @@ export function collectSelectChanges(emit: Emit): () => void {
       const selectedOption = t.options[t.selectedIndex];
       let selector = "";
       try { selector = buildSelector(t); } catch {}
+      // A card-expiry or security-question select is as private as a typed field.
+      const hidden = isSensitiveElement(t);
+      // The index and the option list together name the choice: neither is kept when it is hidden.
       emit("select_change", {
         element: {
-          tag: "select", name: t.name || t.id || "", value: t.value,
-          selectedText: selectedOption ? selectedOption.text : "",
-          selectedIndex: t.selectedIndex, optionCount: t.options.length,
-          allOptions: Array.from(t.options).map(o => o.text).slice(0, 20),
+          tag: "select", name: t.name || t.id || "", value: hidden ? "[REDACTED]" : t.value,
+          selectedText: hidden ? "[REDACTED]" : selectedOption ? selectedOption.text : "",
+          ...(hidden ? {} : { selectedIndex: t.selectedIndex }),
+          optionCount: t.options.length,
+          ...(hidden ? {} : { allOptions: Array.from(t.options).map(o => o.text).slice(0, 20) }),
           selector,
         },
       });
@@ -523,7 +609,7 @@ export function collectFormSubmits(emit: Emit): () => void {
         if (!el.name) continue;
         if (el.type === "submit" || el.type === "button" || el.type === "file") continue;
         if (el.type === "hidden") { hiddenSkipped++; continue; }
-        formData[el.name] = isSensitiveField(el.name, el.type)
+        formData[el.name] = isSensitiveField(el.name, el.type) || isSensitiveElement(el)
           ? "[REDACTED]"
           : sanitizeTokenShapes((el.value || "").slice(0, INPUT_VALUE_MAX));
       }
@@ -663,7 +749,7 @@ export function collectApiRequests(emit: Emit): () => void {
           url: safeUrl,
           method: method.toUpperCase(),
           status: 0,
-          response: (err as Error)?.message?.slice(0, RESPONSE_SNIPPET_CHARS) || "",
+          response: (err as Error)?.message?.slice(0, SCRUB_WINDOW_CHARS) || "",
           timestamp: Date.now(),
         });
       } catch {}
@@ -736,7 +822,8 @@ export function collectXhrRequests(emit: Emit): () => void {
               url: safeUrl,
               method: method.toUpperCase(),
               status: xhr.status,
-              response: body.slice(0, RESPONSE_SNIPPET_CHARS),
+              // Scrubbed, then cut to the snippet, in pushNetworkFailure.
+              response: body.slice(0, SCRUB_WINDOW_CHARS),
               timestamp: Date.now(),
             });
           }
@@ -984,8 +1071,8 @@ export function collectErrors(emit: Emit): () => void {
     try {
       emit("error", {
         error: {
-          message: sanitizeTokenShapes(capMessage(typeof msg === "string" ? msg : "Unknown error")),
-          stack: error?.stack && sanitizeTokenShapes(capMessage(error.stack)),
+          message: sanitizeLogText(capMessage(typeof msg === "string" ? msg : "Unknown error")),
+          stack: error?.stack && sanitizeLogText(capMessage(error.stack)),
           source: typeof source === "string" ? redactUrl(source) : source, line, column: col,
         },
       });
@@ -997,8 +1084,8 @@ export function collectErrors(emit: Emit): () => void {
     try {
       emit("unhandled_rejection", {
         error: {
-          message: sanitizeTokenShapes(capMessage(e.reason?.message || String(e.reason))),
-          stack: e.reason?.stack && sanitizeTokenShapes(capMessage(e.reason.stack)),
+          message: sanitizeLogText(capMessage(e.reason?.message || String(e.reason))),
+          stack: e.reason?.stack && sanitizeLogText(capMessage(e.reason.stack)),
         },
       });
     } catch {}
@@ -1018,11 +1105,60 @@ export function collectErrors(emit: Emit): () => void {
  * Keeping this lazy means the wrapper is gone when the user isn't
  * actively capturing.
  */
+type ConsoleMethod = "error" | "warn" | "info" | "log";
+
+/**
+ * Put `record` in front of console[method] for the length of a capture, in a
+ * way the page can't silently undo.
+ *
+ * A plain `console.error = wrapper` lost every error after the page assigned
+ * its own console.error. Ad and consent scripts do exactly that (they restore
+ * the native function, taken from a fresh iframe); on an ad-funded shop the
+ * real-site pass (2026-12) found the hook gone seconds into the capture. So
+ * the method becomes an accessor: reads return our wrapper, and a write is
+ * kept as the function the wrapper hands the call to. The page's function
+ * still runs on every call, so nothing changes for the page; the stop
+ * function puts back whatever the page last assigned.
+ *
+ * A page that wraps the method it read (our wrapper) and assigns the result
+ * would loop wrapper -> page -> wrapper; while the page's function runs, a
+ * call back into the wrapper goes straight to the function we found at the
+ * start. Falls back to a plain assignment if the property can't be redefined.
+ */
+function stickyConsoleHook(method: ConsoleMethod, record: (args: unknown[]) => void): () => void {
+  const base = console[method];
+  let inner: (...args: unknown[]) => void = base;
+  let calling = false;
+  const wrapper = function (...args: unknown[]) {
+    if (calling) return base.apply(console, args);
+    record(args);
+    calling = true;
+    try { return inner.apply(console, args); } finally { calling = false; }
+  };
+  const prior = Object.getOwnPropertyDescriptor(console, method);
+  const enumerable = prior ? !!prior.enumerable : true;
+  try {
+    Object.defineProperty(console, method, {
+      configurable: true,
+      enumerable,
+      get: () => wrapper,
+      set: (fn: unknown) => { if (typeof fn === "function" && fn !== wrapper) inner = fn as typeof inner; },
+    });
+  } catch {
+    console[method] = wrapper;
+    return () => { if (console[method] === wrapper) console[method] = inner; };
+  }
+  return () => {
+    try {
+      Object.defineProperty(console, method, { configurable: true, enumerable, writable: true, value: inner });
+    } catch { /* leave the wrapper: it still calls the page's function */ }
+  };
+}
+
 export function collectConsoleErrors(emit: Emit): () => void {
-  const origConsoleError = console.error;
   let _insideEmit = false;
-  console.error = function (...args: unknown[]) {
-    if (_insideEmit) { origConsoleError.apply(console, args); return; }
+  return stickyConsoleHook("error", (args) => {
+    if (_insideEmit) return;
     _insideEmit = true;
     try {
       const err = args.find((a): a is Error => a instanceof Error);
@@ -1031,17 +1167,12 @@ export function collectConsoleErrors(emit: Emit): () => void {
         // never reach the offline .html export unmasked (the cloud sanitizer
         // only covers the upload path). formatConsoleArgs caps + is circular-safe.
         error: {
-          message: sanitizeTokenShapes(formatConsoleArgs(args)),
-          stack: err?.stack ? sanitizeTokenShapes(capMessage(err.stack)) : undefined,
+          message: sanitizeLogText(formatConsoleArgs(args)),
+          stack: err?.stack ? sanitizeLogText(capMessage(err.stack)) : undefined,
         },
       });
     } catch {} finally { _insideEmit = false; }
-    origConsoleError.apply(console, args);
-  };
-
-  return () => {
-    console.error = origConsoleError;
-  };
+  });
 }
 
 /** Per-session capture cap for each non-error console level (warn/info/log)
@@ -1066,25 +1197,22 @@ export function resetConsoleCapped(): void {
  * messages must never end up inside the bug report.
  */
 function wrapConsoleLevel(method: "warn" | "info" | "log", type: EventType, emit: Emit): () => void {
-  const orig = console[method];
   let _inside = false;
   let _count = 0;
-  console[method] = function (...args: unknown[]) {
+  return stickyConsoleHook(method, (args) => {
     const own = typeof args[0] === "string" && args[0].startsWith("[TraceBug]");
     if (!_inside && !own && _count >= CONSOLE_LEVEL_CAP) _consoleCapped.add(method);
-    if (_inside || own || _count >= CONSOLE_LEVEL_CAP) { orig.apply(console, args); return; }
+    if (_inside || own || _count >= CONSOLE_LEVEL_CAP) return;
     _inside = true;
     _count++;
     try {
       emit(type, {
         // Same capture-time token scrub as console_error — the offline
         // export path never runs the cloud sanitizer. Capped + circular-safe.
-        error: { message: sanitizeTokenShapes(formatConsoleArgs(args)) },
+        error: { message: sanitizeLogText(formatConsoleArgs(args)) },
       });
     } catch {} finally { _inside = false; }
-    orig.apply(console, args); // ALWAYS call original
-  };
-  return () => { console[method] = orig; };
+  });
 }
 
 /**

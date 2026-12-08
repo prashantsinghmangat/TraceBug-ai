@@ -2,13 +2,13 @@
 //
 // The REAL upgrade path for Phase 2a, in one script: load the previous store
 // build (1.10.1), let IT write integration tokens and an AI key the way it
-// always did (into the HOST PAGE's localStorage), then load the 1.11 build over
-// the same browser profile and assert the migration moved and deleted them.
+// always did (into the HOST PAGE's localStorage), then load the current build
+// over the same browser profile and assert the cleanup deleted them WITHOUT
+// importing them (EXT-3: a page can plant these keys, and a planted tracker
+// config would send the user's reports to the page's tracker).
 //
 // Two origins are used — localhost and 127.0.0.1 on the same port are separate
-// origins with separate localStorage — because a user may have saved DIFFERENT
-// tokens per site. The conflict rule keeps the first config and names the
-// second site in a notice; this checks that, not just the happy path.
+// origins with separate localStorage — and each must get its own notice.
 //
 // The old build is expected at $TB_OLD_EXT (default D:/tmp/tb-1101/...), which
 // is produced by:  git worktree add D:/tmp/tb-1101 v1.10.1
@@ -94,7 +94,7 @@ async function launch(extDir) {
  * Inject exactly the pipeline background.js uses (file list from background.js:118-131).
  *
  * `sdkFile` defaults to the current build's isolated bundle (tracebug-sdk-ext.js,
- * window.__TraceBugExtension — see docs/launch/sdk-isolation-1.11.2.md). The
+ * window.__TraceBugExtension — see docs-internal/plans/done/sdk-isolation-1.11.2.md). The
  * OLD 1.10.1 build this script also loads predates that split and genuinely
  * only has tracebug-sdk.js under window.TraceBug/TraceBugSDK, so its one call
  * site below passes that filename explicitly rather than this picking wrong.
@@ -150,7 +150,7 @@ try {
     await new Promise((r) => setTimeout(r, 1200)); // let the profile flush
   }
 
-  // ───────────────────────── 1.11: the new build migrates them ──────────────
+  // ─────────────── current build: removes them, imports nothing ─────────────
   {
     const { ctx, sw } = await launch(EXT_NEW);
     const extId = new URL(sw.url()).host;
@@ -177,21 +177,21 @@ try {
 
     const stored = await sw.evaluate(() =>
       chrome.storage.local.get(["tb_integrations_v1", "tb_ai_config_v1", "tb_migration_notices"]));
-    check("extension storage holds the GitHub token", stored.tb_integrations_v1?.github?.token === TOK_A,
-      JSON.stringify(stored.tb_integrations_v1?.github?.token));
-    check("extension storage holds the Slack webhook",
-      !!stored.tb_integrations_v1?.slack?.webhookUrl);
-    check("extension storage holds the AI key", stored.tb_ai_config_v1?.apiKey === AI_A);
-    check("no notice yet (nothing was discarded on the first origin)",
-      !stored.tb_migration_notices || stored.tb_migration_notices.length === 0,
-      JSON.stringify(stored.tb_migration_notices || []));
+    check("page tracker config NOT imported (EXT-3)", !stored.tb_integrations_v1,
+      JSON.stringify(Object.keys(stored.tb_integrations_v1 || {})));
+    check("page AI config NOT imported (EXT-3)", !stored.tb_ai_config_v1);
+    const noticesA = stored.tb_migration_notices || [];
+    check("a notice names site A (localhost)", noticesA.length === 1 && noticesA[0]?.site === "localhost",
+      JSON.stringify(noticesA));
 
     const caps = await a.evaluate(() => document.documentElement.getAttribute("data-tb-caps"));
     const capsObj = caps ? JSON.parse(caps) : {};
-    check("data-tb-caps reports github + slack + ai configured",
-      capsObj.github === true && capsObj.slack === true && capsObj.ai === true, caps || "absent");
+    // github/linear are also true when Chrome can connect them in one click
+    // (`connectable`), so Slack and AI — config only — are the proof here.
+    check("data-tb-caps reports no Slack or AI configured",
+      capsObj.slack === false && capsObj.ai === false, caps || "absent");
     check("data-tb-caps carries no secret",
-      !!caps && !ALL_SECRETS.some((s) => caps.includes(s)));
+      !caps || !ALL_SECRETS.some((s) => caps.includes(s)));
 
     // The Phase 2a guarantee, in a real DOM.
     const leakA = await a.evaluate((secrets) => {
@@ -204,7 +204,7 @@ try {
     }, ALL_SECRETS);
     check("site A: no secret anywhere in the page after migration", leakA.length === 0, leakA.join(", "));
 
-    // --- site B: second origin, different token -> kept config wins + notice -
+    // --- site B: second origin, different token -> also removed + notice ----
     const b = await ctx.newPage();
     await b.goto(SITE_B, { waitUntil: "load" });
     await b.waitForTimeout(400);
@@ -216,18 +216,16 @@ try {
 
     const stored2 = await sw.evaluate(() =>
       chrome.storage.local.get(["tb_integrations_v1", "tb_ai_config_v1", "tb_migration_notices"]));
-    check("site A's token was KEPT, not overwritten by site B's",
-      stored2.tb_integrations_v1?.github?.token === TOK_A,
-      String(stored2.tb_integrations_v1?.github?.token));
-    check("site A's AI key was kept", stored2.tb_ai_config_v1?.apiKey === AI_A);
+    check("site B's config NOT imported either",
+      !stored2.tb_integrations_v1 && !stored2.tb_ai_config_v1);
 
     const notices = stored2.tb_migration_notices || [];
-    check("a notice was recorded for the discarded site", notices.length === 1, JSON.stringify(notices));
-    check("the notice names the second site (127.0.0.1)", notices[0]?.site === "127.0.0.1",
-      String(notices[0]?.site));
-    check("the notice says what was discarded",
-      /integration tokens/.test(notices[0]?.what || "") && /AI key/.test(notices[0]?.what || ""),
-      String(notices[0]?.what));
+    check("a notice was recorded per site", notices.length === 2, JSON.stringify(notices));
+    check("the second notice names site B (127.0.0.1)", notices[1]?.site === "127.0.0.1",
+      String(notices[1]?.site));
+    check("the notice says what was removed",
+      /integration tokens/.test(notices[1]?.what || "") && /AI key/.test(notices[1]?.what || ""),
+      String(notices[1]?.what));
     check("no discarded secret leaked into the notice",
       !ALL_SECRETS.some((s) => JSON.stringify(notices).includes(s)));
 
@@ -238,10 +236,8 @@ try {
     await opt.waitForTimeout(1200);
     const optText = await opt.evaluate(() => document.body.innerText);
     check("settings page renders", optText.trim().length > 50);
-    check("settings page shows a Configured state", /configured/i.test(optText),
-      optText.slice(0, 200).replace(/\s+/g, " "));
-    check("settings page surfaces the discarded-token notice naming 127.0.0.1",
-      /127\.0\.0\.1/.test(optText));
+    check("settings page surfaces the removed-config notice naming both sites",
+      /127\.0\.0\.1/.test(optText) && /localhost/.test(optText));
     const optHtml = await opt.content();
     check("settings page never prints a token in the DOM",
       !ALL_SECRETS.some((s) => optHtml.includes(s)));

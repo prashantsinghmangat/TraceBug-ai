@@ -2,6 +2,7 @@
 //
 // Ticket-modal video trim (src/ui/video-trim.ts) on the real extension:
 // record ~7 s, stop, then in the ticket modal check the trim bar appears,
+// (and, since 2026-12-01, that Save stores the recording and Home plays it)
 // the handles move by keyboard, the label and Cut button follow, and playback
 // stays inside the kept range. Then the same on a strict-CSP page (the
 // extension player frame path).
@@ -157,6 +158,33 @@ async function run(path, strict) {
   const shot = process.argv.find((a) => a.startsWith("--shot="))?.slice(7);
   if (shot) await page.locator("#tracebug-quick-bug-modal .tb-qb-preview").evaluate((el) => el.scrollIntoView({ block: "start" })).then(() => page.screenshot({ path: shot }));
   check2("playback stops at the end of the kept range", play.paused && play.t <= sel.e + 0.15, JSON.stringify(play));
+
+  // Save keeps the recording with the ticket, then opens it in Home (owner,
+  // 2026-12-01): the real path, recording → ticket → pieces → Home's player.
+  await page.fill("#tb-qb-title", "Ticket with its recording");
+  const homeP = ctx.waitForEvent("page", { timeout: 30000 }).catch(() => null);
+  await page.click('#tracebug-quick-bug-modal [data-action="save-ticket"]');
+  const hp = await homeP;
+  check2("Save opens the saved ticket in Home", !!hp && /\/home\.html#capture\//.test(hp.url()), hp ? hp.url() : "no tab");
+  if (hp) {
+    await hp.waitForSelector('[data-home="ticket-video"]', { timeout: 15000 }).catch(() => {});
+    await hp.waitForFunction(() => { const v = document.querySelector('[data-home="ticket-video"]'); return v && v.readyState >= 1; }, null, { timeout: 15000 }).catch(() => {});
+    const hv = await hp.evaluate(() => {
+      const v = document.querySelector('[data-home="ticket-video"]');
+      return v ? { ready: v.readyState, err: v.error && v.error.code, title: document.getElementById("pageTitle")?.textContent } : null;
+    });
+    check2("Home plays the recording saved with the ticket", !!hv && hv.ready >= 1 && !hv.err && hv.title === "Ticket with its recording", JSON.stringify(hv));
+    await hp.evaluate(() => { location.hash = ""; });
+    await hp.waitForSelector('[data-home="grid"] li', { timeout: 8000 }).catch(() => {});
+    const card = await hp.evaluate(() => {
+      const li = [...document.querySelectorAll('[data-home="grid"] li')].find((x) => x.querySelector(".card-title")?.textContent === "Ticket with its recording");
+      return li ? { img: (li.querySelector(".thumb img")?.getAttribute("src") || "").slice(0, 22), badge: li.querySelector('[data-media="video"]')?.textContent || "" } : null;
+    });
+    check2("its card shows a frame of the video and a video badge", !!card && card.img.startsWith("data:image/jpeg") && /\d:\d\d/.test(card.badge), JSON.stringify(card));
+    await hp.close();
+  }
+  const saidVideo = await page.evaluate(() => [...document.querySelectorAll("#tracebug-root *")].some((el) => /saved with its video/.test(el.textContent || "") && el.children.length === 0));
+  check2("the toast says the video was saved too", saidVideo);
 
   check2("no page errors", errors.length === 0, errors.join(" | "));
   await page.close();

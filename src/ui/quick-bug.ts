@@ -5,7 +5,9 @@
 import { downloadScreenshot, getScreenshots, removeScreenshot, updateScreenshot, pushScreenshot, isExtensionContext } from "../screenshot";
 import { captureRegionScreenshot } from "../region-screenshot";
 import { showAnnotationEditor } from "../dashboard";
-import { getAllSessions, getCachedSessions, setSessionPriority, markSessionSaved, recordStorageStat } from "../storage";
+import { getAllSessions, getCachedSessions, setSessionPriority, setSessionAttachedVideo, markSessionSaved, markSessionInStore, recordStorageStat, addSessionCheck, removeSessionCheck } from "../storage";
+import { activateCheckPicker } from "./check-picker";
+import { usesTicketStore, saveTicketToStore, saveTicketVideo, LARGE_VIDEO_BYTES } from "../ticket-store-client";
 import { maybeShowMilestoneAsk } from "./milestone-ask";
 import { signalSuccess } from "../success-signal";
 import { recordExport, showReviewAsk } from "./review-ask";
@@ -14,33 +16,38 @@ import { getLastVideoRecording, downloadVideoRecording, restoreLastRecordingFrom
 import { mountTrimBar, cutVideo, trimComments, trimBarCss, type TrimBarHandle, type TrimMedia } from "./video-trim";
 import { renderMarkdownView, mdViewCss } from "./md-view";
 import type { VideoRecording } from "../video-recorder";
-/*  */import { buildReport, getSessionVideo, formatRootCauseLine, severityBadge, priorityLabel } from "../report-builder";
+/*  */import { buildReport, getSessionVideo, getUnattachedVideo, formatRootCauseLine, severityBadge, priorityLabel } from "../report-builder";
 import { generateGitHubIssue, openGitHubIssue } from "../github-issue";
 import { generateJiraTicket } from "../jira-issue";
 import { generateBugTitle, generateFlowSummary, isPlaceholderTitle } from "../title-generator";
 import { summarizeRedactions, formatRedactionSummary } from "../redaction-summary";
 import { formatStyleSummary } from "../style-evidence";
+import { formatComponentLine } from "../framework-info";
 import { captureEnvironment } from "../environment";
 import { redactUrl } from "../url-hygiene";
-import { ScreenshotData, StoredSession, BugReport } from "../types";
+import { ScreenshotData, StoredSession, BugReport, TraceBugEvent } from "../types";
 import { showToast, showActionToast } from "./toast";
-import { escapeHtml, tbIsolationCss, setInnerHTML, createStyleTag } from "./helpers";
+import { escapeHtml, tbIsolationCss, setInnerHTML, createStyleTag, setInlineStyle } from "./helpers";
 import { mountReplayScrubber } from "./replay-scrubber";
 import { getBlurEvents } from "./blur-tool";
 import { buildReplayBlob, exportSessionAsHtml, triggerDownload } from "../exporters/html-replay";
 import type { PageAttachment } from "../ext-rpc";
 import { exportSessionAsZip } from "../exporters/zip-export";
-import { generatePlaywrightTest, playwrightTestFilename } from "../exporters/playwright-test";
+import { generatePlaywrightTest, playwrightTestFilename, pickPrimaryFailure } from "../exporters/playwright-test";
+import { testFromSession } from "../test-steps";
+import { usesTestStore, findTestFromSession } from "../test-store-client";
+import { openSaveTestDialog } from "./save-test";
 import { exportSessionAsHar } from "../exporters/har-export";
-import { CLAUDE_MCP_ADD } from "../exporters/agent-workflow";
+import { MCP_SETUP } from "../exporters/agent-setup";
 // PHASE2-CLOUD: import { shareSessionAsLink, MAX_SCREENSHOTS_PER_SHARE } from "../exporters/share-link";
 // PHASE2-CLOUD: import { resolveCloudEndpoint, DEFAULT_CLOUD_ENDPOINT } from "../cloud-endpoint";
-import { generateAIPrompt, generateMcpPrompt, openInClaude, openInChatGPT, exportReportAsMarkdown, exportReportAsAiHtml } from "../exporters/ai-prompt";
+import { generateAIPrompt, generateMcpPrompt, openInClaude, openInChatGPT, openInClaudeCode, openInClaudeApp, CLAUDE_CODE_HINT, exportReportAsMarkdown, exportReportAsAiHtml } from "../exporters/ai-prompt";
 import {
-  runLLMAnalysis, getAIConfig, setAIConfig, clearAIConfig,
+  runLLMAnalysis, getAIConfig, setAIConfig, clearAIConfig, writeTicket,
   PROVIDER_LABELS, DEFAULT_MODELS, ANTHROPIC_MODEL_CHOICES,
   type AIProvider, type AIConfig,
 } from "../ai/llm-client";
+import { writtenDescription } from "../ai/ticket-writer";
 // PHASE2-CLOUD: import { getBridge } from "../auth/iframe-bridge";
 import { injectTheme, type ThemeMode } from "../theme";
 import { getElementAnnotations, getDrawRegions } from "../annotation-store";
@@ -99,11 +106,15 @@ function _githubButtonLabel(): string {
 function _linearButtonLabel(): string {
   return hasIntegration("linear") ? "Send to Linear" : "Open in Linear";
 }
+/** Only once Jira is connected (extension): "Copy for Jira" stays the way without it. */
+function _jiraSendable(): boolean {
+  return isExtensionMode() && hasIntegration("jira");
+}
 function _slackButtonLabel(): string {
   return hasIntegration("slack") ? "Send to Slack" : "Copy Slack Message";
 }
 
-type _SendTarget = "github" | "linear" | "slack";
+type _SendTarget = "github" | "linear" | "slack" | "jira";
 
 /**
  * The tracker the footer's main button targets: the default picked in the
@@ -128,15 +139,17 @@ function _sendButtonHtml(target: _SendTarget, primary: boolean, extra: { attrs?:
     return `<button data-action="${action}" class="${cls}"${role}${attrs} title="${title}">${extra.inner ?? `${brandLogo("github", 14)} ${_githubButtonLabel()}`}</button>`;
   }
   if (target === "linear") return `<button data-action="linear" class="${cls}"${role}${attrs}>${extra.inner ?? `${brandLogo("linear", 14)} ${_linearButtonLabel()}`}</button>`;
+  if (target === "jira") return `<button data-action="jira-send" class="${cls}"${role}${attrs} title="File a Jira issue with your connected Jira site">${extra.inner ?? `${brandLogo("jira", 14)} Send to Jira`}</button>`;
   return `<button data-action="slack" class="${cls}"${role}${attrs}>${extra.inner ?? `${brandLogo("slack", 14)} ${_slackButtonLabel()}`}</button>`;
 }
 
 /** The tracker whose Create panel the split button's ▾ opens: the default
- *  when it has a panel (GitHub, Linear), else the first that can send. */
-function _panelTarget(primary: _SendTarget): "github" | "linear" | null {
-  if ((primary === "github" || primary === "linear") && hasIntegration(primary)) return primary;
+ *  when it has a panel (GitHub, Linear, Jira), else the first that can send. */
+function _panelTarget(primary: _SendTarget): "github" | "linear" | "jira" | null {
+  if ((primary === "github" || primary === "linear" || primary === "jira") && hasIntegration(primary)) return primary;
   if (hasIntegration("github")) return "github";
   if (hasIntegration("linear")) return "linear";
+  if (hasIntegration("jira")) return "jira";
   return null;
 }
 
@@ -168,7 +181,7 @@ function _primarySendInner(): string {
     : `${TRACKER_LABELS[panel]} · ${s.trackerAttention ? "a connection needs attention" : "connected"}`;
   const dot = s.trackerAttention ? `<span class="tb-qb-status-dot" aria-hidden="true"></span>` : "";
   const attrs = `data-tb-split-main data-target="${panel}" aria-keyshortcuts="Alt+ArrowDown"` +
-    (target === "github" || target === "linear" || !s.trackerConnected ? ` aria-haspopup="dialog" aria-expanded="false"` : "");
+    (target === "github" || target === "linear" || target === "jira" || !s.trackerConnected ? ` aria-haspopup="dialog" aria-expanded="false"` : "");
   const main = s.trackerConnected
     ? _sendButtonHtml(target, true, { attrs })
     : _sendButtonHtml(panel, true, {
@@ -281,6 +294,8 @@ interface Draft {
 }
 
 let _isOpen = false;
+/** Tickets whose "recording isn't attached" note was closed, while this page is open. */
+const _dismissedUnattached = new Set<string>();
 
 /** The modal overlay with its document-level keydown handlers stashed on it,
  *  so the refresh path (which never calls close()) can detach them too. */
@@ -354,6 +369,103 @@ export async function refreshQuickBugCapture(root: HTMLElement): Promise<void> {
  * the auto-scanner's "File ticket" action so the modal lands on the issue's
  * details instead of generic session data.
  */
+/**
+ * Extension mode (ADR 011): save the ticket to the extension's store.
+ * - ok only after the worker verified the write;
+ * - too large / store full: retry once without screenshots (live tickets only),
+ *   committing the drop only if the retry succeeds, as the localStorage path does;
+ * - the extension unreachable (reloaded, old worker): fall back to saving on
+ *   this site, so Save never silently fails. Those tickets move on migration.
+ */
+/**
+ * A small JPEG of the frame the ticket's player shows, for Home's card. "" when
+ * there's no in-page player (strict-CSP sites play it in the extension frame)
+ * or the frame isn't decoded yet. Never blocks Save.
+ */
+function _videoPoster(modal: HTMLElement): string {
+  try {
+    const v = modal.querySelector<HTMLVideoElement>("#tb-qb-video");
+    if (!v || !v.videoWidth || !v.videoHeight || v.readyState < 2) return "";
+    const w = Math.min(480, v.videoWidth);
+    const h = Math.max(1, Math.round((v.videoHeight / v.videoWidth) * w));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    ctx.drawImage(v, 0, 0, w, h);
+    const url = canvas.toDataURL("image/jpeg", 0.7);
+    return url.startsWith("data:image/jpeg") && url.length < 350 * 1024 ? url : "";
+  } catch { return ""; }
+}
+
+/**
+ * A recording over LARGE_VIDEO_BYTES: offer to trim before saving. Resolves
+ * "trim", "save" (keep the whole video) or "cancel". A dialog inside the
+ * ticket, built as nodes (the page's CSP and Trusted Types never see markup).
+ */
+function _askTrimBeforeSave(modal: HTMLElement, sizeBytes: number): Promise<"trim" | "save" | "cancel"> {
+  return new Promise((resolve) => {
+    modal.querySelector("[data-tb-big-video]")?.remove();
+    const box = document.createElement("div");
+    box.setAttribute("data-tb-big-video", "");
+    box.setAttribute("role", "alertdialog");
+    box.setAttribute("aria-labelledby", "tb-big-video-text");
+    setInlineStyle(box, "position:absolute;left:50%;bottom:72px;transform:translateX(-50%);z-index:10;max-width:420px;width:calc(100% - 32px);padding:14px 16px;border-radius:12px;background:var(--tb-bg-modal,#151821);color:var(--tb-text-primary,#eef0f5);border:1px solid var(--tb-border-hover,#3a3a5e);box-shadow:0 12px 32px rgba(0,0,0,.35);font:13px/1.45 system-ui,sans-serif");
+    const p = document.createElement("p");
+    p.id = "tb-big-video-text";
+    setInlineStyle(p, "margin:0 0 10px");
+    p.textContent = `This recording is ${_formatBytes(sizeBytes)}. Trim it to the part that shows the bug before saving? You can also keep the whole video.`;
+    const row = document.createElement("div");
+    setInlineStyle(row, "display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap");
+    const done = (v: "trim" | "save" | "cancel") => { box.remove(); document.removeEventListener("keydown", onKey, true); resolve(v); };
+    const mk = (text: string, act: "trim" | "save" | "cancel", primary: boolean) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      b.setAttribute("data-tb-big-video-act", act);
+      b.className = primary ? "tb-qb-btn tb-qb-btn-primary" : "tb-qb-btn";
+      b.addEventListener("click", () => done(act));
+      return b;
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done("cancel"); } };
+    document.addEventListener("keydown", onKey, true);
+    const trimBtn = mk("Trim video", "trim", true);
+    row.append(mk("Cancel", "cancel", false), mk("Save full video", "save", false), trimBtn);
+    box.append(p, row);
+    (modal.querySelector(".tb-qb-shell") || modal).appendChild(box);
+    trimBtn.focus();
+  });
+}
+
+async function _saveTicketViaStore(
+  session: StoredSession,
+  mayDropShots: boolean,
+): Promise<{ ok: boolean; withoutShots: boolean; inStore?: boolean; message?: string }> {
+  let res = await saveTicketToStore(session);
+  if (!res.ok && (res.code === "too_large" || res.code === "storage_full") && mayDropShots && session.screenshots?.length) {
+    const originalShots = session.screenshots;
+    delete session.screenshots;
+    session.screenshotsDropped = true;
+    res = await saveTicketToStore(session);
+    if (res.ok) {
+      recordStorageStat("screenshots_dropped");
+      markSessionInStore(session.sessionId);
+      return { ok: true, withoutShots: true, inStore: true };
+    }
+    session.screenshots = originalShots;
+    delete session.screenshotsDropped;
+  }
+  if (res.ok) {
+    markSessionInStore(session.sessionId);
+    return { ok: true, withoutShots: false, inStore: true };
+  }
+  if (res.code === "transport" || res.code === "unavailable") {
+    return { ok: markSessionSaved(session.sessionId), withoutShots: false };
+  }
+  return { ok: false, withoutShots: false, message: "\u26a0 Could not save \u2014 " + res.error };
+}
+
 export async function showQuickBugCapture(
   root: HTMLElement,
   options?: { prefilledTitle?: string; prefilledDescription?: string; sessionId?: string }
@@ -553,7 +665,7 @@ function _buildDescription(session: StoredSession | null, prebuilt?: import("../
         .map((n) => {
           const status = n.status === 0 ? "Network Error" : String(n.status);
           const snippet = n.response ? ` — ${n.response.replace(/\s+/g, " ").slice(0, 80)}` : "";
-          return `- ${n.method || "—"} ${n.url.slice(0, 60)} → ${status}${snippet}`;
+          return `- ${n.method ? n.method + " " : ""}${n.url.slice(0, 60)} → ${status}${n.method ? "" : " (method unknown)"}${snippet}`;
         });
     }
   } catch {}
@@ -638,6 +750,10 @@ function _openModal(
   // (data.suppressVideo) since the last recording is global and would bleed
   // into older tickets.
   const video = !data.suppressVideo ? getSessionVideo(data.currentSession) : null;
+  // A recording that isn't this capture's (it started before it: the page
+  // changed, or a new capture began, mid-recording). Say so, never hide it.
+  const unattached = !data.suppressVideo && !video && !_dismissedUnattached.has(data.currentSession?.sessionId || "")
+    ? getUnattachedVideo(data.currentSession, getCachedSessions()) : null;
 
   // Severity badge \u2014 colors match SEVERITY_COLORS in issues-panel.
   // Priority is the tester's call \u2014 the dropdown starts as an unset
@@ -670,6 +786,7 @@ function _openModal(
         <option value="" disabled hidden${userPriority ? "" : " selected"}>${data.report?.priority ? `Priority (auto: ${priorityLabel(data.report.priority)})` : "Priority"}</option>
         ${(["high", "medium", "low"] as const).map((p) => `<option value="${p}"${userPriority === p ? " selected" : ""}>${priorityLabel(p)}</option>`).join("")}
       </select>
+      ${usesTicketStore() ? `<button data-action="open-home" class="tb-qb-theme-toggle" aria-label="Open Home" title="Home: every ticket you saved"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/></svg></button>` : ""}
       <button data-action="theme-toggle" class="tb-qb-theme-toggle" aria-label="Toggle theme" title="Toggle theme (light / dark / auto)">${_themeIcon()}</button>
       <button data-action="help-toggle" class="tb-qb-theme-toggle" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
       <button data-action="close" class="tb-qb-close" aria-label="Close">\u2715</button>
@@ -681,15 +798,26 @@ function _openModal(
       <!-- LEFT: title + replay preview + scrubber + thumbs + description -->
       <div class="tb-qb-left">
 
-        <div style="display:flex;align-items:center;gap:8px">
-          <label class="tb-qb-lbl" style="margin:0">Title</label>${data.draftRestored ? `
+        <div class="tb-qb-lbl-row" style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+          <label class="tb-qb-lbl" for="tb-qb-title" style="margin:0">Title</label>${data.draftRestored ? `
           <!-- Sibling of the label, NOT inside it: a button nested in a label
                becomes its implicit control, so clicking the word "Title"
                would fire Discard. -->
           <button data-action="discard-draft" title="This title and description were restored from your last unsaved ticket. Discard to start fresh from this capture." style="font:600 10px system-ui,sans-serif;color:var(--tb-accent,#FF5C6C);background:rgba(255,92,108,0.12);border:1px solid rgba(255,92,108,0.3);border-radius:999px;padding:2px 8px;cursor:pointer;text-transform:none;letter-spacing:0">Restored draft · Discard</button>` : ""}
+          <!-- "Write it for me": Chrome's on-device AI first (nothing leaves the
+               computer), else the user's own AI key. Fills the title and the
+               description (steps, expected, actual); Undo puts them back. -->
+          <button type="button" data-action="ai-write" title="Writes the title, steps, expected and actual result from what was captured: Chrome's on-device AI where it's available (nothing leaves your computer), else your own AI key." style="margin-left:auto;display:inline-flex;align-items:center;gap:5px;font:600 11px system-ui,sans-serif;color:var(--tb-text,#E6E6E6);background:transparent;border:1px solid var(--tb-border,rgba(255,255,255,0.14));border-radius:999px;padding:3px 10px;cursor:pointer">${_ic("sparkles")} <span>Write it for me</span></button>
+          <button type="button" data-action="ai-write-undo" hidden style="font:600 11px system-ui,sans-serif;color:var(--tb-muted,#A1A1AA);background:transparent;border:0;padding:3px 4px;cursor:pointer;text-decoration:underline">Undo</button>
         </div>
         <input id="tb-qb-title" type="text" value="${escapeHtml(data.title)}" class="tb-qb-input" />
 
+        ${unattached ? `
+          <div class="tb-qb-unattached" data-tb-unattached role="note">
+            <button type="button" class="tb-qb-unattached-x" data-action="dismiss-unattached" title="Hide this note (the recording stays kept aside)" aria-label="Hide this note"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+            <div><strong>A recording isn't attached to this ticket.</strong> It started at ${escapeHtml(new Date(unattached.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}, before this capture (${_formatVideoTime(unattached.durationMs)} · ${_formatBytes(unattached.sizeBytes)}), so it was kept aside, not lost.</div>
+            <div class="tb-qb-unattached-row"><button type="button" class="tb-qb-btn tb-qb-btn-primary" data-action="attach-recording">Attach to this ticket</button><button type="button" class="tb-qb-btn" data-action="download-unattached">Download it</button></div>
+          </div>` : ""}
         ${video ? `
           <div class="tb-qb-preview">
             <video id="tb-qb-video" controls preload="auto" playsinline src="${video.url || video.dataUrl}" class="tb-qb-video"></video>
@@ -816,7 +944,7 @@ function _openModal(
           <div data-panel="info" class="tb-qb-panel tb-qb-panel-active">${_buildInfoTab(data.report, data.currentSession)}</div>
           <div data-panel="console" class="tb-qb-panel" hidden>${_buildConsoleTab(data.report)}</div>
           <div data-panel="network" class="tb-qb-panel" hidden>${_buildNetworkTab(data.report)}</div>
-          <div data-panel="actions" class="tb-qb-panel" hidden>${_buildActionsTab(data.report)}</div>
+          <div data-panel="actions" class="tb-qb-panel" hidden>${_buildChecksBar(data.currentSession)}${_buildActionsTab(data.report)}</div>
           <div data-panel="ai" class="tb-qb-panel" hidden>${_buildAITab(data.report)}</div>
           ${annotationsCount ? `<div data-panel="annotations" class="tb-qb-panel" hidden>${_buildAnnotationsTab(data.currentSession)}</div>` : ""}
         </div>
@@ -826,12 +954,13 @@ function _openModal(
     <!-- Footer: export actions -->
     <div class="tb-qb-footer">
       <div class="tb-qb-actions">
-        <button data-action="save-ticket" class="tb-qb-btn tb-qb-btn-save${data.currentSession?.saved ? " tb-qb-btn-saved" : ""}" title="Save this ticket to your Saved Tickets list">
-          ${data.currentSession?.saved
+        <button data-action="save-ticket" class="tb-qb-btn tb-qb-btn-save${data.currentSession?.saved || data.currentSession?.inStore ? " tb-qb-btn-saved" : ""}" title="Save this ticket to your Saved Tickets list">
+          ${data.currentSession?.saved || data.currentSession?.inStore
             ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Saved`
             : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg> Save Ticket`}
         </button>
         ${_primarySendHtml()}
+        ${usesTestStore() ? `<button data-action="save-test" data-tb-test-footer class="tb-qb-btn" title="Keep these steps and checks as a test you can Replay after every fix (Home → Tests)">${_ic("replay")} Save as test</button>` : ""}
         <button data-action="ai-prompt" class="tb-qb-btn tb-qb-btn-ai" title="Turn this bug into a structured AI prompt and open it in Claude / ChatGPT to get a fix">${_ic("sparkles")} Fix with AI</button>
         <button data-action="export-replay" class="tb-qb-btn" title="Bundle the whole session into one offline .html you can share (full interactive replay — best for handing to a developer or an MCP-connected coding agent, not for pasting into a chat)">${_ic("fileCode")} Export replay (.html)<span style="opacity:.55;font-weight:400;margin-left:5px">· ${_formatBytes(_estimateHtmlExportBytes(data.report))}</span></button>
         <button data-action="export-har" class="tb-qb-btn" title="Export captured network activity as a standard .har file (opens in DevTools, Charles, Postman)">${_ic("network")} Export HAR</button>
@@ -842,14 +971,15 @@ function _openModal(
         <div class="tb-qb-more">
           <button data-action="more-toggle" class="tb-qb-btn tb-qb-more-btn" aria-haspopup="true" aria-expanded="false" title="More export options">More ▾</button>
           <div class="tb-qb-more-menu" data-open="false" role="menu">
+            ${usesTestStore() ? `<button data-action="save-test" data-tb-test-more class="tb-qb-more-item" role="menuitem" title="Keep these steps and checks as a test you can Replay after every fix (Home → Tests)">${_ic("replay")} Save as test</button>` : ""}
             <button data-action="export-zip" class="tb-qb-more-item" role="menuitem" title="Same offline replay, wrapped in a .zip — GitHub issues accept .zip attachments by drag-and-drop but reject .html">${_ic("fileCode")} Download .zip (attach to GitHub)</button>
-            <button data-action="export-spec" class="tb-qb-more-item" role="menuitem" title="A runnable Playwright test that replays this session and asserts the captured failure is gone — fails until the bug is fixed, passes after">${_ic("fileCode")} Download failing test (.spec.ts)</button>
+            <button data-action="export-spec" class="tb-qb-more-item" role="menuitem" title="A runnable Playwright test that replays this session, checks what you said each element should show (Check), and asserts the captured failure is gone — fails until the bug is fixed, passes after">${_ic("fileCode")} Download failing test (.spec.ts)</button>
             <button data-action="download-md" class="tb-qb-more-item" role="menuitem" title="Save a compact .md bug report — upload it to any AI agent or chat (no MCP needed)">${_ic("fileText")} Download report (.md)</button>
             <button data-action="export-ai-html" class="tb-qb-more-item" role="menuitem" title="Save a tiny text-only .html bug report — small enough to upload straight into a chat (Claude / ChatGPT), no MCP needed">${_ic("sparkles")} AI report (.html) — for chat</button>
             ${screenshots.length ? `<button data-action="download-screenshots" class="tb-qb-more-item" role="menuitem" title="Download the screenshot${screenshots.length === 1 ? "" : "s"} as image file${screenshots.length === 1 ? "" : "s"} to attach next to the report">${_ic("image")} Download screenshot${screenshots.length === 1 ? "" : "s"}</button>` : ""}
             ${_githubRepo ? `<button data-action="github" class="tb-qb-more-item" role="menuitem">${_ic("copy")} Copy GitHub markdown</button>` : ""}
-            ${(["github", "linear", "slack"] as const).filter((t) => t !== _primaryTarget()).map((t) => _sendButtonHtml(t, false)).join("")}
-            <button data-action="jira" class="tb-qb-more-item" role="menuitem" title="Copies the report as Jira markup for you to paste — TraceBug cannot file into Jira (its API is CORS-blocked for browsers)">${_ic("ticket")} Copy for Jira</button>
+            ${(_jiraSendable() ? ["github", "linear", "slack", "jira"] as const : ["github", "linear", "slack"] as const).filter((t) => t !== _primaryTarget()).map((t) => _sendButtonHtml(t, false)).join("")}
+            <button data-action="jira" class="tb-qb-more-item" role="menuitem" title="Copies the report as Jira markup for you to paste. To file it in Jira directly, connect Jira in TraceBug settings.">${_ic("ticket")} Copy for Jira</button>
             <button data-action="integrations-configure" class="tb-qb-more-item" role="menuitem">${_ic("settings")} Configure integrations…</button>
             <!-- The one promotional thing in an export, and therefore the one
                  thing that has to be removable before the file is sent on. -->
@@ -1137,6 +1267,11 @@ function _openModal(
   });
 
   // Theme toggle: cycle light → dark → auto and refresh the icon.
+  // Home (extension): every saved ticket, in a new tab. Saved or not, this
+  // ticket stays open here.
+  modal.querySelector('[data-action="open-home"]')?.addEventListener("click", () => {
+    try { window.dispatchEvent(new CustomEvent("tracebug-open-home")); } catch { /* no bridge */ }
+  });
   modal.querySelector('[data-action="theme-toggle"]')?.addEventListener("click", () => {
     _cycleTheme();
     const btn = modal.querySelector<HTMLButtonElement>('[data-action="theme-toggle"]');
@@ -1234,7 +1369,8 @@ function _openModal(
       || document.getElementById("tb-mcp-handoff")
       || document.getElementById("tb-ai-config")
       || document.getElementById("tb-int-config")
-      || document.getElementById("tb-share-consent");
+      || document.getElementById("tb-share-consent")
+      || document.getElementById("tb-qb-save-test");
     if (child) { child.remove(); return; }
     // The extension's Create panel is a layer too (Esc inside it is its own).
     const createPanel = document.querySelector("[data-tb-create-panel]");
@@ -1333,9 +1469,29 @@ function _openModal(
   // Saved Tickets list. Without saving, the list stays empty.
   const saveTicketBtn = modal.querySelector<HTMLButtonElement>('[data-action="save-ticket"]');
   if (saveTicketBtn) {
-    saveTicketBtn.addEventListener("click", () => {
+    saveTicketBtn.addEventListener("click", async () => {
       const sid = data.currentSession?.sessionId;
       if (!sid) return;
+      // Extension (owner, 2026-12-01): the recording is saved with the ticket.
+      // A big one gets an offer to trim first; never a limit.
+      const saveVideo = !data.suppressVideo && usesTicketStore() ? getSessionVideo(data.currentSession) : null;
+      if (saveVideo && saveVideo.sizeBytes > LARGE_VIDEO_BYTES && saveTicketBtn.dataset.tbBigOk !== String(saveVideo.sizeBytes)) {
+        const choice = await _askTrimBeforeSave(modal, saveVideo.sizeBytes);
+        if (choice === "trim") {
+          const trim = modal.querySelector<HTMLElement>("#tb-qb-trim");
+          trim?.scrollIntoView({ block: "center" });
+          trim?.querySelector<HTMLElement>("button, [tabindex='0'], input")?.focus();
+          return;
+        }
+        if (choice !== "save") return;
+        saveTicketBtn.dataset.tbBigOk = String(saveVideo.sizeBytes);
+      }
+      // A frame of the video for Home's card (the first screenshot wins there).
+      if (data.currentSession) {
+        const poster = saveVideo ? _videoPoster(modal) : "";
+        if (poster) data.currentSession.videoPoster = poster;
+        else delete data.currentSession.videoPoster;
+      }
       // Persist this ticket's screenshots onto the session record NOW.
       // Without this they were only stashed when the NEXT session started,
       // so a saved ticket lost its thumbnails if the SDK was torn down first
@@ -1359,29 +1515,44 @@ function _openModal(
         if (typed.title.trim()) data.currentSession.title = typed.title.trim();
         if (typed.description.trim()) data.currentSession.description = typed.description.trim();
       }
-      let savedOk = markSessionSaved(sid);
+      let savedOk = false;
       let withoutShots = false;
-      // Storage full \u2014 retry without screenshots (by far the heaviest part of
-      // a ticket). LIVE sessions only: a historical ticket's screenshots are
-      // already safely persisted and must never be sacrificed to force a
-      // re-save through. The drop is committed only if the retry actually
-      // succeeds; on a double failure the screenshots are restored so a later
-      // successful flush can't persist the loss.
-      if (!savedOk && !data.suppressVideo && data.currentSession?.screenshots?.length) {
-        const originalShots = data.currentSession.screenshots;
-        delete data.currentSession.screenshots;
-        data.currentSession.screenshotsDropped = true;
+      let savedInStore = false;
+      let failMessage = "\u26a0 Could not save \u2014 browser storage is full. Delete old saved tickets and try again.";
+      if (usesTicketStore() && data.currentSession) {
+        // ADR 011: the saved copy goes to the extension's store. "Saved" is
+        // shown only after the worker has read it back.
+        saveTicketBtn.disabled = true;
+        const out = await _saveTicketViaStore(data.currentSession, !data.suppressVideo);
+        saveTicketBtn.disabled = false;
+        savedOk = out.ok;
+        savedInStore = !!out.inStore;
+        withoutShots = out.withoutShots;
+        if (out.message) failMessage = out.message;
+      } else {
         savedOk = markSessionSaved(sid);
-        if (savedOk) {
-          recordStorageStat("screenshots_dropped");
-          withoutShots = true;
-        } else {
-          data.currentSession.screenshots = originalShots;
-          delete data.currentSession.screenshotsDropped;
+        // Storage full \u2014 retry without screenshots (by far the heaviest part of
+        // a ticket). LIVE sessions only: a historical ticket's screenshots are
+        // already safely persisted and must never be sacrificed to force a
+        // re-save through. The drop is committed only if the retry actually
+        // succeeds; on a double failure the screenshots are restored so a later
+        // successful flush can't persist the loss.
+        if (!savedOk && !data.suppressVideo && data.currentSession?.screenshots?.length) {
+          const originalShots = data.currentSession.screenshots;
+          delete data.currentSession.screenshots;
+          data.currentSession.screenshotsDropped = true;
+          savedOk = markSessionSaved(sid);
+          if (savedOk) {
+            recordStorageStat("screenshots_dropped");
+            withoutShots = true;
+          } else {
+            data.currentSession.screenshots = originalShots;
+            delete data.currentSession.screenshotsDropped;
+          }
         }
       }
       if (!savedOk) {
-        showToast("\u26a0 Could not save \u2014 browser storage is full. Delete old saved tickets and try again.", root);
+        showToast(failMessage, root);
         return;
       }
       // The ticket is persisted \u2014 the draft's job is done. Clearing it here is
@@ -1391,9 +1562,37 @@ function _openModal(
       setInnerHTML(saveTicketBtn, `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg> Saved`);
       saveTicketBtn.classList.add("tb-qb-btn-saved");
       saveTicketBtn.disabled = true;
+      // The recording goes in after the ticket (which is already saved), piece
+      // by piece; a failure leaves the ticket saved without it, and says so.
+      let videoNote = "";
+      if (savedInStore && saveVideo && data.currentSession) {
+        const label = saveTicketBtn.innerHTML;
+        saveTicketBtn.textContent = "Saving video…";
+        const vres = await saveTicketVideo(data.currentSession.sessionId, saveVideo, (f) => {
+          saveTicketBtn.textContent = `Saving video ${Math.round(f * 100)}%`;
+        });
+        setInnerHTML(saveTicketBtn, label);
+        videoNote = vres.ok ? " with its video" : " (its video couldn't be saved: " + (vres.error || "unknown error") + ")";
+      }
+      // Extension (owner, 2026-12-01): a ticket that reached TraceBug's store
+      // opens in Home, in a new tab, so the user sees where it lives. A
+      // fallback save on this page stays here (Home can't list it yet).
+      if (savedInStore && data.currentSession) {
+        try {
+          window.dispatchEvent(new CustomEvent("tracebug-open-home", {
+            // A string, not an object: Firefox content scripts can't read a
+            // page object's fields through its Xray wrapper.
+            detail: "#capture/" + encodeURIComponent(data.currentSession.sessionId),
+          }));
+        } catch { /* the toast still says where it is */ }
+      }
       showToast(withoutShots
-        ? "\u2713 Ticket saved without screenshots (storage full) \u2014 find it under Saved tickets on the toolbar"
-        : "\u2713 Ticket saved \u2014 find it under Saved tickets on the toolbar", root);
+        ? (savedInStore
+          ? "\u2713 Ticket saved without screenshots (storage full) \u2014 opened in Home"
+          : "\u2713 Ticket saved without screenshots (storage full) \u2014 find it under Saved tickets on the toolbar")
+        : (savedInStore
+          ? "\u2713 Ticket saved" + videoNote + " \u2014 opened in Home"
+          : "\u2713 Ticket saved \u2014 find it under Saved tickets on the toolbar"), root);
       // One-time OPTIONAL email ask at the 5th saved ticket \u2014 an ask, never a
       // wall (see milestone-ask.ts guardrails). Delayed so the toast lands
       // first; the card sits bottom-right, away from the toast. Both the card
@@ -1557,8 +1756,78 @@ ${report.steps}` : userDesc)
     }
   });
 
+  // Save as test (ADR 013): the capture's actions and checks, reviewed first.
+  const openSaveTest = () => {
+    if (!data.currentSession) {
+      showToast("Nothing to save yet — capture something first", root);
+      return;
+    }
+    try {
+      const report = buildReport(data.currentSession);
+      const failure = pickPrimaryFailure(report);
+      const test = testFromSession(data.currentSession, Date.now(), failure);
+      if (!test) {
+        showToast("No clicks or typing in this capture to replay", root);
+        return;
+      }
+      const title = getDraft().title.trim();
+      if (title) test.name = title.slice(0, 120);
+      const sessionId = data.currentSession.sessionId;
+      const lastPage = [...data.currentSession.events].reverse().find((e) => e.page)?.page || "";
+      openSaveTestDialog(modal, root, test, {
+        canAddCheck: !lastPage || lastPage === window.location.pathname,
+        // Same picker as the Actions tab's + Add a check: the ticket hides
+        // while the tester picks; the check is kept on the capture too.
+        onSaved: showOpenTest,
+        addCheck: (done) => {
+          const prevModal = modal.style.display;
+          const prevOverlay = overlay.style.display;
+          modal.style.display = "none";
+          overlay.style.display = "none";
+          let ev: TraceBugEvent | null = null;
+          const started = activateCheckPicker({
+            sink: (check) => { ev = addSessionCheck(sessionId, check); return !!ev; },
+            onDone: () => {
+              modal.style.display = prevModal;
+              overlay.style.display = prevOverlay;
+              redrawActions();
+              done(ev);
+            },
+          });
+          if (!started) { modal.style.display = prevModal; overlay.style.display = prevOverlay; }
+          return started;
+        },
+      });
+    } catch (err) {
+      console.warn("[TraceBug] Save as test failed:", err);
+      showToast("Couldn't build a test from this capture", root);
+    }
+  };
+  // Once this capture is saved as a test, the footer button opens it in Home
+  // instead of saving it again; More keeps "Save as a new test".
+  const showOpenTest = (id: string) => {
+    const foot = modal.querySelector<HTMLButtonElement>("[data-tb-test-footer]");
+    if (foot) {
+      foot.dataset.testId = id;
+      foot.title = "Open the test saved from this capture in TraceBug Home (Replay it there)";
+      setInnerHTML(foot, `${_ic("replay")} Open test in Home`);
+    }
+    const more = modal.querySelector<HTMLButtonElement>("[data-tb-test-more]");
+    if (more) setInnerHTML(more, `${_ic("replay")} Save as a new test`);
+  };
+  modal.querySelectorAll<HTMLButtonElement>('[data-action="save-test"]').forEach((b) => b.addEventListener("click", () => {
+    const id = b.dataset.testId;
+    if (!id) { openSaveTest(); return; }
+    try { window.dispatchEvent(new CustomEvent("tracebug-open-home", { detail: "#test/" + encodeURIComponent(id) })); } catch { /* no bridge */ }
+  }));
+  const savedFrom = data.currentSession?.sessionId;
+  if (savedFrom && usesTestStore()) {
+    void findTestFromSession(savedFrom).then((id) => { if (id && modal.isConnected) showOpenTest(id); });
+  }
+
   // Download failing test — a Playwright spec that replays the session and
-  // asserts the captured failure is gone. Red until fixed, green after.
+  // asserts the tester's checks and that the captured failure is gone. Red
+  // until fixed, green after.
   modal.querySelector('[data-action="export-spec"]')?.addEventListener("click", () => {
     if (!data.currentSession) {
       showToast("Nothing to export yet — capture something first", root);
@@ -1580,6 +1849,43 @@ ${report.steps}` : userDesc)
     } catch (err) {
       console.warn("[TraceBug] Failing-test export failed:", err);
       showToast("Test export failed", root);
+    }
+  });
+
+  // Expected-result checks in the Actions tab (Record & Replay): add one after
+  // the capture stopped (the modal steps aside while the tester picks), or take
+  // one out. Both rewrite the stored session, then redraw the tab.
+  const actionsPanel = modal.querySelector<HTMLElement>('[data-panel="actions"]');
+  const redrawActions = () => {
+    if (!actionsPanel || !data.currentSession) return;
+    const fresh = getCachedSessions().find((s) => s.sessionId === data.currentSession!.sessionId);
+    if (fresh) data.currentSession = fresh;
+    try { data.report = buildReport(data.currentSession); } catch {}
+    setInnerHTML(actionsPanel, _buildChecksBar(data.currentSession) + _buildActionsTab(data.report));
+  };
+  actionsPanel?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>("[data-action]");
+    if (!btn || !data.currentSession) return;
+    if (btn.dataset.action === "remove-check" && btn.dataset.eventId) {
+      if (removeSessionCheck(data.currentSession.sessionId, btn.dataset.eventId)) {
+        redrawActions();
+        showToast("Check removed", root);
+      }
+    } else if (btn.dataset.action === "add-check" && !btn.disabled) {
+      const sessionId = data.currentSession.sessionId;
+      const prevModal = modal.style.display;
+      const prevOverlay = overlay.style.display;
+      modal.style.display = "none";
+      overlay.style.display = "none";
+      const started = activateCheckPicker({
+        sink: (check) => !!addSessionCheck(sessionId, check),
+        onDone: (added) => {
+          modal.style.display = prevModal;
+          overlay.style.display = prevOverlay;
+          if (added) { redrawActions(); showToast("✓ Check added — the Playwright test now asserts it", root); }
+        },
+      });
+      if (!started) { modal.style.display = prevModal; overlay.style.display = prevOverlay; }
     }
   });
 
@@ -1911,6 +2217,55 @@ ${report.steps}` : userDesc)
     }
   };
 
+  // "Write it for me" (src/ai/ticket-writer.ts, writeTicket in llm-client).
+  const aiBtn = modal.querySelector<HTMLButtonElement>('[data-action="ai-write"]');
+  const aiUndo = modal.querySelector<HTMLButtonElement>('[data-action="ai-write-undo"]');
+  let aiBefore: { title: string; description: string } | null = null;
+  const fillDraft = (title: string, description: string) => {
+    const t = modal.querySelector<HTMLInputElement>("#tb-qb-title");
+    const d = modal.querySelector<HTMLTextAreaElement>("#tb-qb-desc");
+    const v = modal.querySelector<HTMLElement>("#tb-qb-desc-view");
+    if (t) { t.value = title; t.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (d) { d.value = description; d.dispatchEvent(new Event("input", { bubbles: true })); }
+    if (v && d) setInnerHTML(v, _descViewHtml(d.value));
+  };
+  aiBtn?.addEventListener("click", async () => {
+    const { title, description } = getFilingDraft();
+    const r = _reportFromDraft(title, description);
+    if (!r) { showToast("Nothing captured yet — take a screenshot or record first", root); return; }
+    const label = aiBtn.querySelector("span");
+    aiBtn.disabled = true;
+    if (label) label.textContent = "Writing…";
+    try {
+      const out = await writeTicket(r);
+      if (!out.ok) { showToast(out.message, root); return; }
+      aiBefore = { title, description };
+      // A description the user wrote stays, under the written one.
+      const keep = description;
+      fillDraft(out.written.title, writtenDescription(out.written) + (keep.trim() ? `\n\n---\n\n${keep}` : ""));
+      if (aiUndo) aiUndo.hidden = false;
+      showToast(out.via === "on-device" ? "✓ Written on this computer — check it before you send" : "✓ Written with your AI key — check it before you send", root);
+    } catch (err) {
+      if ((err as Error)?.name !== "TraceBugCancelled") showToast(`Couldn't write it: ${(err as Error)?.message || "error"}`, root);
+    } finally {
+      aiBtn.disabled = false;
+      if (label) label.textContent = "Write it for me";
+    }
+  });
+  aiUndo?.addEventListener("click", () => {
+    if (aiBefore) fillDraft(aiBefore.title, aiBefore.description);
+    aiBefore = null;
+    aiUndo.hidden = true;
+  });
+
+  // Jira — only offered once connected: the worker files it on the user's site.
+  const jiraHandler = async () => {
+    const { title, description } = getFilingDraft();
+    const r = _reportFromDraft(title, description);
+    if (!r) { showToast("Nothing captured yet — take a screenshot or record first", root); return; }
+    await _fileViaTracker("jira", r, root, screenshots, close);
+  };
+
   // Slack — copy Slack-formatted bug summary to clipboard.
   const slackHandler = async () => {
     const { title, description } = getFilingDraft();
@@ -1929,7 +2284,7 @@ ${report.steps}` : userDesc)
   // The send buttons, delegated: the footer's main one is redrawn when a
   // tracker connects (_refreshPrimarySend). Each action is in the footer once.
   modal.addEventListener("click", (e) => {
-    const btn = (e.target as HTMLElement).closest?.('[data-action="open-github"], [data-action="linear"], [data-action="slack"]');
+    const btn = (e.target as HTMLElement).closest?.('[data-action="open-github"], [data-action="linear"], [data-action="jira-send"], [data-action="slack"]');
     if (!btn || !modal.contains(btn)) return;
     const action = btn.getAttribute("data-action");
     // The docked Create panel is already open (maybe behind another tab):
@@ -1937,6 +2292,7 @@ ${report.steps}` : userDesc)
     if (action !== "slack" && _showDockedPanel()) return;
     if (action === "open-github") { if (_githubConfigured()) void openGhHandler(); }
     else if (action === "linear") void linearHandler();
+    else if (action === "jira-send") void jiraHandler();
     else void slackHandler();
   });
 
@@ -2383,6 +2739,24 @@ ${report.steps}` : userDesc)
       if (!_blockedShown && videoEl.readyState === 0) showBlockedNotice();
     }, 2500);
   }
+  // A recording from before this capture: attach it, or download it.
+  modal.querySelector('[data-action="attach-recording"]')?.addEventListener("click", () => {
+    const v = getLastVideoRecording();
+    const sid = data.currentSession?.sessionId;
+    if (!v || !sid || !data.currentSession) return;
+    data.currentSession.attachedVideoAt = v.startedAt;
+    setSessionAttachedVideo(sid, v.startedAt);
+    refreshQuickBugCapture(root).catch(() => {});
+  });
+  modal.querySelector('[data-action="dismiss-unattached"]')?.addEventListener("click", () => {
+    // Hidden for this ticket while the page is open; the recording itself stays kept aside.
+    _dismissedUnattached.add(data.currentSession?.sessionId || "");
+    modal.querySelector("[data-tb-unattached]")?.remove();
+  });
+  modal.querySelector('[data-action="download-unattached"]')?.addEventListener("click", () => {
+    const v = getLastVideoRecording();
+    if (v) downloadVideoRecording(v, _videoFilename(v));
+  });
   const videoDownloadBtn = modal.querySelector<HTMLButtonElement>('[data-action="download-video"]');
   if (videoDownloadBtn && video) {
     videoDownloadBtn.addEventListener("click", () => {
@@ -2531,7 +2905,7 @@ function _panelHintHost(modal: HTMLElement): HTMLElement {
 
 function _wireSendSplit(modal: HTMLElement): void {
   modal.addEventListener("click", (e) => {
-    const btn = (e.target as HTMLElement).closest?.('[data-action="open-github"], [data-action="linear"], [data-action="slack"]');
+    const btn = (e.target as HTMLElement).closest?.('[data-action="open-github"], [data-action="linear"], [data-action="jira-send"], [data-action="slack"]');
     if (btn && e.isTrusted) _panelHintHost(modal).dataset.tbPanelFocus = "create";
   }, true);
   modal.addEventListener("keydown", (e) => {
@@ -2588,7 +2962,8 @@ function _openSendPanel(modal: HTMLElement, focus: "create" | "picker"): void {
   if (_showDockedPanel()) return;
   const target = modal.querySelector<HTMLElement>("[data-tb-split-main]")?.dataset.target;
   const btn = target === "github" ? modal.querySelector<HTMLButtonElement>('[data-action="open-github"]')
-    : target === "linear" ? modal.querySelector<HTMLButtonElement>('[data-action="linear"]') : null;
+    : target === "linear" ? modal.querySelector<HTMLButtonElement>('[data-action="linear"]')
+    : target === "jira" ? modal.querySelector<HTMLButtonElement>('[data-action="jira-send"]') : null;
   if (!btn) return;
   _panelHintHost(modal).dataset.tbPanelFocus = focus;
   btn.click();
@@ -2605,11 +2980,11 @@ async function _fileViaTracker(
   // here would sit over the panel's Create row on a short window.
   if (!isExtensionMode()) showToast(`Creating ${TRACKER_LABELS[provider]}…`, root);
   try {
-    // Linear uploads its files; GitHub can't take files through its API, so it
-    // gets the first screenshot and the recording — for the panel's Copy /
-    // Download buttons after Create.
+    // Linear and Jira upload their files; GitHub can't take files through its
+    // API, so it gets the first screenshot and the recording — for the panel's
+    // Copy / Download buttons after Create.
     const attachments = !isExtensionMode() ? undefined
-      : provider === "linear" ? await _trackerAttachments(report, screenshots)
+      : provider === "linear" || provider === "jira" ? await _trackerAttachments(report, screenshots)
       : provider === "github" ? await _githubPanelFiles(screenshots) : undefined;
     const result = await createTrackerIssue(provider, report, undefined, attachments);
     const ref = result.ref ? ` ${result.ref}` : "";
@@ -2759,6 +3134,8 @@ const _LU: Record<string, string> = {
   wifi: '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>',
   signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/><path d="M22 4v16"/>',
   plug: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
+  // Save as test: a play-in-circle (Replay).
+  replay: '<circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/>',
   sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
   fileCode: '<path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/>',
   network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
@@ -3203,6 +3580,23 @@ function _buildActionsTab(report: import("../types").BugReport | null): string {
   return `<div class="tb-qb-chips">${items.map((i) => i.html).join("")}</div>`;
 }
 
+/** Top of the Actions tab: how many expected-result checks the ticket has and
+ *  a button to add one. Adding needs the page the bug was captured on (the
+ *  picker reads the live element), so on another page the button explains. */
+function _buildChecksBar(session: StoredSession | null): string {
+  if (!session) return "";
+  const n = session.events.filter((e) => e.type === "assertion").length;
+  const lastPage = [...session.events].reverse().find((e) => e.page)?.page || "";
+  const samePage = !lastPage || lastPage === window.location.pathname;
+  const text = n
+    ? `<span><strong>${n} check${n === 1 ? "" : "s"}</strong> · the Playwright test fails unless ${n === 1 ? "it holds" : "they hold"}</span>`
+    : `<span>No checks yet · the Playwright test only proves the error is gone. Add what the page should show.</span>`;
+  const btn = samePage
+    ? `<button type="button" class="tb-qb-btn tb-qb-btn-ghost" data-action="add-check" title="Pick an element on the page and say what it should show">+ Add a check</button>`
+    : `<button type="button" class="tb-qb-btn tb-qb-btn-ghost" data-action="add-check" disabled title="Open ${escapeHtml(lastPage)} (where this bug was captured) to add a check">+ Add a check</button>`;
+  return `<div class="tb-qb-checks-bar" data-checks-bar>${text}${btn}</div>`;
+}
+
 function _renderActionChip(chip: import("../types").ActionChip): string {
   const elPreview = chip.element ? _renderElementPreview(chip.element) : "";
   const detail = chip.detail
@@ -3216,11 +3610,16 @@ function _renderActionChip(chip: import("../types").ActionChip): string {
   const frust = chip.frustration
     ? `<span class="tb-qb-chip-frust tb-qb-chip-frust-${chip.frustration}" title="${chip.frustration === "rage" ? "Rage click — multiple rapid clicks on the same element" : chip.frustration === "dead" ? "Dead click — clicked again a few seconds later, as if nothing happened" : "Form abandoned — filled but never submitted"}">${chip.frustration === "rage" ? "⚡" : chip.frustration === "dead" ? "✕" : "↩"}</span>`
     : "";
-  const errClass = chip.isError || chip.frustration ? "tb-qb-chip-err" : "";
+  const errClass = chip.isError || chip.frustration ? "tb-qb-chip-err" : chip.kind === "check" ? "tb-qb-chip-check" : "";
+  // Checks (unlike recorded steps) are the tester's own claims, so they can be taken out.
+  const remove = chip.kind === "check" && chip.eventId
+    ? `<button type="button" class="tb-qb-chip-x" data-action="remove-check" data-event-id="${escapeHtml(chip.eventId)}" title="Remove this check" aria-label="Remove check">×</button>`
+    : "";
   return `<div class="tb-qb-chip ${errClass}">
     ${frust}
     <span class="tb-qb-chip-verb tb-qb-chip-verb-${chip.kind}">${escapeHtml(chip.verb)}</span>
     <span class="tb-qb-chip-body">${target}${elPreview}${detail}</span>
+    ${remove}
   </div>`;
 }
 
@@ -3599,6 +3998,7 @@ function _styleDetails(s: import("../style-evidence").StyleEvidence): string {
     if (s.contrast) {
       rows.push(`contrast: ${s.contrast.ratio}:1 (${s.contrast.aa ? "passes" : "FAILS"} WCAG AA) — ${s.contrast.foreground} on ${s.contrast.background}`);
     }
+    for (const h of s.spacing ?? []) rows.push(`layout hint: ${h}`);
   } catch {}
   return rows.join("\n");
 }
@@ -3630,6 +4030,7 @@ function _buildAnnotationsTab(session: StoredSession | null): string {
         <div class="tb-qb-note-sev">${escapeHtml(e.intent)} \u00b7 ${escapeHtml(e.severity)}</div>
         <div class="tb-qb-note-text">${escapeHtml(e.comment || "")}</div>
         <div class="tb-qb-note-line"><code>${escapeHtml(e.selector)}</code> \u2014 ${escapeHtml((e.innerText || "").slice(0, 60))}</div>
+        ${e.component && formatComponentLine(e.component) ? `<div class="tb-qb-note-line"><code>${escapeHtml(formatComponentLine(e.component))}</code></div>` : ""}
         ${e.styles ? `
         <details class="tb-qb-note-styles">
           <summary>${escapeHtml(_styleSummaryLine(e.styles))}</summary>
@@ -3731,11 +4132,14 @@ function _injectStyles(): void {
     /* ── Header ─────────────────────────────────────── */
     #${MODAL_ID} .tb-qb-header { display:flex; align-items:center; gap:12px; padding:16px 22px; border-bottom:1px solid var(--tb-border); flex-shrink:0; background:var(--tb-bg-primary); }
     #${MODAL_ID} .tb-qb-logo { font-size:20px; line-height:1; }
-    #${MODAL_ID} .tb-qb-titleblock { flex:1; min-width:0; }
-    #${MODAL_ID} .tb-qb-titletext { font-size:15px; font-weight:600; color:var(--tb-text-primary); letter-spacing:-0.01em; }
-    #${MODAL_ID} .tb-qb-sub { font-size:11px; color:var(--tb-text-muted); margin-top:3px; font-weight:500; }
+    #${MODAL_ID} .tb-qb-titleblock { flex:1 1 auto; min-width:120px; }
+    #${MODAL_ID} .tb-qb-titletext { font-size:15px; font-weight:600; color:var(--tb-text-primary); letter-spacing:-0.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #${MODAL_ID} .tb-qb-sub { font-size:11px; color:var(--tb-text-muted); margin-top:3px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     #${MODAL_ID} .tb-qb-sev { font-size:10px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; padding:5px 10px; border-radius:999px; white-space:nowrap; }
-    #${MODAL_ID} .tb-qb-priority { font-size:11px; font-weight:600; padding:5px 8px; border-radius:8px; background:var(--tb-btn-hover); color:var(--tb-text-primary); border:1px solid var(--tb-border); cursor:pointer; }
+    /* Sized here, not left to the page: a host rule like select{width:100%} (app.netlify.com)
+       stretched it across the header and squeezed the title to one word per line. */
+    #${MODAL_ID} .tb-qb-priority { flex:0 0 auto; width:auto; min-width:0; max-width:220px; height:auto; margin:0; font-size:11px; font-weight:600; padding:5px 8px; border-radius:8px; background:var(--tb-btn-hover); color:var(--tb-text-primary); border:1px solid var(--tb-border); cursor:pointer; }
+    #${MODAL_ID} .tb-qb-header > button { flex:0 0 auto; }
     #${MODAL_ID} .tb-qb-close { background:transparent; border:none; color:var(--tb-text-muted); cursor:pointer; font-size:16px; width:30px; height:30px; border-radius:8px; display:inline-flex; align-items:center; justify-content:center; transition:background 0.15s, color 0.15s; }
     #${MODAL_ID} .tb-qb-close:hover { background:var(--tb-btn-hover); color:var(--tb-text-primary); }
     #${MODAL_ID} .tb-qb-theme-toggle { background:transparent; border:1px solid var(--tb-border); color:var(--tb-text-muted); cursor:pointer; font-size:13px; width:30px; height:30px; border-radius:8px; display:inline-flex; align-items:center; justify-content:center; transition:all 0.15s; }
@@ -3748,7 +4152,8 @@ function _injectStyles(): void {
     #${MODAL_ID} .tb-qb-right { display:flex; flex-direction:column; min-width:0; overflow:hidden; background:var(--tb-bg-secondary); }
 
     /* ── Left pane ──────────────────────────────────── */
-    #${MODAL_ID} .tb-qb-lbl { font-size:10px; color:var(--tb-text-muted); display:block; margin-bottom:6px; text-transform:uppercase; letter-spacing:0.6px; font-weight:700; }
+    #${MODAL_ID} .tb-qb-lbl-row { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+    #${MODAL_ID} .tb-qb-lbl { font-size:12px; color:var(--tb-text-secondary); display:block; margin-bottom:10px; text-transform:uppercase; letter-spacing:0.5px; font-weight:700; }
     #${MODAL_ID} .tb-qb-input { width:100%; background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); color:var(--tb-text-primary); padding:10px 14px; font-size:14px; font-weight:500; font-family:inherit; margin-bottom:14px; outline:none; transition:border-color 0.15s, box-shadow 0.15s; }
     #${MODAL_ID} .tb-qb-input:hover { border-color:var(--tb-border-hover); }
     #${MODAL_ID} .tb-qb-preview { position:relative; border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); overflow:hidden; margin-bottom:8px; background:#000; display:flex; align-items:center; justify-content:center; }
@@ -3763,6 +4168,10 @@ function _injectStyles(): void {
     #${MODAL_ID} .tb-qb-grab-frame:hover { filter:brightness(1.25); transform:translateY(-1px); }
     #${MODAL_ID} .tb-qb-grab-frame svg { flex-shrink:0; }
     #${MODAL_ID} .tb-qb-video { display:block; width:100%; max-height:380px; background:#000; }
+    #${MODAL_ID} .tb-qb-unattached-x { float:right; margin:-4px -6px 0 8px; display:inline-flex; padding:4px; border:0; border-radius:6px; background:transparent; color:var(--tb-text-secondary,#9aa0aa); cursor:pointer; }
+    #${MODAL_ID} .tb-qb-unattached-x:hover { background:var(--tb-border,rgba(255,255,255,0.08)); color:var(--tb-text-primary,#e0e0e0); }
+    #${MODAL_ID} .tb-qb-unattached { margin:10px 0; padding:10px 12px; border-radius:10px; border:1px solid var(--tb-border-hover,#3a3a5e); background:var(--tb-bg-secondary,rgba(255,255,255,0.04)); font-size:12.5px; line-height:1.5; }
+    #${MODAL_ID} .tb-qb-unattached-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
     #${MODAL_ID} .tb-qb-img { display:block; max-width:100%; max-height:380px; width:auto; margin:0 auto; }
     ${trimBarCss(`#${MODAL_ID}`)}
     #${MODAL_ID} .tb-qb-vidmeta { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11px; color:var(--tb-text-muted); margin-bottom:12px; }
@@ -4023,6 +4432,12 @@ function _injectStyles(): void {
     #${MODAL_ID} .tb-qb-chip-verb-api { color:var(--tb-warning); }
     #${MODAL_ID} .tb-qb-chip-verb-error { color:var(--tb-error); }
     #${MODAL_ID} .tb-qb-chip-verb-mark { color:#ea580c; }
+    #${MODAL_ID} .tb-qb-chip-verb-check { color:var(--tb-success); }
+    #${MODAL_ID} .tb-qb-chip-check { border-left-color:var(--tb-success); }
+    #${MODAL_ID} .tb-qb-chip-x { flex:none; margin:0; padding:0 6px; background:none; border:0; border-radius:var(--tb-radius-sm); color:var(--tb-text-muted); font-size:16px; line-height:20px; cursor:pointer; }
+    #${MODAL_ID} .tb-qb-chip-x:hover, #${MODAL_ID} .tb-qb-chip-x:focus-visible { color:var(--tb-error); background:var(--tb-bg-secondary); }
+    #${MODAL_ID} .tb-qb-checks-bar { display:flex; align-items:center; gap:10px; justify-content:space-between; margin:0 0 10px; padding:9px 12px; border:1px dashed var(--tb-border); border-radius:var(--tb-radius-sm); font-size:12px; color:var(--tb-text-secondary); }
+    #${MODAL_ID} .tb-qb-checks-bar strong { color:var(--tb-text-primary); }
     #${MODAL_ID} .tb-qb-chip-body { flex:1; min-width:0; word-break:break-word; }
     #${MODAL_ID} .tb-qb-chip-detail { display:inline-block; margin-left:6px; color:var(--tb-text-primary); font-family:var(--tb-font-mono); }
     #${MODAL_ID} .tb-qb-chip-detail-err { color:var(--tb-error); }
@@ -4140,6 +4555,23 @@ function _injectStyles(): void {
     #${MODAL_ID} .tb-qb-confirm-card h3 { margin:0 0 8px; font-size:16px; font-weight:600; }
     #${MODAL_ID} .tb-qb-confirm-card p { margin:0 0 16px; font-size:13px; line-height:1.5; color:var(--tb-text-secondary); }
     #${MODAL_ID} .tb-qb-confirm-actions { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+    #${MODAL_ID} .tb-qb-test-card { max-width:520px; width:100%; max-height:calc(100% - 48px); display:flex; flex-direction:column; }
+    #${MODAL_ID} .tb-qb-test-name { display:flex; flex-direction:column; gap:4px; font-size:12px; font-weight:600; color:var(--tb-text-secondary); margin-bottom:10px; }
+    #${MODAL_ID} .tb-qb-test-name input { font:inherit; font-weight:400; font-size:13px; color:var(--tb-text-primary); background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-sm); padding:7px 9px; }
+    #${MODAL_ID} .tb-qb-test-steps { margin:0 0 8px; padding:0 0 0 24px; overflow:auto; min-height:60px; max-height:320px; font-size:13px; }
+    #${MODAL_ID} .tb-qb-test-step { padding:4px 0; border-bottom:1px solid var(--tb-border-subtle); }
+    #${MODAL_ID} .tb-qb-test-step > span { display:inline-block; max-width:calc(100% - 32px); overflow-wrap:anywhere; vertical-align:middle; }
+    #${MODAL_ID} .tb-qb-test-step.is-check > span { color:var(--tb-accent,#FF5C6C); }
+    #${MODAL_ID} .tb-qb-test-rm { float:right; background:none; border:0; color:var(--tb-text-secondary); cursor:pointer; padding:2px 6px; border-radius:4px; }
+    #${MODAL_ID} .tb-qb-test-rm:hover, #${MODAL_ID} .tb-qb-test-rm:focus-visible { color:var(--tb-text-primary); background:var(--tb-bg-secondary); }
+    #${MODAL_ID} .tb-qb-test-sum { font-size:12px; color:var(--tb-text-secondary); margin-bottom:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    #${MODAL_ID} .tb-qb-test-edit { display:flex; align-items:center; gap:8px; margin-top:4px; font-size:12px; color:var(--tb-text-secondary); }
+    #${MODAL_ID} .tb-qb-test-edit input[type="text"] { flex:1; min-width:0; font:inherit; font-size:12px; color:var(--tb-text-primary); background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-sm); padding:4px 7px; }
+    #${MODAL_ID} .tb-qb-test-edit input:disabled { opacity:.6; }
+    #${MODAL_ID} .tb-qb-test-edit label { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+    #${MODAL_ID} .tb-qb-test-name input[aria-invalid="true"] { border-color:var(--tb-accent,#FF5C6C); }
+    #${MODAL_ID} .tb-qb-test-note p, #${MODAL_ID} .tb-qb-test-err { font-size:12px; margin:0 0 8px; }
+    #${MODAL_ID} .tb-qb-test-err { color:var(--tb-accent,#FF5C6C); }
     #${MODAL_ID} .tb-qb-help { position:absolute; inset:0; background:rgba(0,0,0,0.6); backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; z-index:10; padding:24px; }
     #${MODAL_ID} .tb-qb-help-card { background:var(--tb-bg-primary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-md); padding:24px 28px; max-width:420px; width:100%; box-shadow:var(--tb-shadow-md); }
     #${MODAL_ID} .tb-qb-help-title { font-size:14px; font-weight:600; margin-bottom:16px; color:var(--tb-text-primary); letter-spacing:-0.01em; }
@@ -4266,33 +4698,47 @@ function showAIPromptPopover(_anchor: HTMLElement, prompt: string, _root: HTMLEl
     ">${escaped}</pre>
 
     <div style="padding:12px 14px;display:flex;gap:8px;flex-wrap:wrap;background:#11151A">
-      <button data-ai-action="claude" style="
-        flex:1 1 140px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+      <button data-ai-action="claude-code" title="Opens Claude Code in a terminal with the prompt filled in (claude-cli://)" style="
+        flex:1 1 150px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
         padding:10px 14px;border:0;border-radius:8px;cursor:pointer;
         background:#CC785C;color:#fff;font:600 13px system-ui,-apple-system,sans-serif;
-      ">
-        <span style="width:18px;height:18px;border-radius:4px;background:rgba(255,255,255,0.18);display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700">C</span>
-        Open in Claude
-      </button>
-      <button data-ai-action="chatgpt" style="
-        flex:1 1 140px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
-        padding:10px 14px;border:0;border-radius:8px;cursor:pointer;
-        background:#10A37F;color:#fff;font:600 13px system-ui,-apple-system,sans-serif;
-      ">
-        <span style="width:18px;height:18px;border-radius:50%;background:rgba(255,255,255,0.18);display:inline-flex;align-items:center;justify-content:center;font-size:9px;font-weight:700">AI</span>
-        Open in ChatGPT
-      </button>
+      ">Claude Code</button>
       <button data-ai-action="copy" style="
         display:inline-flex;align-items:center;justify-content:center;gap:6px;
         padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
         background:transparent;color:#FAFAFA;font:600 13px system-ui,-apple-system,sans-serif;
       ">${_ic("copy")} Copy again</button>
+      <button data-ai-action="more" aria-expanded="false" aria-controls="tb-ai-more" style="
+        display:inline-flex;align-items:center;justify-content:center;gap:6px;
+        padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
+        background:transparent;color:#A1A1AA;font:600 13px system-ui,-apple-system,sans-serif;
+      ">More ▾</button>
       <button data-ai-action="close" aria-label="Close" style="
         display:inline-flex;align-items:center;justify-content:center;
         width:38px;padding:10px 0;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
         background:transparent;color:#A1A1AA;font:600 14px system-ui,-apple-system,sans-serif;
       ">✕</button>
     </div>
+    <!-- One default path (PLAN-qa-workflow P0): Claude Code, or Copy. The
+         other apps are one click away, not five equal choices. -->
+    <div id="tb-ai-more" hidden style="padding:0 14px 12px;display:flex;gap:8px;flex-wrap:wrap;background:#11151A">
+      <button data-ai-action="claude-app" title="Opens the Claude desktop app on a new chat (claude://)" style="
+        flex:1 1 110px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+        padding:10px 14px;border:1px solid rgba(204,120,92,0.6);border-radius:8px;cursor:pointer;
+        background:transparent;color:#F2B8A3;font:600 13px system-ui,-apple-system,sans-serif;
+      ">Claude app</button>
+      <button data-ai-action="claude" title="Opens claude.ai in a new tab" style="
+        flex:1 1 110px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+        padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
+        background:transparent;color:#FAFAFA;font:600 13px system-ui,-apple-system,sans-serif;
+      ">Claude web</button>
+      <button data-ai-action="chatgpt" title="Opens ChatGPT in a new tab" style="
+        flex:1 1 110px;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+        padding:10px 14px;border:1px solid rgba(255,255,255,0.12);border-radius:8px;cursor:pointer;
+        background:transparent;color:#FAFAFA;font:600 13px system-ui,-apple-system,sans-serif;
+      ">ChatGPT</button>
+    </div>
+    <div style="padding:0 14px 12px;background:#11151A;font-size:11px;color:#8A8F98">${escapeHtml(CLAUDE_CODE_HINT)}</div>
   `);
   overlay.appendChild(card);
   // Append INSIDE the open ticket modal so it shares the same stacking context
@@ -4312,7 +4758,17 @@ function showAIPromptPopover(_anchor: HTMLElement, prompt: string, _root: HTMLEl
   overlay.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
     const action = target.closest("[data-ai-action]")?.getAttribute("data-ai-action");
-    if (action === "claude") { openInClaude(prompt); close(); }
+    // Desktop apps first (owner, 2026-12-01). The prompt is already on the
+    // clipboard, so a long one that doesn't fit the link can be pasted.
+    if (action === "more") {
+      const more = card.querySelector<HTMLElement>("#tb-ai-more");
+      const btn = target.closest<HTMLElement>("[data-ai-action]");
+      if (more && btn) { more.hidden = !more.hidden; btn.setAttribute("aria-expanded", String(!more.hidden)); }
+      return;
+    }
+    if (action === "claude-code") { openInClaudeCode(prompt); close(); }
+    else if (action === "claude-app") { openInClaudeApp(prompt); close(); }
+    else if (action === "claude") { openInClaude(prompt); close(); }
     else if (action === "chatgpt") { openInChatGPT(prompt); close(); }
     else if (action === "copy") {
       void _copyToClipboard(prompt);
@@ -4367,34 +4823,8 @@ function showMcpHandoffCard(filename: string, sizeBytes?: number): void {
          Pasting into a <strong>chat</strong> (Claude / ChatGPT) instead? Don't upload this replay file${sizeNote} — use <strong>AI report (.html)</strong> or <strong>Download report (.md)</strong> from the <strong>More&nbsp;▾</strong> menu. Both are a few KB of plain text built for chat.
        </div>`;
 
-  // One-time MCP setup per tool — the prompt is identical everywhere; only
-  // the "register the server" command differs. Default: Claude Code.
-  // `cmd` is exactly what gets copied, so it must paste as-is: the JSON ones
-  // used to start with "Add to .cursor/mcp.json:", which no file accepts.
-  // `where` says where it goes.
-  const MCP_JSON = '{"mcpServers":{"tracebug":{"command":"npx","args":["-y","tracebug","mcp"]}}}';
-  const MCP_SETUP: Record<string, { label: string; cmd: string; where: string }> = {
-    claude: {
-      label: "Claude Code",
-      cmd: CLAUDE_MCP_ADD,
-      where: "Run once in a terminal, then restart Claude Code. Native Windows: put cmd /c before npx.",
-    },
-    cursor: {
-      label: "Cursor",
-      cmd: MCP_JSON,
-      where: "Paste into .cursor/mcp.json in the project (or ~/.cursor/mcp.json for every project).",
-    },
-    windsurf: {
-      label: "Windsurf",
-      cmd: MCP_JSON,
-      where: "Paste into ~/.codeium/windsurf/mcp_config.json, then refresh MCP servers in Cascade.",
-    },
-    vscode: {
-      label: "VS Code",
-      cmd: 'code --add-mcp "{\\"name\\":\\"tracebug\\",\\"command\\":\\"npx\\",\\"args\\":[\\"-y\\",\\"tracebug\\",\\"mcp\\"]}"',
-      where: "Run once in a terminal (Copilot agent mode).",
-    },
-  };
+  // One-time MCP setup per tool (src/exporters/agent-setup.ts, shared with
+  // Home's Agent tab). Default: Claude Code.
   let mcpTool = "claude";
 
   // Same overlay/card look as showAIPromptPopover — shares its stylesheet

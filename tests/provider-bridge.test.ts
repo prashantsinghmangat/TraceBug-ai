@@ -59,8 +59,17 @@ const pageSender = (over: Record<string, unknown> = {}) => ({
 const goodIssue = { title: 'Login fails', body: 'Steps: 1. click' };
 
 describe('verb allowlist', () => {
-  it('allows exactly the two provider verbs', () => {
-    expect(B.VERBS).toEqual(['tb:provider:send', 'tb:llm:analyze']);
+  it('allows exactly the three provider verbs', () => {
+    expect(B.VERBS).toEqual(['tb:provider:send', 'tb:llm:analyze', 'tb:ai:local']);
+  });
+
+  it('"Write it for me": the on-device verb takes a prompt only; the key path may name the write task', () => {
+    const local = B.validateRequest('tb:ai:local', { payload: { prompt: 'session' } }, EXT_ID, pageSender());
+    expect(local).toMatchObject({ ok: true, kind: 'local-ai' });
+    expect(B.validateRequest('tb:ai:local', { payload: { prompt: 'x', model: 'gpt' } }, EXT_ID, pageSender()).ok).toBe(false);
+    const write = B.validateRequest('tb:llm:analyze', { payload: { prompt: 'x', task: 'write' } }, EXT_ID, pageSender());
+    expect(write).toMatchObject({ ok: true, kind: 'llm', payload: { prompt: 'x', task: 'write' } });
+    expect(B.validateRequest('tb:llm:analyze', { payload: { prompt: 'x', task: 'exfiltrate' } }, EXT_ID, pageSender()).ok).toBe(false);
   });
 
   it.each([
@@ -194,6 +203,17 @@ describe('payload validation', () => {
     expect(B.validatePayload('llm', { prompt: 'why' }).ok).toBe(true);
   });
 
+  it('Jira: title + body, plus the optional wiki markup (on every issue send)', () => {
+    expect(B.validatePayload('jira', goodIssue).ok).toBe(true);
+    const v = B.validatePayload('jira', { ...goodIssue, wiki: 'h3. Steps' });
+    expect(v.ok).toBe(true);
+    expect(Object.keys(v.payload!).sort()).toEqual(['body', 'title', 'wiki']);
+    expect(B.validatePayload('github', { ...goodIssue, wiki: 'h3. x' }).ok).toBe(true);
+    expect(B.validatePayload('jira', { ...goodIssue, wiki: 42 }).ok).toBe(false);
+    expect(B.validatePayload('slack', { text: 'hi', wiki: 'x' }).ok).toBe(false);
+    expect(B.validatePayload('jira', { ...goodIssue, site: 'https://evil.test' }).error).toContain('site');
+  });
+
   it('rebuilds the payload rather than passing the page object through', () => {
     const v = B.validatePayload('github', goodIssue);
     expect(Object.keys(v.payload!).sort()).toEqual(['body', 'title']);
@@ -223,7 +243,7 @@ describe('payload validation', () => {
   });
 
   it('rejects an unknown provider', () => {
-    const v = B.validateRequest('tb:provider:send', { provider: 'jira', payload: goodIssue }, EXT_ID, pageSender());
+    const v = B.validateRequest('tb:provider:send', { provider: 'gitlab', payload: goodIssue }, EXT_ID, pageSender());
     expect(v.ok).toBe(false);
     expect(v.error).toMatch(/unknown provider/i);
   });

@@ -100,7 +100,7 @@ function renderWarnings(list) {
 // below come from the worker over tb:tracker:* messages, which it answers only
 // for extension pages. Rendered with textContent, like everything else here.
 
-const ISSUE_TRACKERS = ["github", "linear"];
+const ISSUE_TRACKERS = ["github", "linear", "jira"];
 
 // The files this send carries (names, types, sizes — the bytes stay in the
 // worker). Linear uploads them; GitHub can't.
@@ -122,7 +122,7 @@ function renderAttachNote(trackerId) {
   const ask = trackerId === "linear" && t && t.uploadOrigins && t.uploadOrigins.length && !t.uploadGranted
     ? " · Linear stores attachments on " + t.uploadWhere + "; Chrome asks once when you create."
     : "";
-  if (trackerId === "linear") out.textContent = "Attaches: " + list + ask;
+  if (trackerId === "linear" || trackerId === "jira") out.textContent = "Attaches: " + list + ask;
   else if (EMBED) {
     // One short line above the footer.
     const img = REQ_ATTACH.some((a) => /^image\//.test(a.type));
@@ -244,8 +244,9 @@ function setStatus(t) {
 /** The tile shows the selected tracker's mark. */
 function setMark(t) {
   if (!$("markGithub")) return;
-  show("markGithub", !t || t.id !== "linear");
+  show("markGithub", !t || (t.id !== "linear" && t.id !== "jira"));
   show("markLinear", !!t && t.id === "linear");
+  show("markJira", !!t && t.id === "jira");
 }
 
 function menuOpen() {
@@ -346,6 +347,22 @@ async function selectTracker(id) {
   show("repoNote", false);
   // The ticket's tab is named after the tracker (an id, nothing else).
   if (EMBED) postParent({ type: "tb-panel-tracker", tracker: t.id });
+
+  if (!t.connected && t.id === "jira") {
+    // Jira's sign-in is three fields and a site permission: Settings has the form.
+    show("pickBox", false);
+    show("connectBox", true);
+    show("tokenBox", false);
+    show("tokenBack", false);
+    syncFooter();
+    put("connectTitle", "Connect Jira");
+    put("connectText", "Add your Jira site, email and an API token in TraceBug settings, then come back here. They stay in this browser.");
+    show("connect", true);
+    show("connectMark", false);
+    put($("connectLabel") ? "connectLabel" : "connect", "Set up Jira in Settings");
+    syncCreateButton();
+    return;
+  }
 
   if (!t.connected) {
     show("pickBox", false);
@@ -514,6 +531,7 @@ function accountText(t) {
   if (t.id === "github") {
     return t.via === "oauth" ? "Signed in" + (t.account ? " as " + t.account : "") + " · GitHub App" : "Using a personal token" + hint;
   }
+  if (t.id === "jira") return "on " + (t.siteHost || "your Jira site") + hint;
   return t.via === "oauth" ? (t.account ? "as " + t.account : "signed in") : "with a token" + hint;
 }
 
@@ -642,8 +660,8 @@ async function checkPrefill(t) {
   const useDef = pf.from === "site" && def && def !== pf.container && await usable(def);
   if (!selectedContainer() && useDef) $("container").value = def;
   // Linear team ids are opaque: name GitHub repos, describe Linear teams.
-  const gone = t.id === "github" ? pf.container : "The team you used last";
-  const now = t.id === "github" ? "your default " + def : "your default team";
+  const gone = t.id !== "linear" ? pf.container : "The team you used last";
+  const now = t.id !== "linear" ? "your default " + def : "your default team";
   panelMsg(gone + " is no longer available" + (useDef ? ", using " + now + "." : ". Pick one below."));
   syncCreateButton();
 }
@@ -693,6 +711,27 @@ async function loadFields(useRemembered) {
 
 function renderField(spec) {
   const PF = self.TraceBugPanelFields;
+  if (spec.kind === "text") {
+    // Typed values (Jira labels): one input, written to panel.picks.
+    const wrap = document.createElement("div");
+    wrap.className = "pblock";
+    const lab = document.createElement("label");
+    lab.className = "plabel";
+    lab.textContent = spec.label;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = "f_" + spec.key;
+    input.dataset.field = spec.key;
+    input.maxLength = 300;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.value = typeof panel.picks[spec.key] === "string" ? panel.picks[spec.key] : "";
+    lab.htmlFor = input.id;
+    input.addEventListener("input", () => { panel.picks[spec.key] = input.value; });
+    wrap.append(lab, input);
+    if (spec.note) wrap.appendChild(noteEl(spec.note));
+    return wrap;
+  }
   if (spec.kind === "single") {
     const wrap = document.createElement("div");
     wrap.className = "pblock";
@@ -703,10 +742,13 @@ function renderField(spec) {
     sel.dataset.field = spec.key;
     sel.id = "f_" + spec.key;
     lab.htmlFor = sel.id;
-    const none = document.createElement("option");
-    none.value = "";
-    none.textContent = "—";
-    sel.appendChild(none);
+    // A required pick (Jira's issue type) has no empty choice.
+    if (!spec.required) {
+      const none = document.createElement("option");
+      none.value = "";
+      none.textContent = "—";
+      sel.appendChild(none);
+    }
     (spec.options || []).forEach((op) => {
       const o = document.createElement("option");
       o.value = String(op.id);
@@ -897,6 +939,18 @@ function openExternal(url) {
   try { chrome.tabs.create({ url: u.toString(), active: true }); } catch {}
 }
 
+/** Settings → Integrations with Jira's form open. Coming back, the panel reloads its status on focus. */
+function openJiraSettings() {
+  try { chrome.tabs.create({ url: chrome.runtime.getURL("options.html#integrations:token=jira"), active: true }); } catch {}
+  panelMsg("Set up Jira in the Settings tab, then come back: this panel picks it up.");
+  const again = async () => {
+    window.removeEventListener("focus", again);
+    const t = panel.current;
+    if (t && t.id === "jira") await refreshAfterAuthChange("jira");
+  };
+  window.addEventListener("focus", again);
+}
+
 // ── "Use a token instead" (panel only) ─────────────────────────────────────
 // The token is typed into THIS frame, sent to the worker (which checks it
 // against the API and saves it), and cleared. It is never posted to the page.
@@ -1044,6 +1098,7 @@ function checkRepoAllowed() {
 
 async function onConnect() {
   const t = panel.current;
+  if (t && t.id === "jira" && !t.connected) { openJiraSettings(); return; }
   if (!t || !t.canConnect) return;
   const granted = await requestPermissions(t.connectPermissions);
   if (!granted) { panelMsg("TraceBug needs that permission to sign in to " + t.label + ".", true); return; }
@@ -1325,6 +1380,15 @@ function wirePanel() {
 
 const ISSUE_HOSTS = { github: ["github.com"], linear: ["linear.app"] };
 
+/** Hosts an issue link may open on: Jira's is the connected site's own. */
+function issueHostsFor(tracker) {
+  if (tracker === "jira") {
+    const t = rowFor("jira");
+    return t && t.siteHost ? [t.siteHost] : [];
+  }
+  return ISSUE_HOSTS[tracker] || [];
+}
+
 async function createIssue(e) {
   if (decided || panel.busy || $("send").disabled) return;
   // In the page, only a real click (or key press) — not one a script made.
@@ -1379,8 +1443,22 @@ async function createIssue(e) {
     : error, true);
   // Blocked by single sign-on: nothing was filed; authorise, then Retry.
   if (res && res.sso) showSso([res.sso], "");
+  // Jira refused a field TraceBug doesn't fill: finish in Jira (its own site only).
+  if (res && res.openUrl && choice.tracker === "jira") showOpenInJira(res.openUrl);
   $("send").textContent = "Retry";
   syncCreateButton();
+}
+
+function showOpenInJira(url) {
+  const el = $("panelMsg");
+  let u;
+  try { u = new URL(url); } catch { return; }
+  if (!el || u.protocol !== "https:" || !issueHostsFor("jira").includes(u.hostname)) return;
+  const a = document.createElement("a");
+  a.href = "#";
+  a.textContent = "Open in Jira";
+  a.addEventListener("click", (e) => { e.preventDefault(); openExternal(u.toString()); });
+  el.append(" ", a);
 }
 
 function showDone(tracker, r) {
@@ -1399,15 +1477,19 @@ function showDone(tracker, r) {
     put("doneTitle", r.ref ? "Issue " + r.ref + " created" : "Issue created");
     const repo = tracker === "github" && /^[\w.-]+\/[\w.-]+$/.test(selectedContainer()) ? selectedContainer() + " " : "";
     put("issueWhere", repo);
-    put("issueOpenText", tracker === "linear" ? "Open in Linear" : "Open on GitHub");
+    put("issueOpenText", tracker === "linear" ? "Open in Linear" : tracker === "jira" ? "Open in Jira" : "Open on GitHub");
   }
   const missing = Array.isArray(r.notAttached) && r.notAttached.length
     ? " Not attached: " + r.notAttached.map((m) => m.name + " — " + m.reason).join("; ") + "."
     : "";
   const attached = r.attached ? " " + r.attached + (r.attached === 1 ? " file" : " files") + " attached." : "";
+  // Jira's create screen refused these; the issue went without them.
+  const skipped = Array.isArray(r.skippedFields) && r.skippedFields.length
+    ? " Left out (not on this project's create screen): " + r.skippedFields.join(", ") + "."
+    : "";
   put("doneNote", (r.found
     ? "It had already been created — TraceBug found it rather than filing it twice."
-    : (!EMBED && r.label ? r.label + " · " : "") + "Your ticket in TraceBug is unchanged.") + attached + missing);
+    : (!EMBED && r.label ? r.label + " · " : "") + "Your ticket in TraceBug is unchanged.") + attached + skipped + missing);
   show("attachNote", false);
   show("copyShot", tracker === "github" && canCopyShot());
   if (tracker === "github") showDownloads();
@@ -1503,7 +1585,7 @@ function openIssue() {
   const link = $("issueLink");
   let u;
   try { u = new URL(link.dataset.url || ""); } catch { return; }
-  const hosts = ISSUE_HOSTS[link.dataset.tracker] || [];
+  const hosts = issueHostsFor(link.dataset.tracker);
   if (u.protocol !== "https:" || !hosts.includes(u.hostname)) return;
   openExternal(u.toString());
 }

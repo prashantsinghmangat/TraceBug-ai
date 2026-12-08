@@ -4,7 +4,8 @@
 
 import { BugReport } from "./types";
 import { formatTimelineText } from "./timeline-builder";
-import { formatStyleSummary } from "./style-evidence";
+import { endReasonText } from "./recording-end";
+import { elementEvidenceLines } from "./agent-handoff";
 import { formatRootCauseLine, severityTitlePrefix, severityBadge } from "./report-builder";
 
 // GitHub URL prefill has a ~8KB practical limit (some browsers/proxies cap at 6-8KB)
@@ -173,14 +174,7 @@ export function generateGitHubIssue(
     md += `### Element Evidence\n\n`;
     for (const a of report.elementAnnotations) {
       md += `- **[${a.intent}/${a.severity}]** \`${a.selector}\` — ${a.comment}\n`;
-      if (a.styles) {
-        try {
-          md += `  - ${formatStyleSummary(a.styles)}\n`;
-          if (a.styles.contrast && !a.styles.contrast.aa) {
-            md += `  - ⚠ Text contrast **${a.styles.contrast.ratio}:1** fails WCAG AA (${a.styles.contrast.foreground} on ${a.styles.contrast.background})\n`;
-          }
-        } catch {}
-      }
+      for (const line of elementEvidenceLines(a)) md += `  - ${line}\n`;
     }
     md += `\n`;
   }
@@ -250,6 +244,7 @@ export function generateGitHubIssue(
     md += filed
       ? `> A screen recording was captured (${formatVideoMeta(v)}). It isn't attached here — ask the reporter for it.\n\n`
       : `> Drag and drop the downloaded recording: \`${filename}\` (${formatVideoMeta(v)})\n\n`;
+    if (v.endReason) md += `> ${endReasonText(v.endReason)}\n\n`;
     if (v.comments.length > 0) {
       md += `**Timestamped comments:**\n\n`;
       for (const c of v.comments) {

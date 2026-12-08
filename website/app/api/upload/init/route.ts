@@ -11,7 +11,7 @@ import { generateShareToken } from "@/lib/share-token";
 import type { UploadInitRequest, UploadInitResponse } from "@/lib/types";
 
 export async function POST(req: Request) {
-  const supabase = createSupabaseServerClient();
+  const supabase = await createSupabaseServerClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 

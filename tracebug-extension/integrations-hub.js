@@ -20,14 +20,14 @@
   const C = () => root.TraceBugTrackerConnect;
 
   // Small inline marks (no remote loads). src/ui/brand-logos.ts carries the
-  // ticket's copies of GitHub/Linear/Slack — keep the two in step.
+  // ticket's copies of GitHub/Linear/Jira/Slack — keep the two in step.
   const LOGOS = {
     github: '<path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.82 1.19 3.08 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>',
     linear: '<path fill="#5E6AD2" d="M1.2 13.9a11 11 0 0 0 8.9 8.9L1.2 13.9Zm-.2-3 12.1 12.1c.9-.1 1.8-.3 2.6-.6L1.6 8.3c-.3.8-.5 1.7-.6 2.6Zm1.4-4.3 15 15c.7-.4 1.3-.9 1.9-1.4L3.8 4.7c-.5.6-1 1.2-1.4 1.9ZM5.3 3.4A11 11 0 1 1 20.6 18.7L5.3 3.4Z"/>',
     slack: '<rect x="2" y="9.5" width="9" height="3.4" rx="1.7" fill="#36C5F0"/><rect x="9.5" y="2" width="3.4" height="9" rx="1.7" fill="#2EB67D"/><rect x="13" y="11.1" width="9" height="3.4" rx="1.7" fill="#E01E5A"/><rect x="11.1" y="13" width="3.4" height="9" rx="1.7" fill="#ECB22E"/>',
     gitlab: '<path fill="#E24329" d="m12 22.3 4.1-12.7H7.9L12 22.3Z"/><path fill="#FC6D26" d="M12 22.3 7.9 9.6H2.1L12 22.3Zm0 0 4.1-12.7h5.8L12 22.3Z"/><path fill="#FCA326" d="M2.1 9.6.9 13.3c-.1.3 0 .7.3.9L12 22.3 2.1 9.6Zm19.8 0 1.2 3.7c.1.3 0 .7-.3.9L12 22.3l9.9-12.7Z"/><path fill="#E24329" d="M2.1 9.6h5.8L5.4 1.9c-.1-.4-.7-.4-.8 0L2.1 9.6Zm19.8 0h-5.8l2.5-7.7c.1-.4.7-.4.8 0l2.5 7.7Z"/>',
     azure: '<path fill="#0078D4" d="M22 5.6v12.2l-5 4.1-7.8-2.8V22l-4.4-5.8 12.8 1V6.2L22 5.6ZM17.7 6.2 10.5 1.8v2.9L3.9 6.6 2 9.1v5.5l2.8 1.2V8.7l12.9-2.5Z"/>',
-    jira: '<path fill="#2684FF" d="M22.2 11.3 12.7 1.8 12 1.1 4.8 8.3 1.8 11.3a1 1 0 0 0 0 1.4l6.5 6.5L12 23l7.2-7.2.1-.1 2.9-2.9a1 1 0 0 0 0-1.5ZM12 15.2 8.8 12 12 8.8l3.2 3.2L12 15.2Z"/>',
+    jira: '<path fill="#2684FF" d="M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005Zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001ZM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z"/>',
   };
   const NAMES = { github: "GitHub", linear: "Linear", slack: "Slack", gitlab: "GitLab", azure: "Azure DevOps", jira: "Jira" };
 
@@ -50,6 +50,13 @@
       getTokenUrl: "https://linear.app/settings/account/security",
       getTokenText: "Get a key in Linear",
     },
+    // No sign-in (ADR 010): the site, the account email and a token, entered in Settings.
+    jira: {
+      tokenLabel: "Site, email and API token",
+      tokenSteps: "Jira Cloud: your site, your Atlassian account email and an API token. Data Center: your site and a personal access token. TraceBug asks once to reach that one site.",
+      getTokenUrl: "https://id.atlassian.com/manage-profile/security/api-tokens",
+      getTokenText: "Get a token at Atlassian",
+    },
     slack: {
       tokenLabel: "Incoming webhook",
       tokenSteps: "Create a Slack app with Incoming Webhooks turned on, add a webhook for the channel, and paste its URL (https://hooks.slack.com/…). It can post to that one channel and nothing else.",
@@ -57,11 +64,10 @@
       getTokenText: "How to get a webhook URL",
     },
   };
-  const LIVE = ["github", "linear", "slack"];
+  const LIVE = ["github", "linear", "jira", "slack"];
   const SOON = {
     gitlab: "Coming soon — GitLab sign-in and filing are a later step.",
     azure: "Coming soon — Azure DevOps filing is a later step.",
-    jira: "Coming soon — Jira Cloud filing is a later step. Until then, use Copy for Jira on the ticket.",
   };
   const COLS = 3;
 
@@ -249,7 +255,7 @@
       const picker = el("label", { class: "tbh-picker", hidden: true });
       if (c.id !== "slack" && c.state !== "reconnect") {
         const noun = String(t.containerNoun || "repository").toLowerCase();
-        const ch = el("button", { type: "button", class: "tbh-btn ghost", "aria-expanded": "false", text: "Change default " + (c.id === "linear" ? "team" : "repo") });
+        const ch = el("button", { type: "button", class: "tbh-btn ghost", "aria-expanded": "false", text: "Change default " + (c.id === "linear" ? "team" : c.id === "jira" ? "project" : "repo") });
         picker.append(el("span", { text: "Default " + noun }));
         const sel = el("select", { class: "tbh-select" });
         picker.append(sel);
@@ -499,7 +505,7 @@
           startSignIn(t, btn, { status, dev, reopen });
         });
         initial = btn;
-      } else if (id !== "slack") {
+      } else if (id !== "slack" && id !== "jira") {
         body.append(el("p", { class: "tbh-note", text: t.canConnect === false && state.status && !state.status.oauthUi
           ? "Sign-in isn't available in this browser yet. Use a " + (id === "linear" ? "key" : "token") + "."
           : "Sign-in for " + t.label + " isn't set up in this build yet. Use a " + (id === "linear" ? "key" : "token") + "." }));

@@ -97,6 +97,41 @@ Behavior notes: reports are written only for the **final retry** of a failing te
 
 The reporter turns failed tests **into** reports. The generator (v1.8+) goes the other way: every exported report embeds a runnable failing spec that replays the captured session and asserts the captured failure is gone — red while the bug exists, green after the fix. Get it via **More ▾ → Download failing test (.spec.ts)** in the Quick Bug modal, or ask an agent for it with the MCP `get_playwright_test` tool ([mcp.md](mcp.md)). SDK exports: `generatePlaywrightTest(report)` / `playwrightTestFilename(report)`.
 
+### Checks: say what the page should show (2.0+)
+
+Without checks the spec can only prove the captured error is gone. A silent bug (a wrong total, wrong text, a missing message, no error thrown) would still pass. Add checks while you capture:
+
+1. Press **Check** (✓) on the recording bar.
+2. Click the element, for example the cart total.
+3. Pick what it should do and type the value:
+   - **Text contains:** keep only the part that must not change, leaving out order numbers and dates.
+   - **Text is exactly**
+   - **Field value is**
+   - **Is visible**
+
+   Then press **Add check**.
+
+The click that picks the element never reaches the page and is not recorded as a step. Forgot one? Open the ticket's **Actions** tab, then **+ Add a check** (on the page the bug was captured on); a × removes one. Password and secret fields only offer **Is visible**: their value is never copied into a test.
+
+Each check becomes an `expect()` at the point in the replay where you made it:
+
+```ts
+  await page.locator('#add').click();
+  // Expected behaviour (checked by the tester): "Total: $30.00" text should contain "$40.00"
+  await expect(page.getByTestId('cart-total'), 'Check on "Total: $30.00": text should contain "$40.00"').toContainText('$40.00');
+  ...
+  // Original bug is gone
+  expect(pageErrors, 'The captured flow should complete without page errors').toEqual([]);
+```
+
+Checks find the element by `data-testid`, `id`, `aria-label` or field name first, never by the expected text. When only a CSS selector is left, the spec says so: add a `data-testid` to make it sturdy.
+
+The spec header says how many checks it has. It also warns when the flow clicks something like **Pay**, **Delete** or **Send**: run those against a test or staging environment. The spec starts logged out; for a flow behind a login, use Playwright's `storageState` or test credentials from environment variables, never real ones.
+
+From code: `TraceBug.addCheck("#total", "contains", "$40.00")` or `TraceBug.addCheck(el, "visible")` (kinds: `contains`, `text`, `value`, `visible`). Returns `false` when nothing is being captured.
+
+With a coding agent, the MCP prompt **`verify_with_test`** runs the loop: save the spec, run it red, fix the app, run it green, and report what green proves ([mcp.md](mcp.md)).
+
 ## Cypress?
 
 On the roadmap — the artifact format is runner-agnostic, so a Cypress plugin only needs to assemble the same payload. Open an issue if you want it prioritized.

@@ -7,6 +7,8 @@
 //
 // Curated ~20 properties, not all 300 — evidence, not a style dump.
 
+import { spacingHints } from "./spacing-hints";
+
 export interface StyleEvidence {
   typography: {
     fontFamily: string;
@@ -47,6 +49,9 @@ export interface StyleEvidence {
     foreground: string;
     background: string;
   };
+  /** Layout hints (src/spacing-hints.ts): stacked padding/margin across
+   *  nested boxes, content cut off by an overflow-hidden ancestor. */
+  spacing?: string[];
 }
 
 // ── Color helpers (exported for tests) ────────────────────────────────────
@@ -63,6 +68,7 @@ export function cssColorToHex(css: string): string {
   const c = parseCssColor(css);
   if (!c) return css || "";
   const hex = "#" + [c[0], c[1], c[2]].map((n) => n.toString(16).padStart(2, "0")).join("");
+  if (c[3] === 0) return "transparent";
   return c[3] < 1 ? `${hex} / ${Math.round(c[3] * 100)}%` : hex;
 }
 
@@ -108,6 +114,32 @@ function effectiveBackground(el: Element): string {
   return "rgb(255, 255, 255)";
 }
 
+const NO_TEXT_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
+
+/**
+ * The element whose own text the contrast check should measure: `el` when it
+ * has a direct non-blank text node, else its single text-holding descendant,
+ * else null (no text, or several text blocks). Exported for tests.
+ */
+export function textHolder(el: Element): Element | null {
+  const holders = new Set<Element>();
+  try {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let seen = 0;
+    for (let n = walker.nextNode(); n && seen < 500; n = walker.nextNode(), seen++) {
+      const parent = n.parentElement;
+      if (!parent || NO_TEXT_TAGS.has(parent.tagName) || !(n.textContent || "").trim()) continue;
+      if (parent === el) return el;
+      holders.add(parent);
+      if (holders.size > 1) return null;
+    }
+  } catch {
+    return null;
+  }
+  const [only] = holders;
+  return only ?? null;
+}
+
 /** Snapshot the curated computed-style evidence for an element. */
 export function captureStyleEvidence(el: Element): StyleEvidence {
   const cs = getComputedStyle(el);
@@ -145,20 +177,24 @@ export function captureStyleEvidence(el: Element): StyleEvidence {
     },
   };
 
-  // Contrast only when the element actually shows text.
-  const text = (el as HTMLElement).innerText?.trim();
-  if (text) {
-    const bg = effectiveBackground(el);
-    const ratio = contrastRatio(cs.color, bg);
+  // Contrast is measured on the element that holds the text: the element
+  // itself, or its one text-holding descendant (a <button><span>Save</span>).
+  // A container with several text blocks gets none — its own color says
+  // nothing about the text its children draw on their own backgrounds.
+  const holder = textHolder(el);
+  if (holder) {
+    const hs = holder === el ? cs : getComputedStyle(holder);
+    const bg = effectiveBackground(holder);
+    const ratio = contrastRatio(hs.color, bg);
     if (ratio !== null) {
-      const px = parseFloat(cs.fontSize) || 16;
-      const bold = (parseInt(cs.fontWeight, 10) || 400) >= 700;
+      const px = parseFloat(hs.fontSize) || 16;
+      const bold = (parseInt(hs.fontWeight, 10) || 400) >= 700;
       const isLarge = px >= 24 || (px >= 18.66 && bold);
       evidence.contrast = {
         ratio,
         aa: ratio >= 4.5,
         aaLarge: ratio >= 3,
-        foreground: cssColorToHex(cs.color),
+        foreground: cssColorToHex(hs.color),
         background: cssColorToHex(bg),
       };
       // For large text the effective AA bar is 3.0 — reflect that in `aa`
@@ -166,6 +202,9 @@ export function captureStyleEvidence(el: Element): StyleEvidence {
       if (isLarge) evidence.contrast.aa = ratio >= 3;
     }
   }
+
+  const hints = spacingHints(el);
+  if (hints.length) evidence.spacing = hints;
 
   return evidence;
 }

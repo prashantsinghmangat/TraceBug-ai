@@ -14,6 +14,9 @@ import { getAllSessions } from "../storage";
 import { detectConsoleErrors, detectFailedRequests } from "../scanner/detectors/session-data";
 import { detectMixedContent } from "../scanner/detectors/mixed-content";
 import { buildAuditRun } from "./run";
+import { summarizeAudit } from "./summary";
+import { isExtensionMode } from "../ext-transport";
+import { rpcCall } from "../ext-rpc";
 import { detectA11yFindings } from "./detectors/a11y";
 import { detectUiFindings } from "./detectors/ui";
 import { detectMobileFindings } from "./detectors/mobile";
@@ -234,6 +237,7 @@ export async function runAudit(options: RunAuditOptions = {}): Promise<AuditRun>
     _lastRun = run;
     _lastRunPage = auditPageKey(location.href);
     saveAuditRun(run, location.href);
+    logAuditSummary(run);
     return run;
   })();
 
@@ -247,4 +251,13 @@ export async function runAudit(options: RunAuditOptions = {}): Promise<AuditRun>
 export function clearAuditRun(): void {
   _lastRun = null;
   clearSavedAuditRuns();
+}
+
+/** Extension: a one-line summary of the run for Home's Site Audits log
+ *  (ADR 011). Best effort; the audit never waits on it or fails because of it. */
+function logAuditSummary(run: AuditRun): void {
+  if (!isExtensionMode()) return;
+  try {
+    void rpcCall("tb:audits:record", { summary: summarizeAudit(run) }, 10000).catch(() => undefined);
+  } catch { /* no bridge */ }
 }

@@ -100,9 +100,9 @@ export default function Hero() {
             className="rise mt-5 max-w-2xl text-lead text-text-muted sm:mt-6"
             style={{ "--i": 2 } as React.CSSProperties}
           >
-            Your AI can read your code. Can it see your bug? Click Capture Bug, reproduce it, and
-            TraceBug saves the clicks, console errors and failed requests in one offline report Claude
-            Code, Cursor or Windsurf can debug.
+            Your AI can read your code. Can it see your bug? TraceBug bug reports capture the clicks,
+            console errors and failed network requests in one offline file: file it as a GitHub, Jira or
+            Linear issue, or let Claude Code, Cursor or Windsurf fix it.
           </p>
 
           <div

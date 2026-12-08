@@ -1,4 +1,23 @@
 import { defineConfig } from "tsup";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, sep } from "node:path";
+
+/** The published maps must not name the build machine's folders: esbuild's CJS
+ *  maps list their own bundle by absolute path (audit ART-1). Rewrite any
+ *  absolute `sources` entry relative to the map, and an absolute `file` to its
+ *  bare name. */
+function relativizeMaps(dir: string): void {
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".map")) continue;
+    const file = join(dir, name);
+    const map = JSON.parse(readFileSync(file, "utf8")) as { sources?: string[]; file?: string };
+    const absFile = !!map.file && isAbsolute(map.file);
+    if (!absFile && !map.sources?.some((s) => isAbsolute(s))) continue;
+    if (map.sources) map.sources = map.sources.map((s) => (isAbsolute(s) ? relative(dir, s).split(sep).join("/") : s));
+    if (absFile) map.file = map.file!.split(/[\\/]/).pop();
+    writeFileSync(file, JSON.stringify(map));
+  }
+}
 
 // Replace html2canvas with an empty stub in the Chrome-extension (IIFE) bundle.
 // The extension captures screenshots via chrome.tabs.captureVisibleTab (full
@@ -75,6 +94,11 @@ const stubRrwebRuntime = {
   },
 };
 
+// Empty dist/ once, before any build starts. tsup runs the configs below in parallel, so `clean: true` on the
+// index build could land after the Playwright build had written dist/playwright.* and delete them: a packed
+// SDK then shipped without playwright.d.ts / .d.cts (seen 2026-12-08). Every config below keeps clean: false.
+rmSync("dist", { recursive: true, force: true });
+
 export default defineConfig([
   // ── Main SDK build (npm package) ──────────────────────────────────────
   // splitting: true so that `await import("html2canvas")` in screenshot.ts
@@ -86,10 +110,11 @@ export default defineConfig([
     entry: ["src/index.ts"],
     format: ["cjs", "esm"],
     dts: true,
-    clean: true,
+    clean: false, // dist/ is emptied above, before the parallel builds
     splitting: true,
     sourcemap: true,
     outDir: "dist",
+    onSuccess: async () => relativizeMaps("dist"),
   },
   // ── Playwright reporter (Node-side, subpath export ./playwright) ──────
   {
@@ -136,6 +161,39 @@ export default defineConfig([
     clean: false,
     splitting: false,
     sourcemap: false,
+    outDir: "tracebug-extension",
+    outExtension: () => ({ js: ".js" }),
+  },
+  // ── Replay engine for the background worker (ADR 013) ─────────────────
+  // Saved tests replay through chrome.debugger in the worker. The engine and
+  // the in-page functions it sends (src/replay/) are bundled here as an IIFE
+  // publishing `TraceBugReplay`; background.js loads it with importScripts on
+  // Chrome only. Not minified: the page functions are sent as source text
+  // (fn.toString()), so they must stay self-contained and readable.
+  {
+    entry: { "tracebug-replay": "src/replay/worker.ts" },
+    format: ["iife"],
+    globalName: "TraceBugReplay",
+    dts: false,
+    clean: false,
+    splitting: false,
+    sourcemap: false,
+    outDir: "tracebug-extension",
+    outExtension: () => ({ js: ".js" }),
+  },
+  // ── Home page bundle (ADR 011) ────────────────────────────────────────
+  // home.html is an extension page (CSP script-src 'self'), so its logic is a
+  // separate generated file. It reuses the report builder and the .html
+  // exporter; it never runs in a web page. Never edit the built file.
+  {
+    entry: { "tracebug-home": "src/home/index.ts" },
+    format: ["iife"],
+    globalName: "TraceBugHome",
+    dts: false,
+    clean: false,
+    splitting: false,
+    sourcemap: false,
+    esbuildPlugins: [stubHtml2Canvas, stubAxeCore],
     outDir: "tracebug-extension",
     outExtension: () => ({ js: ".js" }),
   },

@@ -135,15 +135,10 @@ export interface TraceBugConfig {
  * User-declared redaction rules — see `TraceBugConfig.redact`.
  * Enforced by sanitize/custom-redaction.ts at capture time.
  */
-export interface RedactRules {
-  /** Sensitive field names, matched case-insensitively as substrings against
-   *  form/input names, storage keys, URL query params, and JSON/urlencoded
-   *  keys inside captured text ("email" also covers "customer_email"). */
-  fields?: string[];
-  /** Custom regexes (string or RegExp) masked wherever they appear in
-   *  captured text. Strings compile case-insensitive; invalid ones are skipped. */
-  patterns?: (string | RegExp)[];
-}
+// Defined next to the code that enforces it, so that module needs nothing
+// from here (it is shared with the Node-side MCP server and reporters).
+import type { RedactRules } from "./sanitize/custom-redaction";
+export type { RedactRules };
 
 // ── Event types ───────────────────────────────────────────────────────────
 
@@ -161,7 +156,9 @@ export type EventType =
   | "console_log"
   | "unhandled_rejection"
   /** Developer breadcrumb (`TraceBug.mark()`) — manually-placed semantic checkpoint. */
-  | "mark";
+  | "mark"
+  /** Expected-result check the tester added (`src/checks.ts`) — becomes an `expect()` in the generated spec. */
+  | "assertion";
 
 /**
  * Custom context attached to every report this session via `TraceBug.context()`.
@@ -219,6 +216,10 @@ export interface StoredSession {
   screenshots?: ScreenshotData[];
   /** Set to true when the user explicitly clicks "Save Ticket". Only saved sessions appear in the Saved Tickets list. */
   saved?: boolean;
+  /** Extension mode (ADR 011): this is the page's working copy of a ticket whose
+   *  saved copy lives in the extension's store. Not `saved` here, so the local
+   *  copy may be trimmed like any unsaved session; the store keeps the ticket. */
+  inStore?: boolean;
   /** Tester-typed ticket title, persisted at Save Ticket — survives reopens
    *  (drafts expire in 1h) and gives the Saved Tickets card a real name. */
   title?: string;
@@ -229,6 +230,13 @@ export interface StoredSession {
    *  isn't surprised by missing screenshots later. Cleared by a fresh save that
    *  includes screenshots. */
   screenshotsDropped?: boolean;
+  /** Extension: a small JPEG frame of the ticket's recording, set at Save when the
+   *  ticket has a video, so Home's card has a picture even without screenshots. */
+  videoPoster?: string;
+  /** startedAt of a recording the tester attached to this ticket although it
+   *  began before this capture (the page changed mid-recording, say). Without
+   *  it such a recording is never shown, which looked like a lost video. */
+  attachedVideoAt?: number;
   /** How many of this session's oldest events were evicted (the `maxEvents`
    *  limit, or trimming to fit full browser storage). Reported so a missing
    *  lead-up is never mistaken for one that didn't happen. */
@@ -273,6 +281,9 @@ export interface ElementAnnotation {
   /** Computed-style snapshot taken at annotation time — the "receipts" for
    *  design-QA bugs (typography, colors as hex, box model, WCAG contrast). */
   styles?: import("./style-evidence").StyleEvidence;
+  /** React component names + dev-build source location, when the page is
+   *  React (src/framework-info.ts). Names and locations only, never props. */
+  component?: import("./framework-info").ComponentInfo;
 }
 
 // ── Draw Region (layout/spacing markup) ──────────────────────────────────
@@ -397,8 +408,10 @@ export interface ActionChipAttr {
 export interface ActionChip {
   /** Headline verb shown to the left — "Clicked" | "Typed" | "Selected" | ... */
   verb: string;
+  /** The session event this chip came from (checks: lets the Actions tab remove it). */
+  eventId?: string;
   /** Category — drives the verb color. */
-  kind: "click" | "input" | "select" | "submit" | "navigate" | "api" | "error" | "mark";
+  kind: "click" | "input" | "select" | "submit" | "navigate" | "api" | "error" | "mark" | "check";
   /** Human-readable target — the button text, field name, form purpose, etc.
    *  Renders as `"Checkout" button` between the verb and the technical
    *  element preview. Missing when no nice label exists. */
@@ -667,6 +680,8 @@ export interface VideoRecordingData {
    *  in place of the base64 video. Loose `unknown[]` so the public type surface
    *  never depends on rrweb's types. */
   rrwebEvents?: unknown[];
+  /** Why it stopped by itself (src/recording-end.ts); absent after a Stop. */
+  endReason?: import("./recording-end").RecordingEndReason;
 }
 
 // ── Timeline ──────────────────────────────────────────────────────────────

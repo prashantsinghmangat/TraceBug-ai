@@ -1,6 +1,6 @@
 // Run: node e2e/ext-sdk-isolation.e2e.mjs   (needs `npm run build:ext` first)
 //
-// Two scenarios, both from docs/launch/sdk-isolation-1.11.2.md:
+// Two scenarios, both from docs-internal/plans/done/sdk-isolation-1.11.2.md:
 //
 //   A. Host toolbar present (enableDashboard left at its true default) ->
 //      the extension must defer ENTIRELY: no second toolbar, no page-world

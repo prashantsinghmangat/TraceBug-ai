@@ -29,7 +29,7 @@ clipboard exports, or an AI agent reading the file over MCP.
 
 | Where | What's masked |
 |-------|---------------|
-| **Form & input fields** | Password / credit-card / SSN input types, plus any field whose name matches `password`, `secret`, `token`, `ssn`, `credit` → `[REDACTED]`; token shapes (below) in any other typed value are masked; hidden fields (CSRF tokens, ids) are left out of form submits |
+| **Form & input fields** | Password / credit-card / SSN / email / tel input types, fields with an `email`, `tel`, card, password or one-time-code `autocomplete` token, plus any field whose name matches `password`, `secret`, `token`, `ssn`, `credit`, `email`, `phone` → `[REDACTED]` (a replayed test asks for these values when it runs); token shapes (below) in any other typed value are masked; hidden fields (CSRF tokens, ids) are left out of form submits |
 | **URLs** (requests, the page URL, links, form actions, the DOM replay) | Query and fragment params named `token`, `key`, `secret`, `auth`, `password`, `sig`, `signature`, … → `?api_key=[REDACTED]`, `#access_token=[REDACTED]` |
 | **Console output & error messages** | Token shapes: JWTs, `Bearer` headers, `sk-` keys, Stripe, GitHub PATs, AWS, Slack, Google API, Twilio, SendGrid, Mailgun, Postmark, Linear, Discord tokens, and labeled high-entropy hex secrets |
 | **Network response snippets** | Same token-shape patterns as console output |
@@ -147,7 +147,7 @@ Screenshots are stored **in memory** (not localStorage) to avoid quota issues. T
 
 ## Voice Notes
 
-Describe bugs by speaking. Uses the Web Speech API — completely free, no API keys.
+Describe bugs by speaking. Uses the browser's Web Speech API (free, no API keys). The browser does the recognition: Chrome sends the audio to Google's speech service and Edge to Microsoft's while you speak. TraceBug keeps only the text and never receives the audio.
 
 ### How to Use
 

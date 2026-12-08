@@ -15,15 +15,16 @@
 // CORS note: GitHub and Linear serve CORS headers, so browser calls work and
 // we can read the created issue URL back. Slack incoming webhooks don't, so
 // that POST is fire-and-forget (mode: "no-cors", opaque response). Jira Cloud
-// is CORS-blocked for browser XHR and intentionally NOT included here — it
-// stays copy-markup until an optional proxy exists.
+// is CORS-blocked for browser XHR, so in SDK (npm) mode it stays copy-markup;
+// the extension's worker files it with the user's own token (ADR 010), with
+// the wiki markup built here as `wiki` next to the Markdown body.
 
 import type { BugReport } from "../types";
 import { generateGitHubIssue } from "../github-issue";
+import { generateJiraTicket } from "../jira-issue";
 import { generateSlackPost } from "../slack-export";
-import { signIssueBody, signSlackPost, issueFooterMarkdown } from "./issue-signature";
+import { signSlackPost, issueFooterMarkdown, issueSignatureEnabled } from "./issue-signature";
 import { generateBugTitle, isPlaceholderTitle } from "../title-generator";
-import { severityTitlePrefix } from "../report-builder";
 import { isExtensionMode, getIntegrationStatus } from "../ext-transport";
 import { sendTrackerViaBridge } from "../ext-rpc";
 import type { PageAttachment } from "../ext-rpc";
@@ -45,6 +46,7 @@ export const TRACKER_LABELS: Record<TrackerProvider, string> = {
   github: "GitHub",
   linear: "Linear",
   slack: "Slack",
+  jira: "Jira",
 };
 
 export const STORAGE_KEY = "tracebug_integrations";
@@ -103,6 +105,7 @@ export function hasIntegration(provider: TrackerProvider): boolean {
       case "github": return s.github;
       case "linear": return s.linear;
       case "slack": return s.slack;
+      case "jira": return s.jira;
       default: return false;
     }
   }
@@ -117,15 +120,13 @@ export function hasIntegration(provider: TrackerProvider): boolean {
 
 // ── Shared helpers ────────────────────────────────────────────────────────
 
-/** Severity-prefixed issue title, matching the copy/URL-prefill flows. */
 /**
- * GitHub (U6): the bug, no "Low · " severity prefix (severity is a line in the
- * body); a restored draft's "No User Interactions" title on a session that has
- * actions gives way to a fresh one. Linear keeps the 1.13 title while frozen.
+ * Every tracker (U6; Linear unfrozen for 2.0): the bug, no "Low · " severity
+ * prefix (severity is a line in the body); a restored draft's "No User
+ * Interactions" title on a session that has actions gives way to a fresh one.
  */
-function issueTitle(report: BugReport, github = false): string {
+export function issueTitle(report: BugReport): string {
   let raw = report.title || "Bug report";
-  if (!github) return raw.match(/^[🔴🟠🟡🟢]/u) ? raw : `${severityTitlePrefix(report.severity)}${raw}`;
   if (isPlaceholderTitle(raw) && report.sessionSteps && report.sessionSteps.length && report.session) {
     try { raw = generateBugTitle(report.session); } catch { /* keep it */ }
   }
@@ -134,19 +135,20 @@ function issueTitle(report: BugReport, github = false): string {
 
 /**
  * Report markdown with the leading "## title" line removed (title is separate),
- * plus the issue signature when it is enabled.
+ * and ONE footer (U6): the session id with the credit, when it is enabled.
  *
- * Signed HERE rather than at each call site: GitHub, Linear, the page-world
+ * Built HERE rather than at each call site: GitHub, Linear, the page-world
  * path and the extension bridge path all funnel through this one function, so
- * one path cannot get out of step with another. GitHub gets ONE footer (U6):
- * the session id with the credit; Linear keeps the 1.13 text while frozen.
+ * one path cannot get out of step with another.
  */
-function issueBody(report: BugReport, filedOnGitHub = false): string {
-  if (!filedOnGitHub) {
-    return signIssueBody(generateGitHubIssue(report, { legacyText: true }).replace(/^##\s+[^\n]+\n+/, ""));
-  }
+export function issueBody(report: BugReport): string {
   const md = generateGitHubIssue(report, { filed: true, footer: false }).replace(/^##\s+[^\n]+\n+/, "");
   return `${md.replace(/\s+$/, "")}\n\n---\n\n${issueFooterMarkdown(report.session.sessionId)}`;
+}
+
+/** Jira's wiki markup for a filed issue (screenshots attached), credit per the toggle. */
+export function jiraIssueWiki(report: BugReport): string {
+  return generateJiraTicket(report, { filed: true, footer: issueSignatureEnabled() }).description;
 }
 
 /** The Slack text, signed. Slack's link syntax differs — see issue-signature. */
@@ -163,7 +165,7 @@ export async function createGitHubIssue(
   config: GitHubConfig,
   signal?: AbortSignal,
 ): Promise<CreateIssueResult> {
-  return postGitHubIssue(config, { title: issueTitle(report, true), body: issueBody(report, true) }, signal);
+  return postGitHubIssue(config, { title: issueTitle(report), body: issueBody(report) }, signal);
 }
 
 export async function createLinearIssue(
@@ -204,9 +206,11 @@ export async function createTrackerIssue(
     if (!hasIntegration(provider)) {
       throw new Error(`${TRACKER_LABELS[provider] || provider} is not configured — open TraceBug settings.`);
     }
+    // Every issue send carries Jira's wiki too: the Create panel can switch
+    // tracker after the page built the body.
     const content = provider === "slack"
       ? { text: slackText(report) }
-      : { title: issueTitle(report, provider === "github"), body: issueBody(report, provider === "github") };
+      : { title: issueTitle(report), body: issueBody(report), wiki: jiraIssueWiki(report) };
     return sendTrackerViaBridge(provider, content, provider === "slack" ? undefined : attachments);
   }
   const c = getIntegrationsConfig();
@@ -220,6 +224,9 @@ export async function createTrackerIssue(
     case "slack":
       if (!c.slack?.webhookUrl) throw new Error("Slack is not configured.");
       return sendSlackMessage(report, c.slack, signal);
+    case "jira":
+      // Jira's API refuses a web page's requests (CORS); only the extension files it.
+      throw new Error("Send to Jira works in the TraceBug extension. Use Copy for Jira here.");
     default:
       throw new Error(`Unknown provider: ${provider}`);
   }

@@ -180,8 +180,8 @@ try {
   check('the window is titled "Create GitHub issue"',
     (await win.title()) === "Create GitHub issue" && (await win.textContent("#heading")).trim() === "Create GitHub issue",
     await win.title());
-  check("the tracker menu offers GitHub and Linear",
-    JSON.stringify(await win.$$eval("#tracker option", (os) => os.map((o) => o.value))) === '["github","linear"]');
+  check("the tracker menu offers GitHub, Linear and Jira",
+    JSON.stringify(await win.$$eval("#tracker option", (os) => os.map((o) => o.value))) === '["github","linear","jira"]');
   check('the button reads "Create issue"', (await win.textContent("#send")).trim() === "Create issue");
   check("Create waits for a repository", await win.isDisabled("#send"));
   check("no Connect box while a saved token works", !(await win.isVisible("#connect")));

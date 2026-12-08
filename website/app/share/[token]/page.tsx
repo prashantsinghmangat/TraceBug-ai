@@ -20,20 +20,25 @@ async function fetchShare(token: string) {
 }
 
 export async function generateMetadata(
-  { params }: { params: { token: string } },
+  props: { params: Promise<{ token: string }> },
 ): Promise<Metadata> {
+  const params = await props.params;
   const row = await fetchShare(params.token);
-  if (!row) return { title: "Share not found · TraceBug" };
+  // Share links are private (the token is the access): never index them.
+  const robots = { index: false, follow: false };
+  if (!row) return { title: "Share not found · TraceBug", robots };
   const title = row.title || "Bug report";
   const desc = `Bug report shared via TraceBug · ${row.screenshot_count} screenshot${row.screenshot_count === 1 ? "" : "s"}${row.has_video && row.video_duration_s ? ` · ${row.video_duration_s}s video` : ""}`;
   return {
     title: `${title} · TraceBug`,
     description: desc,
     openGraph: { title, description: desc, type: "article" },
+    robots,
   };
 }
 
-export default async function SharePage({ params }: { params: { token: string } }) {
+export default async function SharePage(props: { params: Promise<{ token: string }> }) {
+  const params = await props.params;
   const row = await fetchShare(params.token);
   if (!row) notFound();
 

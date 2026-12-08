@@ -13,7 +13,7 @@ by the page.
 
 The thing being captured is a **tab**. A tab spans origins, navigations and
 frames. That mismatch is not a collection of bugs; it is one decision
-surfacing repeatedly, and `docs/audit/capture-architecture.md` measured each
+surfacing repeatedly, and `docs-internal/research/capture-architecture.md` measured each
 one in a real browser:
 
 - **Cross-origin navigation killed a capture in silence** (§2.1). The HUD
@@ -83,6 +83,12 @@ SDK is untouched.
 - MV3-only, as ADR 004 already commits; the Firefox event-page background
   needs the same treatment verified separately.
 - ADR 001 (local-first, no backend) is untouched: this is local-*er*.
+- **Note (2026-12, 2.0.0):** until this lands, the gap between pages is narrowed by an early buffer: the worker
+  injects `early-capture.js` into a captured tab on `tabs.onUpdated` "loading" (`injectImmediately`, MAIN world,
+  top frame, no new permission) and the SDK drains it on arrival. A worker-owned session would make it unneeded.
+  Where the user already granted access to the captured site, the worker also registers the same stub at
+  `document_start` for that site (`registerContentScripts`, option B), with an isolated-world gate that switches it
+  off in any other tab; registrations follow capture state and are cleared at worker start.
 
 ## Alternatives rejected
 

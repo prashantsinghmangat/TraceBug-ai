@@ -3,7 +3,7 @@
 // Uses heuristic rules — no AI API needed.
 
 import { TraceBugEvent, StoredSession, ScreenshotData } from "./types";
-import { isNoiseRequest, shortDisplayPath } from "./url-hygiene";
+import { isNoiseRequest, shortDisplayPath, isIdSegment } from "./url-hygiene";
 import { collapseTyping } from "./repro-generator";
 import { isFailedRequest } from "./request-status";
 
@@ -203,7 +203,9 @@ function classifyError(msg: string): string {
 
 function friendlyPage(path: string): string {
   if (!path || path === "/") return "Home Page";
-  const parts = path.split("/").filter(Boolean);
+  // IDs are not names: /c/6b1107e7-ad44-… is the "C Page", not "C 6b1107e7-… Page".
+  const parts = path.split("/").filter(Boolean).filter(p => !isIdSegment(p));
+  if (!parts.length) return "Home Page";
   return parts.map(p => capitalize(p)).join(" ") + " Page";
 }
 

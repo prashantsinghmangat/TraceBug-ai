@@ -15,7 +15,7 @@
 // console error, the failed request, and a DOM replay.
 //
 // Paths are repo-relative on purpose. The older harnesses hardcode
-// D:/Project/TraceBug-ai (noted in docs/launch/phase0-findings.md item 10.3,
+// D:/Project/TraceBug-ai (noted in docs-internal/phase0-findings.md item 10.3,
 // to be fixed when Phase 8 puts them in CI) — don't copy that here.
 import { chromium } from "playwright";
 import { mkdtempSync } from "node:fs";

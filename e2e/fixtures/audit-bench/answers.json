@@ -1,0 +1,24 @@
+{
+  "_doc": "Answer key for e2e/audit-benchmark.e2e.mjs. expect: [ruleId, element id (or ids joined by |), or null for a page-level rule]. clean: element ids no finding may point at. cleanRules: rules that must not fire on that page. Anything else found is listed as unclassified, not scored.",
+  "a11y.html": {
+    "expect": [["image-alt", "bad-img"], ["button-name", "bad-btn"], ["label", "bad-input"], ["color-contrast", "bad-contrast"], ["link-name", "bad-link"]],
+    "clean": ["ok-decorative", "ok-img", "ok-btn", "ok-input-hidden-label", "ok-input", "ok-contrast", "ok-link"]
+  },
+  "keyboard.html": {
+    "expect": [["kbd/focus-outline-removed", "bad-outline"], ["kbd/positive-tabindex", "bad-tabindex"]],
+    "clean": ["ok-outline", "ok-tabindex", "ok-plain-link"]
+  },
+  "layout.html": {
+    "expect": [["ui/text-clipped", "bad-clip"], ["ui/overlap", "bad-overlap-a|bad-overlap-b"], ["ui/broken-image", "bad-broken"]],
+    "clean": ["ok-centered", "ok-row-a", "ok-row-b", "ok-img"]
+  },
+  "seo-bad.html": {
+    "expect": [["seo/missing-description", null], ["seo/multiple-h1", null], ["seo/missing-canonical", null], ["seo/missing-viewport", null], ["seo/title-length", null]],
+    "clean": []
+  },
+  "seo-good.html": {
+    "expect": [],
+    "clean": [],
+    "cleanRules": ["seo/missing-title", "seo/title-length", "seo/missing-description", "seo/description-length", "seo/missing-h1", "seo/multiple-h1", "seo/missing-canonical", "seo/multiple-canonical", "seo/missing-viewport", "seo/og-text-missing", "seo/og-image-missing", "seo/og-image-relative", "seo/twitter-card-missing", "seo/structured-data-invalid", "seo/structured-data-untyped", "seo/noindex"]
+  }
+}

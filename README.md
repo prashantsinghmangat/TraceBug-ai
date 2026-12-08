@@ -2,11 +2,11 @@
 
 <p align="center">
   <strong>Capture the bug. Let AI fix it.</strong><br>
-  Local-first, zero backend. One <code>.html</code> file — full replay, console
-  errors, network requests, repro timeline — that your AI coding agent reads over
-  MCP and fixes. Opens offline for humans too.<br>
-  <b>New in 1.14:</b> file it straight to GitHub as an issue, in two clicks
-  (<a href="https://youtu.be/B4Ib8q1H8m0">90-second demo</a>).
+  A free, open-source bug reporting tool for Chrome, Firefox and Edge. Screen recording, replay, console
+  errors, network requests and repro steps in one local <code>.html</code> file: file it as a GitHub, Jira
+  or Linear issue, or let your AI coding agent (Claude Code, Cursor, Windsurf, VS Code, Codex) read it over
+  MCP and fix it. Local-first, zero backend.<br>
+  GitHub issues in two clicks (<a href="https://youtu.be/B4Ib8q1H8m0">90-second demo</a>).
 </p>
 
 <p align="center">
@@ -87,6 +87,7 @@ Review the ticket, then export:
   • Export for AI (.html) — tiny text-only report to paste into a chat
   • Download report (.md) · .zip (GitHub-attachable) · failing test (.spec.ts)
   • Export HAR · file a real GitHub/Linear/Slack/Jira issue
+  • Save as test → Replay it after the fix (extension, Chrome/Edge)
   ↓
 Complete report includes:
   - Auto-generated title + smart summary + root-cause hint (high/medium/low confidence)
@@ -151,6 +152,29 @@ Safari build — on Safari, use the npm SDK).
 
 ## Features
 
+### ▶️ Saved Tests + Replay — Prove the Fix in One Click (v2.0, extension)
+
+Turn a captured bug into a test, then run it again after the fix. A pass proves the bug is gone.
+
+- **Save as test** on a ticket (or on a saved capture in Home) keeps the clicks, typing, choices and the checks you
+  made with **Check** on the recording bar. **Record test** in the popup records a new flow and saves it as a test
+  when you press Stop (you can still save it as a ticket). Link any test to a ticket in Home.
+- In Home → **Tests** you rename a test, change the start page or a typed value, remove or **+ Add a step**, and
+  export it as a Playwright `.spec.ts`. Passwords and other hidden values are never stored: Replay asks for them.
+- **Replay** (Chrome and Edge) opens the start page in its own tab and does each step for real. The result is
+  **Passed**, or **Failed at step N** with expected vs got, the console errors, failed requests and a screenshot.
+- A failed run goes to your agent with **Send to AI** (Claude Code, Claude, ChatGPT, Copy prompt). Claude Code reads
+  the saved run over MCP (`kind: "test-run"`). After the fix, press Replay again.
+- Firefox has no debugger API for extensions: keep the tests there and run the Playwright export.
+
+Guide: [docs/saved-tests.md](docs/saved-tests.md) · design: [ADR 013](docs/adr/013-replay-in-the-browser.md).
+
+### 🏠 Home — Every Bug in One Place (v2.0, extension)
+
+Every ticket saved in this browser, from every site, on one page: search it, open its Console, Network and Actions,
+hand it to your agent, file a GitHub, Jira or Linear issue, make a share link, or save it as a test. Saved tests,
+Site Audits, connections and usage live there too. Nothing is synced or uploaded.
+
 ### 🩺 Site Audit — Score a Page, Then Let Your Agent Fix It (v1.12)
 
 One click (**Audit this page** in the extension popup, or the toolbar's **Audit** button) checks the page you are on for **accessibility** (axe-core, WCAG 2.0–2.2 A/AA, plus keyboard checks), **layout**, **phone width** (390px), **performance** (LCP, CLS, heavy images), **SEO** (tags, structured data, robots.txt, sitemap) and **runtime errors**. Local: nothing is clicked, typed or uploaded (it reads the site's robots.txt and sitemap, and loads the page once more, hidden, at phone width).
@@ -191,7 +215,7 @@ claude mcp add -s user tracebug -- npx -y tracebug mcp
 
 No `--dir` needed: it finds reports in your project and in your Downloads and Desktop folders, where exports land. On native Windows, use `-- cmd /c npx -y tracebug mcp`. `-y` skips npx's install prompt but does **not** pin a version — it resolves whatever's newest on the npm registry at the time it runs. For a known, audited build instead, pin explicitly: `npx tracebug@1.12.0 mcp` (bump the version when you deliberately upgrade). Setup for Cursor, Windsurf and VS Code: [docs/mcp.md](docs/mcp.md).
 
-The server reads the same self-contained `.html` files TraceBug exports. A tester hands a dev the report file, the dev saves it, and the agent gets twelve tools: `list_bug_reports`, `get_bug_report`, `get_console_errors`, `get_network_activity`, `get_repro_steps`, `get_screenshot` (real image content), `get_playwright_test`, `resolve_stack`, and `get_fix_context` for bug reports, plus `get_audit`, `get_finding` and `compare_audits` for Site Audit exports. `get_bug_report` returns a prioritized **investigation guide** computed from what the report contains, so the agent knows exactly which tools to call next. Console stacks + failed-request bodies + repro steps + frustration signals — everything an agent needs to go from bug report to fix.
+The server reads the same self-contained `.html` files TraceBug exports. A tester hands a dev the report file, the dev saves it, and the agent gets thirteen tools: `list_bug_reports`, `get_bug_report`, `get_console_errors`, `get_network_activity`, `get_repro_steps`, `get_screenshot` (real image content), `get_playwright_test`, `resolve_stack`, and `get_fix_context` for bug reports, plus `get_audit`, `get_finding` and `compare_audits` for Site Audit exports, and `mark_fixed`, which records the agent's fix so the tester's ticket in TraceBug Home moves to Dev done. `npx -y tracebug check` shows which agents have it set up. `get_bug_report` returns a prioritized **investigation guide** computed from what the report contains, so the agent knows exactly which tools to call next. Console stacks + failed-request bodies + repro steps + frustration signals — everything an agent needs to go from bug report to fix.
 
 The last three close the fix loop (v1.9): `get_playwright_test` returns the generated **failing Playwright spec** that replays the session and asserts the captured failure is gone — red until the bug is fixed, green after — so the agent can run it, patch, and re-run until green. `resolve_stack` maps the report's minified stack frames to original source files/lines using `.map` files found in the repo the server runs from. `get_fix_context` is a one-call fix starter: the failing request with response snippet, the user action that triggered it, the source-map-resolved top stack frames, and whether a failing test is available.
 
@@ -232,9 +256,9 @@ Every export carries a runnable Playwright spec that **replays the captured sess
 
 ### 🎬 Pre-Recording Options + Element-Level Blur (v1.9)
 
-The extension popup's **⚙ Record options** panel offers **Record video too** (on by default in Chrome, where Tab mode records the tab with no share picker; off by default in Firefox, which only has the share picker. A capture is always console/network/replay either way), an optional 3s/5s countdown, and **Blur before recording** — redact sensitive areas *before* the first frame is captured. The full set is also a public SDK API: `TraceBug.prepareRecording({ blurFirst, delaySec, surfaceMode, withMicrophone })`.
+The extension popup's **⚙ Record options** panel offers **Record video too** (on by default in Chrome, where Tab mode records the tab with no share picker; off by default in Firefox, which only has the share picker. A capture is always console/network/replay either way), an optional 3s/5s countdown, and **Blur before recording**: mask sensitive areas before the capture starts (a capture with anything masked has no video, since a video can't hide it). The full set is also a public SDK API: `TraceBug.prepareRecording({ blurFirst, delaySec, surfaceMode, withMicrophone })`.
 
-Blur itself is element-level, click-to-blur: hover highlights, click applies `filter: blur(12px)` **to the element itself**, click again unblurs. Because the blur is part of the element's own rendering, it physically cannot lag behind scrolling. Blurred elements also get `tb-mask`, so the DOM replay masks their text, not just the video pixels.
+Blur itself is element-level, click-to-blur: hover highlights, click applies `filter: blur(12px)` **to the element itself**, click again unblurs. Because the blur is part of the element's own rendering, it physically cannot lag behind scrolling. Blurred elements also get `tb-mask`: screenshots show them as solid boxes, the DOM replay masks their text and blocks their images, and clicks on them record no text. A video can't hide a masked area, so while anything is masked there is no video: it doesn't start, and blurring during a recording stops it and leaves the video out. Masking works from the moment it is applied; tickets saved before are not changed.
 
 ### 📦 Reports the Recipient Can Act On (v1.8)
 
@@ -553,7 +577,7 @@ The compact toolbar on the right edge of the screen provides:
 - **▢ Region** — capture a selected region
 - **🔴 Record** — screen recording (Sentry mode: rolling buffer + HUD)
 - **⏺ Track session** — event-only capture, no video (survives navigation)
-- **✓ View saved tickets** — the offline Saved Tickets list
+- **✓ View saved tickets** — the offline Saved Tickets list (in the browser extension, **See all in Home** opens Home: every ticket saved in this browser, from every site, with search, Console / Network / Actions / Agent tabs and Create GitHub issue)
 - **✕** — turn TraceBug off on this page
 
 > Annotate and Draw modes still ship in the bundle but were cut as standalone
@@ -631,6 +655,7 @@ Nothing runs on a page until you pick an action; there is no per-site switch to 
 - **Capture Screenshot** — visible area or a cropped region, with an editor for boxes, arrows, text and blur
 - **Audit this page** — score the page and get fixes for your AI ([guide](docs/site-audit.md))
 - **Tickets** — tickets you saved on the current site · **Inspect** — attach an element's computed styles
+- **Home** — every saved ticket from every site, your saved tests and Replay ([guide](docs/saved-tests.md))
 - **Compact toolbar on page** — same toolbar as the npm SDK
 - **CSP-safe** — uses `chrome.scripting.executeScript` with `world: "MAIN"` to bypass Content Security Policy restrictions
 
@@ -694,7 +719,7 @@ npm run dev
 - ~20 token-shape patterns masked at capture (JWT, `Bearer` headers, cloud provider keys) — a logged secret never enters the report object
 - The export flow and the exported report show exactly what was masked: `🛡 N sensitive values auto-masked`
 - App-specific PII covered via `redact: { fields, patterns }` in config — also settable in the extension popup's 🛡 Redaction rules section
-- All data stays in `localStorage` — nothing goes to TraceBug. You choose what's sent to GitHub, Linear, Slack or your AI provider
+- All data stays on your device — the page's `localStorage` for the npm SDK, the extension's own storage (which websites can't read) for the browser extension. Nothing goes to TraceBug. You choose what's sent to GitHub, Linear, Slack or your AI provider
 - SDK never captures its own UI interactions
 - No external servers, no tracking, no analytics
 

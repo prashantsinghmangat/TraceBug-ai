@@ -36,13 +36,14 @@ export function isExtensionMode(): boolean {
   return _mode === "extension";
 }
 
-export type DefaultTracker = "github" | "linear" | "slack";
+export type DefaultTracker = "github" | "linear" | "slack" | "jira";
 
 /** Which integrations are configured — no secrets, just yes/no. */
 export interface IntegrationStatus {
   github: boolean;
   linear: boolean;
   slack: boolean;
+  jira: boolean;
   ai: boolean;
   /** The tracker the ticket's main send button targets (Integrations hub). */
   defaultTracker: DefaultTracker | null;
@@ -52,8 +53,8 @@ export interface IntegrationStatus {
   trackerConnected: boolean;
 }
 
-const EMPTY: IntegrationStatus = { github: false, linear: false, slack: false, ai: false, defaultTracker: null, trackerAttention: false, trackerConnected: false };
-const DEFAULT_TRACKERS: readonly DefaultTracker[] = ["github", "linear", "slack"];
+const EMPTY: IntegrationStatus = { github: false, linear: false, slack: false, jira: false, ai: false, defaultTracker: null, trackerAttention: false, trackerConnected: false };
+const DEFAULT_TRACKERS: readonly DefaultTracker[] = ["github", "linear", "slack", "jira"];
 
 let _status: IntegrationStatus = { ...EMPTY };
 const _statusListeners = new Set<() => void>();
@@ -79,6 +80,7 @@ export function setIntegrationStatus(status: Partial<IntegrationStatus> | null |
     github: !!status.github,
     linear: !!status.linear,
     slack: !!status.slack,
+    jira: !!status.jira,
     ai: !!status.ai,
     // Only a known id survives: anything else is "no default".
     defaultTracker: DEFAULT_TRACKERS.includes(status.defaultTracker as DefaultTracker)

@@ -5,7 +5,8 @@ import type { SharePublicResponse } from "@/lib/types";
 
 // Public — no auth required. Uses the admin client (service role) to read a
 // single row by share_token, then mints a short-lived signed download URL.
-export async function GET(_req: Request, { params }: { params: { token: string } }) {
+export async function GET(_req: Request, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params;
   const admin = createSupabaseAdminClient();
 
   const { data: row, error } = await admin

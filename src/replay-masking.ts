@@ -31,6 +31,7 @@ import {
   getCustomSensitiveFields,
   hasCustomRedaction,
 } from "./sanitize/custom-redaction";
+import { isInMaskedRegion } from "./mask-regions";
 
 /** rrweb's own masking: every non-space character becomes `*`. Matched so a
  *  masked editor looks like every other masked field in the replay. */
@@ -79,6 +80,10 @@ export function sensitiveEditorSelector(): string {
 export function maskReplayText(text: string, element: HTMLElement | null): string {
   try {
     if (!element) return maskChars(text);
+    // rrweb also sends every node under `maskTextClass` (tb-mask, which the
+    // blur tool sets) through this function, so a masked region is masked
+    // here first. Without it the editor test below let that text through.
+    if (isInMaskedRegion(element)) return maskChars(text);
     const host = contentEditableHost(element);
     if (host && isSensitiveField(fieldLabel(host))) return maskChars(text);
     // Not a sensitive editor — the node is here either as a selector false

@@ -136,9 +136,9 @@ try {
   const opt = pop; // the grid/dialog checks below run in the popup
   check("1. popup hub, fresh: My connections (0) and the Add platform grid is shown",
     (await opt.textContent("#tbh-tab-conn")) === "My connections (0)" && (await opt.getAttribute("#tbh-tab-add", "aria-selected")) === "true");
-  check("…six tiles: GitHub, Linear, Slack live; GitLab, Azure DevOps, Jira coming soon",
+  check("…six tiles: GitHub, Linear, Jira, Slack live; GitLab, Azure DevOps coming soon",
     JSON.stringify(await opt.$$eval(".tbh-tile", (ts) => ts.map((t) => t.dataset.tracker + (t.getAttribute("aria-disabled") ? ":soon" : ""))))
-      === JSON.stringify(["github", "linear", "slack", "gitlab:soon", "azure:soon", "jira:soon"]));
+      === JSON.stringify(["github", "linear", "jira", "slack", "gitlab:soon", "azure:soon"]));
   check("…each logo has an accessible name",
     await opt.$$eval(".tbh-tile svg", (ss) => ss.every((s) => s.getAttribute("role") === "img" && !!s.getAttribute("aria-label"))));
   check("…roving tabindex: exactly one tile is tabbable", (await opt.$$eval('.tbh-tile[tabindex="0"]', (t) => t.length)) === 1);
@@ -149,14 +149,14 @@ try {
     keys.push((await active(opt)).tracker);
   }
   check("…arrows, Home/End move focus around the grid", JSON.stringify(keys) ===
-    JSON.stringify(["linear", "slack", "jira", "gitlab", "jira", "slack", "github", "github"]), JSON.stringify(keys));
+    JSON.stringify(["linear", "jira", "azure", "slack", "azure", "jira", "github", "github"]), JSON.stringify(keys));
   check("…and the tabbable tile follows focus", (await opt.$$eval('.tbh-tile[tabindex="0"]', (t) => t.map((x) => x.dataset.tracker))).join() === "github");
   await opt.keyboard.press("Control+End");
   await opt.keyboard.press("Enter");
   await sleep(100);
   check('…Enter on a "Coming soon" tile opens nothing and says so',
     await opt.isHidden(".tbh-dialog-wrap") && /Coming soon/.test(await opt.textContent(".tbh-live")) &&
-    /Coming soon/.test(await opt.getAttribute('.tbh-tile[data-tracker="jira"]', "title")));
+    /Coming soon/.test(await opt.getAttribute('.tbh-tile[data-tracker="azure"]', "title")));
   await opt.keyboard.press("Control+Home");
   await opt.keyboard.press("Enter");
   await opt.waitForSelector(".tbh-dialog", { timeout: 3000 });
@@ -194,7 +194,7 @@ try {
     (await set.textContent("#integrationsTitle")).trim() === "Integrations" &&
     (await set.getAttribute('.nav-item[data-section="integrations"]', "aria-current")) === "page" &&
     (await set.textContent("#connectedEmpty")).trim() === "No trackers connected yet. Add one below." &&
-    (await set.$$eval(".add-tile:not([hidden])", (t) => t.map((x) => x.dataset.tracker).join())) === "github,linear,slack" &&
+    (await set.$$eval(".add-tile:not([hidden])", (t) => t.map((x) => x.dataset.tracker).join())) === "github,linear,jira,slack" &&
     !!(await set.$(`${tile("github")} .int-logo svg[aria-label="GitHub"]`)) && !(await set.$(".tbh-tile")));
   check("…Preferences comes after the trackers",
     await set.evaluate(() => !!(document.getElementById("addCard").compareDocumentPosition(document.getElementById("intGlobal")) & Node.DOCUMENT_POSITION_FOLLOWING)));

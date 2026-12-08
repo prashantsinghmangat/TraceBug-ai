@@ -3,9 +3,18 @@
 // Shows elapsed time from session start for each event.
 
 import { TraceBugEvent, TimelineEntry } from "./types";
+import { describeCheck } from "./checks";
 import { isNoiseRequest, isStaticResource } from "./url-hygiene";
 import { dedupeNetworkRows } from "./network-dedupe";
 import { isFailedRequest, requestStatusLabel } from "./request-status";
+// Page-logged text is scrubbed at capture; this second pass covers sessions
+// stored before that (audit PRIV-4). The timeline ships in every export.
+import { sanitizeLogText } from "./sanitize/cloud-upload";
+
+const logged = (ev: TraceBugEvent, max?: number): string => {
+  const s = sanitizeLogText(ev.data.error?.message || "");
+  return max ? s.slice(0, max) : s;
+};
 
 /** The api_request events to show: the Resource Timing copy of a fetch/XHR
  *  the wrapper already recorded is dropped, as the Network tab already does.
@@ -120,17 +129,19 @@ function describeTimelineEvent(ev: TraceBugEvent): string {
     }
     case "error":
     case "unhandled_rejection":
-      return ev.data.error?.message || "Unknown error";
+      return logged(ev) || "Unknown error";
     case "console_error":
-      return (ev.data.error?.message || "").slice(0, 80);
+      return logged(ev, 80);
     // warn/info/log carry the state-transition breadcrumbs devs use to
     // debug — without these cases they fell into the default JSON dump.
     case "console_warn":
-      return `⚠ ${(ev.data.error?.message || "").slice(0, 80)}`;
+      return `⚠ ${logged(ev, 80)}`;
     case "console_info":
-      return `ℹ ${(ev.data.error?.message || "").slice(0, 80)}`;
+      return `ℹ ${logged(ev, 80)}`;
     case "console_log":
-      return (ev.data.error?.message || "").slice(0, 80);
+      return logged(ev, 80);
+    case "assertion":
+      return `✓ Check: ${describeCheck(ev.data)}`;
     case "mark": {
       const label = ev.data?.label || "mark";
       const payload = ev.data?.payload;

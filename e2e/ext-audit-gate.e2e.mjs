@@ -1,4 +1,4 @@
-// Site Audit sign-in gate (ADR 009, docs/launch/sign-in-gate-plan.md).
+// Site Audit sign-in gate (ADR 009, docs-internal/plans/done/accounts-and-email.md).
 //
 // Proves: 3 audits are free with a "N left" note; the 4th asks for a free account
 // while the saved result stays visible and exportable; sign-in happens on the
@@ -98,11 +98,14 @@ try {
   check("no 4th scan ran", (await lastId()) === before4 && (await gate())?.audits === 3);
   check("the last result is still on screen", (await page.locator(`${P} .tb-au-score`).count()) === 1);
   check("no email field on the site itself", (await page.locator(`${P} input[type="email"]`).count()) === 0);
-  const [dl] = await Promise.all([
-    page.waitForEvent("download", { timeout: 15000 }).catch(() => null),
-    page.click(`${P} [data-tb-au="export"]`),
-  ]);
-  check("the saved result can still be exported while gated", !!dl && /^tracebug-audit-/.test(dl.suggestedFilename()), dl?.suggestedFilename());
+  // Owner, 2026-12-01: out of free audits, the result stays on screen but
+  // Export, Copy for AI, Open in Claude and Fix with AI wait for the free account.
+  const locked = await page.evaluate((p) => ["export", "copy-ai", "open-claude", "fix-ai"].map((a) => {
+    const b = document.querySelector(`${p} [data-tb-au="${a}"]`);
+    return { a, disabled: !!b && b.disabled, tip: b ? b.title : "" };
+  }), P);
+  check("out of free audits: Export, Copy for AI, Open in Claude and Fix with AI ask for the free account",
+    locked.every((x) => x.disabled && /Sign in free/.test(x.tip)), short(locked));
 
   // Sign in on signin.html (opened by the panel button).
   const [signin] = await Promise.all([
@@ -137,6 +140,12 @@ try {
   const g4 = await gate();
   const v = calls.filter((c) => c.path.endsWith("/verify")).pop();
   check("a right code signs in", g4?.account?.email === "dev@example.com" && g4?.account?.userId === "u-1", short(g4));
+  // Then the page goes on to Home's Account (owner, 2026-12-01).
+  await signin.waitForURL(/home\.html/, { timeout: 6000 }).catch(() => {});
+  await signin.waitForSelector('[data-home="signed-in-note"]', { timeout: 6000 }).catch(() => {});
+  check("after signing in, the page opens Home's Account and says so",
+    /\/home\.html(\?signedin=1)?#account$/.test(signin.url()) && /You're signed in/.test(await signin.textContent('[data-home="signed-in-note"]').catch(() => "")) &&
+    /dev@example\.com/.test(await signin.textContent('[data-home="account-text"]').catch(() => "")), signin.url());
   check("marketing is false unless ticked; nothing else is sent", v?.body?.marketing === false && Object.keys(v?.body || {}).sort().join() === "code,email,intent,marketing", short(v?.body));
 
   // Back on the site: audits run again, no gate, no "free left" note.
@@ -146,6 +155,11 @@ try {
   await waitNewRun(before5);
   check("signed in: Re-scan runs", (await lastId()) !== before5);
   check("signed in: no gate and no free-audits note", !/used your free audits|free audit/.test(await panelText()));
+  const [dl] = await Promise.all([
+    page.waitForEvent("download", { timeout: 15000 }).catch(() => null),
+    page.click(`${P} [data-tb-au="export"]`),
+  ]);
+  check("signed in: Export works again", !!dl && /^tracebug-audit-/.test(dl.suggestedFilename()), dl?.suggestedFilename());
 
   // Fail open: signed out, over the limit, sign-in unreachable.
   await setGate({ audits: 3, account: null });
@@ -181,6 +195,12 @@ try {
   await signin.click("#verify");
   await signin.waitForSelector("#stepDone:not([hidden])", { timeout: 5000 });
   check("ticked marketing box is sent as true", calls.find((c) => c.path.endsWith("/verify"))?.body?.marketing === true);
+  // A fresh sign-in moves on to Home; Manage (Home → Account) reopens this page signed in.
+  await signin.waitForURL(/home.html/, { timeout: 6000 }).catch(() => {});
+  await signin.goto(`chrome-extension://${extId}/signin.html`);
+  await signin.waitForSelector("#stepDone:not([hidden])", { timeout: 5000 });
+  await sleep(1500);
+  check("opened while signed in, the page stays (no redirect)", signin.url().endsWith("/signin.html"), signin.url());
   await signin.click("#deleteAccount");
   await signin.waitForSelector("#stepEmail:not([hidden])", { timeout: 5000 });
   check("delete starts with the signed-in email filled", (await signin.inputValue("#email")) === "dev@example.com");

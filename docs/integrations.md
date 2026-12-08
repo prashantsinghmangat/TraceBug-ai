@@ -1,6 +1,6 @@
 # Real Integrations — file an issue in your tracker
 
-TraceBug can create a **real** issue or message in your tracker — GitHub, Linear, or Slack. The call goes **directly from your browser to the tracker**; no TraceBug server is in the path (ADR 001, ADR 010).
+TraceBug can create a **real** issue or message in your tracker — GitHub, Linear, Jira (Cloud or Data Center), or Slack. The call goes **directly from your browser to the tracker**; no TraceBug server is in the path (ADR 001, ADR 010).
 
 ## In the extension
 
@@ -44,14 +44,14 @@ The plug/logo icon in the popup's header opens the same connections as a compact
   tracker's site, e.g. you removed it in Chrome's site access). Actions: **Set default**, **Change default repo/team**,
   **Test connection** (lists your repositories or teams; on Error it asks Chrome for the access again), **Reconnect**,
   and **Disconnect** (asks first; also forgets a pasted token for that tracker).
-- **Add platform:** a grid of logos. GitHub, Linear and Slack connect today; GitLab, Azure DevOps and Jira are shown
+- **Add platform:** a grid of logos. GitHub, Linear, Jira and Slack connect today; GitLab and Azure DevOps are shown
   as **Coming soon**. A tile opens its connect dialog: the sign-in first (**Sign in with GitHub — recommended**:
   TraceBug asks GitHub for Issues access only, so TraceBug can't read your code), and the token or key second, under
   **Advanced**, with a link to create one and the exact scopes. The tile spins while you sign in; once connected it
   moves to My connections and asks for the default repository or team.
 - From the popup, sign-in continues in settings: a popup closes as soon as a sign-in window takes focus.
-- **Default tracker:** the ticket's main button sends to it (**Send to GitHub**, **Send to Linear** or **Send to
-  Slack**); the others are under **More ▾**. With no choice made, the first connection is the default.
+- **Default tracker:** the ticket's main button sends to it (**Send to GitHub**, **Send to Linear**, **Send to
+  Jira** or **Send to Slack**); the others are under **More ▾**. With no choice made, the first connection is the default.
 - **Status icon (popup):** the default tracker's logo, with a dot when any connection needs attention; its tooltip
   reads like "GitHub · owner/repo · connected" and it opens the hub.
 - **Send button in the ticket (Chrome):** one button, **Send to GitHub**. It opens the Create panel with **Create
@@ -128,11 +128,11 @@ revoked, or unused for 6 months — the panel shows **Reconnect GitHub** and kee
 Why a code instead of a redirect: GitHub only allows the redirect sign-in for apps that keep a secret on a server,
 and TraceBug has no server (ADR 010). The code flow needs no secret.
 
-### Linear: Connect with one click (Chrome) — frozen
+### Linear: Connect with one click (Chrome)
 
-Linear works as described below, but it isn't being extended until the GitHub release ships. Its sign-in needs
-TraceBug's Linear client id, which isn't set yet: until then use **Use an API key instead**. Slack's webhook works as
-before.
+Since 2.0.0 a Linear issue gets the same text as a GitHub one (the bug as the title, one footer), and its link is kept
+on the saved ticket in Home. Its sign-in needs TraceBug's Linear client id, which isn't set yet: until then use **Use
+an API key instead**. Slack's webhook works as before.
 
 1. In TraceBug settings (Linear card), on the welcome page (step 5), or from the ticket (**More ▾ → Send to Linear**),
    click **Connect Linear**. Linear's sign-in opens in a popup; approve it and you're back, connected. No key to copy.
@@ -253,9 +253,37 @@ Each unpacked folder path gets a different id, so register the one you use. The 
 (`https://fdemmibikigigkfjngclmdheeajhdgaj.chromiumapp.org/`) is registered already. GitHub needs nothing here: its
 device flow has no redirect.
 
-## Jira?
+## Jira (extension, from 2.0.0)
 
-Jira export is **copy-markup** for now (formatted ticket text you paste). Jira Cloud's REST API doesn't send CORS headers, so a page can't call it, but the extension's background worker isn't bound by page CORS. A later step adds Jira Cloud filing in the extension with your site URL, email and API token. There is no proxy: Atlassian's sign-in needs a client secret, and TraceBug never holds one (ADR 010).
+**Send to Jira** files the issue on your own Jira site: Jira Cloud or Data Center 8+. There's no "Sign in with
+Atlassian": Atlassian's sign-in for apps needs a client secret, which means a server, and TraceBug has none (ADR 010).
+
+1. **Settings → Integrations → Jira → Connect.** Enter your site (`your-team.atlassian.net`, or a Data Center address,
+   context path included), your Atlassian account email and an API token
+   ([get one](https://id.atlassian.com/manage-profile/security/api-tokens)). Data Center: leave the email empty and
+   paste a personal access token. **Verify and save** asks your browser once for access to that one site (no other
+   permission), then checks the token against the site; only a working one is saved.
+2. **Send to Jira** in the ticket (or **Create issue** in Home with Jira as the default) opens the Create panel: pick
+   the **Project**, the **Issue type** (Bug first), **Priority**, **Assignee** and **Labels** (typed, space or comma
+   separated). Picks are remembered per site.
+3. The issue is filed in Jira's own formatting, with the screenshots shown inline and the `.html` replay attached
+   (10 MB per file, 30 MB per issue). A file Jira refuses is named; the issue is still filed.
+4. A project that needs a field TraceBug doesn't fill in: the panel shows Jira's own message and **Open in Jira**.
+   Priority, labels or assignee that the project's create screen doesn't have are left out, and the panel says so.
+5. A retry after a dropped connection finds the issue it already filed (a small `tracebug:<id>` line ends the
+   description) instead of filing it twice.
+6. **Disconnect** removes the token; the site and email stay so reconnecting is just a new token. Revoke a Cloud token
+   at Atlassian if you want it gone there too.
+
+Without Jira connected, **Copy for Jira** copies the same report as Jira markup to paste. The npm SDK (page mode) can't
+call Jira (it refuses web pages' requests), so there it stays copy-markup.
+
+## Share link (Home, from 2.0.0)
+
+**Share link** on a saved ticket in Home creates a **secret GitHub Gist** with the ticket's `.html` replay, in your own
+GitHub, and gives you the link. It asks first: a secret Gist isn't listed, but anyone with the link can open it.
+Whoever opens it: **Raw**, save the page, open the file in a browser. It needs a classic GitHub token with the `gist`
+scope for now (the TraceBug GitHub App doesn't have the Gists permission yet).
 
 ## Programmatic use (SDK)
 

@@ -5,7 +5,21 @@
 import { ElementAnnotation, AnnotationIntent } from "./types";
 import { addElementAnnotation, getElementAnnotations } from "./annotation-store";
 import { captureStyleEvidence } from "./style-evidence";
+import { captureComponentInfo } from "./framework-info";
+import { copyElementsForAgent } from "./agent-handoff";
+import { showToast } from "./ui/toast";
+
+/** Banner "Copy N for agent": shown once anything is annotated. */
+function _refreshCopyButton(): void {
+  const btn = _modeBanner?.querySelector("#tracebug-annotate-copy") as HTMLElement | null;
+  if (!btn) return;
+  let n = 0;
+  try { n = getElementAnnotations().length; } catch {}
+  btn.style.display = n > 0 ? "" : "none";
+  btn.textContent = `Copy ${n} for agent`;
+}
 import { isTraceBugUiElement } from "./dom-helpers";
+import { unmaskedText } from "./mask-regions";
 import { escapeHtml, setInnerHTML, createStyleTag, setInlineStyle } from "./ui/helpers";
 
 let _active = false;
@@ -63,6 +77,11 @@ export function activateElementAnnotateMode(
     </div>
     <div style="display:flex;align-items:center;gap:8px">
       <span style="opacity:0.5;font-size:11px">Esc to exit</span>
+      <button id="tracebug-annotate-copy" data-tracebug="annotate-copy" type="button" title="Copy the annotated elements (notes, selectors, components, styles) to paste into your AI agent. Doesn't save a ticket." style="
+        display: none; background: #fff; border: 1px solid #fff;
+        color: #0B0B10; padding: 5px 14px; border-radius: 6px; cursor: pointer;
+        font-size: 12px; font-family: inherit; font-weight: 600;
+      ">Copy for agent</button>
       <button id="tracebug-annotate-exit" data-tracebug="annotate-exit" style="
         background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.3);
         color: #fff; padding: 5px 14px; border-radius: 6px; cursor: pointer;
@@ -85,6 +104,19 @@ export function activateElementAnnotateMode(
     e.stopPropagation();
     deactivateElementAnnotateMode();
   });
+
+  // "Copy for agent": every annotated element, no ticket.
+  _modeBanner.querySelector("#tracebug-annotate-copy")!.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const n = await copyElementsForAgent(getElementAnnotations());
+    showToast(
+      n > 0
+        ? `Copied ${n} element${n === 1 ? "" : "s"} for your agent. No ticket saved.`
+        : "Couldn't copy: the browser blocked the clipboard.",
+      root,
+    );
+  });
+  _refreshCopyButton();
 
   // ── Hover highlight overlay ────────────────────────────────────────
   _highlightOverlay = document.createElement("div");
@@ -511,7 +543,7 @@ function _showFeedbackPopover(targetEl: HTMLElement, root: HTMLElement): void {
   `);
 
   const tagText = targetEl.tagName.toLowerCase();
-  const previewText = (targetEl.innerText || "").slice(0, 40);
+  const previewText = unmaskedText(targetEl).slice(0, 40);
   const selectedCount = _selectedElements.size;
   const selectorText = _computeSelector(targetEl);
 
@@ -621,7 +653,7 @@ function _showFeedbackPopover(targetEl: HTMLElement, root: HTMLElement): void {
         timestamp: Date.now(),
         selector,
         tagName: el.tagName.toLowerCase(),
-        innerText: (el.innerText || "").slice(0, 100),
+        innerText: unmaskedText(el).slice(0, 100),
         boundingRect: { x: bRect.x + window.scrollX, y: bRect.y + window.scrollY, width: bRect.width, height: bRect.height },
         intent: selectedIntent,
         severity,
@@ -633,6 +665,8 @@ function _showFeedbackPopover(targetEl: HTMLElement, root: HTMLElement): void {
       // Style receipts for design-QA — never let a style snapshot failure
       // block the annotation itself.
       try { annotation.styles = captureStyleEvidence(el); } catch {}
+      const component = captureComponentInfo(el);
+      if (component) annotation.component = component;
 
       addElementAnnotation(annotation);
     }
@@ -641,6 +675,7 @@ function _showFeedbackPopover(targetEl: HTMLElement, root: HTMLElement): void {
     _popover = null;
     _clearSelections();
     _refreshPersistentBadges(root);
+    _refreshCopyButton();
     if (_onUpdate) _onUpdate();
   });
 

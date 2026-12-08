@@ -1,6 +1,6 @@
 {
   "name": "tracebug-sdk",
-  "version": "1.14.0",
+  "version": "2.0.0",
   "description": "Capture a browser bug into one offline .html file your AI coding agent reads over MCP and fixes \u2014 session replay, console, network, repro timeline, and a generated failing test. Local-first, zero backend. Free.",
   "type": "module",
   "main": "dist/index.cjs",
@@ -60,12 +60,24 @@
     "e2e:panel-connect": "node e2e/ext-panel-connect.e2e.mjs",
     "e2e:linear": "node e2e/ext-linear-connect.e2e.mjs",
     "e2e:hub": "node e2e/ext-integrations-hub.e2e.mjs",
+    "e2e:tickets": "node e2e/ext-ticket-store.e2e.mjs",
+    "e2e:home": "node e2e/ext-home.e2e.mjs",
+    "e2e:home-a11y": "node e2e/ext-home-a11y.e2e.mjs",
+    "e2e:early-errors": "node e2e/ext-early-errors.e2e.mjs",
+    "e2e:jira": "node e2e/ext-jira.e2e.mjs",
+    "e2e:record-replay": "node e2e/record-replay.e2e.mjs",
+    "e2e:saved-tests": "node e2e/ext-saved-tests.e2e.mjs",
+    "e2e:replay": "node e2e/ext-replay.e2e.mjs",
+    "e2e:mask": "node e2e/mask-capture.e2e.mjs",
+    "e2e:video-mask": "node e2e/ext-video-mask.e2e.mjs",
+    "e2e:demo-guide": "node e2e/demo-guide.e2e.mjs",
+    "e2e:audit-bench": "node e2e/audit-benchmark.e2e.mjs",
     "zip:ext": "npm run check:versions && npm run build:ext -- --store && node tracebug-extension/build/zip-ext.mjs",
     "ext:lint": "web-ext lint --source-dir tracebug-extension/dist/firefox --self-hosted",
     "ext:firefox": "web-ext run --source-dir tracebug-extension/dist/firefox",
     "dev": "npm run gen:rrweb && tsup --watch",
     "prepare": "npm run gen:rrweb && tsup",
-    "prepublishOnly": "npm run check:versions && npm run build",
+    "prepublishOnly": "npm run check:versions && npm run build && node scripts/check-dist.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
@@ -104,7 +116,19 @@
     "vue",
     "angular",
     "typescript",
-    "javascript"
+    "javascript",
+    "bug-report",
+    "bug-capture",
+    "bug-reporter",
+    "screen-recording",
+    "screen-recorder",
+    "linear",
+    "mcp",
+    "ai-debugging",
+    "playwright",
+    "console-logs",
+    "network-logs",
+    "tracebug"
   ],
   "author": {
     "name": "Prashant Singh Mangat",
@@ -139,6 +163,6 @@
   "dependencies": {
     "axe-core": "^4.11.4",
     "html2canvas": "1.4.1",
-    "rrweb": "^2.1.0"
+    "rrweb": "^2.3.1"
   }
 }

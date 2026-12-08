@@ -50,6 +50,8 @@ export interface BundlePayload {
     sizeBytes: number;
     startedAt: number;
     comments: Array<{ offsetMs: number; text: string }>;
+    /** Why it stopped by itself (recording-end.ts). */
+    endReason?: string;
   };
   /** rrweb DOM-replay event stream. When present (with the player runtime
    *  inlined), the export renders an interactive DOM replay instead of the
@@ -147,8 +149,14 @@ export interface BundlePayload {
     comment: string;
     styleSummary?: string;
     styles?: unknown;
+    /** React component names + dev source location (SDK 1.15+). */
+    component?: unknown;
   }>;
   rootCauseHint?: { hint: string; confidence: string };
+  /** Voice Note transcripts (the npm SDK's speech-to-text), oldest first: the
+   *  tester describing the bug in their own words. Structured for MCP agents,
+   *  which can't play audio; the readable copy rides in `description`. */
+  voiceTranscripts?: Array<{ timestamp: number; text: string; durationMs: number }>;
   /** What the report captured, didn't capture, masked and dropped (src/evidence-summary.ts). */
   evidence?: {
     captured: string[];
@@ -467,6 +475,12 @@ body { min-height: 100vh; }
 /* ── Layout ───────────────────────────────────────── */
 .tb-vmain { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 22px; padding: 22px 24px; max-width: 1400px; margin: 0 auto; }
 @media (max-width: 900px) { .tb-vmain { grid-template-columns: 1fr; } }
+/* No video, screenshots or replay (an audit export, say): no empty box; the
+   tabs (Audit, Info, ...) get the width instead. */
+:root[data-no-media="1"] #preview-wrap, :root[data-no-media="1"] #scrubber, :root[data-no-media="1"] #ssmeta,
+:root[data-no-media="1"] #rrweb-wrap, :root[data-no-media="1"] .tb-vleft > .tb-vh2:first-child { display: none !important; }
+:root[data-no-media="1"] .tb-vmain { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+@media (max-width: 900px) { :root[data-no-media="1"] .tb-vmain { grid-template-columns: 1fr; } }
 .tb-vh2 { font-size: 10px; color: var(--tb-text-3); text-transform: uppercase; letter-spacing: .6px; margin: 14px 0 10px; font-weight: 700; }
 .tb-vh2:first-child { margin-top: 0; }
 /* The page a per-page DOM replay covers. Same size as the heading, dropped to
@@ -1637,6 +1651,9 @@ const REPLAY_RUNTIME = `(function(){
     });
   }
 
+  // Nothing to show on the left: hide the empty box, widen the tabs.
+  function noMedia() { document.documentElement.setAttribute("data-no-media", "1"); }
+
   // A real screen recording comes first: the reporter chose to record it, and
   // it is the only surface with sound. The DOM replay is then one click away.
   if (hasVideo) {
@@ -1646,7 +1663,7 @@ const REPLAY_RUNTIME = `(function(){
     startDomReplay(function () {
       var pv = document.getElementById("preview-wrap"); if (pv) pv.style.display = "";
       if (screenshots.length > 0) { img.src = screenshots[0].dataUrl; img.style.display = "block"; buildScreenshotGallery(); }
-      else { img.style.display = "none"; emptyMsg.style.display = "block"; }
+      else { img.style.display = "none"; emptyMsg.style.display = "block"; noMedia(); }
     });
   } else if (screenshots.length > 0) {
     img.src = screenshots[0].dataUrl;
@@ -1655,6 +1672,7 @@ const REPLAY_RUNTIME = `(function(){
   } else {
     img.style.display = "none";
     emptyMsg.style.display = "block";
+    noMedia();
   }
 
   // Screenshot gallery — with no video/DOM-replay, show ALL screenshots as
@@ -1698,6 +1716,36 @@ const REPLAY_RUNTIME = `(function(){
   // Decode the base64 data URL into a Blob URL only when the user actually
   // wants to play. Keeps initial load fast.
   var videoLoaded = false;
+  // A MediaRecorder WebM has no length in its header: the browser says
+  // "Infinity" (a live-style progress bar) until it has scanned the file.
+  // Seek far past the end to make it scan, then back to 0:00, before playing.
+  // Same fix as the ticket's player (quick-bug.ts) and player.js. While it
+  // runs, the timeupdate handler ignores the jump (it would otherwise "pass"
+  // the error and use up the pause-at-error).
+  var fixingDuration = false;
+  function fixDurationThen(then) {
+    var expectedS = (data.video && data.video.durationMs || 0) / 1000;
+    var done = false;
+    var finish = function(){
+      if (done) return;
+      done = true;
+      video.removeEventListener("seeked", finish);
+      try { video.currentTime = 0; } catch(e) {}
+      fixingDuration = false;
+      if (then) then();
+    };
+    var check = function(){
+      var d = video.duration;
+      if (isFinite(d) && d > 0 && !(expectedS > 1 && d < expectedS - 1.5)) { if (then) then(); return; }
+      fixingDuration = true;
+      video.addEventListener("seeked", finish);
+      setTimeout(finish, 2500);
+      try { video.currentTime = 1e7; } catch(e) { finish(); }
+    };
+    if (video.readyState >= 1) check(); else video.addEventListener("loadedmetadata", check, { once: true });
+  }
+  var playNow = function(){ try { video.play(); } catch(e) {} };
+
   function loadVideo(autoplay) {
     if (videoLoaded || !hasVideo) { if (autoplay) try { video.play(); } catch(e) {} return; }
     videoLoaded = true;
@@ -1719,14 +1767,14 @@ const REPLAY_RUNTIME = `(function(){
       video.style.display = "block";
       img.style.display = "none";
       if (playOverlay) playOverlay.style.display = "none";
-      if (autoplay) try { video.play(); } catch(e) {}
+      fixDurationThen(autoplay ? playNow : null);
     } catch (err) {
       // Fallback to direct data URL if decoding fails.
       video.src = data.video.dataUrl;
       video.style.display = "block";
       img.style.display = "none";
       if (playOverlay) playOverlay.style.display = "none";
-      if (autoplay) try { video.play(); } catch(e) {}
+      fixDurationThen(autoplay ? playNow : null);
     }
     // A fresh load always plays from 0:00 — snap the scrubber to the video's
     // start so the readout and handle move WITH playback instead of visibly
@@ -1749,6 +1797,7 @@ const REPLAY_RUNTIME = `(function(){
   if (video) {
     video.addEventListener("timeupdate", function(){
       if (!data.video || !data.video.startedAt) return;
+      if (fixingDuration) return; // the length fix's far seek, not playback
       if (dragging) return; // user owns the handle mid-drag — don't fight them
       var ts = data.video.startedAt + video.currentTime * 1000;
       var prevTs = current;
@@ -1803,10 +1852,12 @@ const REPLAY_RUNTIME = `(function(){
     if (existing) existing.remove();
     var t = document.createElement("div");
     t.className = "tb-rs-err-toast";
-    t.textContent = "⏸ Paused at error — " + String(marker.description || "").slice(0, 60);
+    // Stays until playback resumes: a toast gone after 2.5 s left a video that
+    // looked like it had simply stopped.
+    t.textContent = "⏸ Paused at the error — " + String(marker.description || "").slice(0, 60) + ". Press play to continue.";
     var host = document.getElementById("scrubber");
     if (host) host.appendChild(t);
-    setTimeout(function(){ try { t.remove(); } catch(_e){} }, 2500);
+    if (video) video.addEventListener("play", function(){ try { t.remove(); } catch(_e){} }, { once: true });
   }
 
   function findClosest(list, ts) {

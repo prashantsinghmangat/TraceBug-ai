@@ -74,7 +74,7 @@ export function showActionToast(
   actionLabel: string,
   onAction: () => void,
   root: HTMLElement,
-  options?: { autoDismissMs?: number | null }
+  options?: { autoDismissMs?: number | null; secondary?: { label: string; onClick: () => void } }
 ): void {
   const existing = root.querySelector(".bt-toast");
   if (existing) existing.remove();
@@ -89,6 +89,7 @@ export function showActionToast(
   setInnerHTML(toast, `
     <span class="bt-toast-msg">${message.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}</span>
     <button data-tb-action="capture" class="bt-toast-action-btn">${actionLabel.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}</button>
+    ${options?.secondary ? `<button data-tb-action="secondary" class="bt-toast-action-btn">${options.secondary.label.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}</button>` : ""}
     <button data-tb-action="dismiss" aria-label="Dismiss" class="bt-toast-dismiss-btn">✕</button>
   `);
 
@@ -109,6 +110,10 @@ export function showActionToast(
   toast.querySelector('[data-tb-action="capture"]')!.addEventListener("click", () => {
     dismiss();
     onAction();
+  });
+  toast.querySelector('[data-tb-action="secondary"]')?.addEventListener("click", () => {
+    dismiss();
+    options?.secondary?.onClick();
   });
   toast.querySelector('[data-tb-action="dismiss"]')!.addEventListener("click", dismiss);
 
