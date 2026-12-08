@@ -448,10 +448,10 @@ export default function PrivacyPage() {
                 <strong className="text-text-primary">debugger</strong>{" "}
                 — To replay a saved test. Chrome doesn&apos;t let extensions ask
                 for it later, so it is part of the install. TraceBug uses it only
-                when you press Replay on a saved test: Replay opens the test&apos;s start page in a new tab,
+                when you press Replay on a saved test: Replay opens the test&apos;s start page in its own tab,
                 controls only that tab to do the saved steps, and lets go when
                 the run ends or you press Stop. Chrome shows its debugging bar
-                while it runs. Results stay on your device. Chrome and Edge only.
+                on every tab while it runs (Chrome&apos;s own notice; TraceBug controls only the Replay tab), and it goes away when the run ends. Results stay on your device. Chrome and Edge only.
               </div>
               <div>
                 <strong className="text-text-primary">

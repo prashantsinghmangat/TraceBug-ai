@@ -33,6 +33,68 @@ export interface BlogPost {
 
 const POSTS: BlogPost[] = [
   {
+    slug: "tracebug-2-0-replay-bug-reports",
+    title: "TraceBug 2.0: your bug report is now a test you can replay",
+    description:
+      "Save a captured bug as a test, press Replay after the fix, and TraceBug runs it again in its own tab: Passed, or the step that failed and why, ready for Claude Code or Cursor. Plus Home, Jira and Linear, and nothing uploaded.",
+    date: "2026-12-08",
+    readMinutes: 5,
+    tag: "Release",
+    cover: "/blog/tracebug-2-0/hero.png",
+    seoTitle: "TraceBug 2.0: replay a bug report after the fix",
+    seoDescription:
+      "Turn a captured browser bug into a test. Replay it after the fix: Passed, or the failing step with expected, actual, errors and a screenshot. Free, no account.",
+    content: `
+A bug report answers "what broke?". It doesn't answer the next question: **"is it fixed?"** Someone still has to open the page, click through the same steps and look. TraceBug 2.0 does that part for you.
+
+## Capture once, replay after the fix
+
+- **Capture** the bug as usual. On the ticket, press **Save as test**. TraceBug keeps the clicks, the typing, the page changes and the error the bug was recorded on. Add a **Check** ("Total contains $40.00") if you want it to prove something specific.
+- **Fix** it, or let your AI agent fix it.
+- **Replay.** Open Home, then **Tests**, and press **Replay**. TraceBug opens the start page in its own tab and does each step for real.
+
+The result is **Passed**, or **Failed at step 6** with what was expected, what the page showed, the console errors seen during the run and a screenshot. **Send to AI** hands that failure to Claude Code, Cursor or your agent of choice; your agent can also read it over the local MCP server.
+
+Prefer CI? **Export Playwright test** writes the same steps as a spec file.
+
+## Home: every bug in one place
+
+Every ticket you save, from every site, now lives in TraceBug's own storage (the site you're testing can't read it) and shows on one Home page: search, play the recording, open the console, network and actions, hand it to your agent, or create a **GitHub, Jira or Linear** issue. Your Site Audits, connections and storage use are there too.
+
+## Private by default, still
+
+- No account and no TraceBug server. Tickets and tests stay in your browser.
+- Passwords, typed email addresses and phone numbers are never stored in a test. Replay asks for them at each run.
+- Replay only acts on the test's own site. If a step lands on another site, it stops there.
+
+## Honest limits
+
+- **Replay runs in Chrome and Edge.** It uses Chrome's debugger so its clicks and typing are real input. In Firefox, export the test as Playwright instead.
+- **Chrome shows "TraceBug started debugging this browser" on every tab while a run is going.** That bar is Chrome's own and extensions can't limit it to one tab. TraceBug controls only the Replay tab, and the bar goes away when the run ends.
+- **Updating from 1.x asks you to approve the new permission once,** because Chrome only accepts the debugger permission at install.
+
+## Try it
+
+Install TraceBug for [Chrome](https://chromewebstore.google.com/detail/fdemmibikigigkfjngclmdheeajhdgaj) or [Firefox](https://addons.mozilla.org/firefox/addon/tracebug-bug-reports-for-ai/) (free, MIT open source), capture a bug, and press **Save as test**.
+
+[Saved tests guide →](/docs#tests) · [Full changelog →](/changelog)
+`.trim(),
+    faq: [
+      {
+        q: "How do I check that a bug is fixed without clicking through it again?",
+        a: "Capture the bug with TraceBug and save it as a test. After the fix, press Replay in Home: TraceBug repeats the steps in its own tab and says Passed, or which step failed, with what it expected and what the page showed.",
+      },
+      {
+        q: "Does Replay work in Firefox?",
+        a: "Not yet. Replay needs Chrome's debugger to send real input, so it runs in Chrome and Edge. In Firefox you can still save tests and export them as Playwright specs.",
+      },
+      {
+        q: "Are my passwords stored in a saved test?",
+        a: "No. Passwords, email addresses and phone numbers typed during the capture are never stored. Replay asks for them each time it runs.",
+      },
+    ],
+  },
+  {
     slug: "jira-bug-report-template",
     title: "A Jira bug report template that gets bugs fixed on the first read",
     description:

@@ -85,7 +85,7 @@ const REPORT_PARTS: [string, string][] = [
 const TEST_STEPS: ReactNode[] = [
   <>Capture the bug, then press <b>Save as test</b> in the ticket (or on the capture in Home). Use <b>Check</b> on the recording bar to say what the page should show.</>,
   <>Review the steps: drop one, change a typed value or the start page. Passwords and hidden fields are never stored; Replay asks for them.</>,
-  <>After the fix, open Home → <b>Tests</b> and press <b>Replay</b>. TraceBug opens the start page in a new tab and does each step for real.</>,
+  <>After the fix, open Home → <b>Tests</b> and press <b>Replay</b>. TraceBug opens the start page in its own tab and does each step for real. One tab is reused, and it closes when the run passes.</>,
   <>You get <b>Passed</b>, or <b>Failed at step N</b> with what was expected, what the page showed, the errors and a screenshot. <b>Send to AI</b> hands a failed run to your agent.</>,
 ];
 

@@ -4,7 +4,7 @@ All notable changes to TraceBug are documented here.
 
 ## [Unreleased]
 
-## [2.0.0] - 2026-12-01
+## [2.0.0] - 2026-12-08
 
 **Home: your bugs in one place, never uploaded.** The extension gets a home page with every ticket saved in this browser, from every site, each one opening into Console, Network, Actions and an Agent tab that hands it to Claude Code, Cursor, VS Code, Codex or Windsurf. Saved tickets move out of the website's storage into TraceBug's own. Site Audits, connections, usage, an optional account and a getting-started list live there too. Captures can become **saved tests** that **Replay** in Chrome and Edge after a fix: a pass proves the bug is gone, and a failure goes straight to your AI agent. Inspect also learns React: it names the component and the file and line behind an element. No account is needed for any of it, and nothing leaves your browser unless you send it.
 
@@ -25,7 +25,7 @@ All notable changes to TraceBug are documented here.
   the page's query (`?wcmmode=disabled`). The test also remembers the error the capture caught, so it stays red
   while that error happens. Home's backup now includes saved tests, and Restore brings them back.
 - **Replay a saved test (Chrome and Edge).** Press **Replay** on a test in Home. TraceBug opens the start page in a
-  new tab and does each step for real: it clicks, types and picks, then checks what you said the page should show.
+  tab of its own (one tab, reused; closed when the run passes) and does each step for real: it clicks, types and picks, then checks what you said the page should show.
   You see each step as it runs, and you can Stop. A stopped run says why: you pressed Stop, Chrome's debugging bar
   was cancelled, or the replay tab was closed or taken over by another debugger. Replay keeps working when another
   extension adds its own frame to the page (Chrome otherwise takes the debugger away): it removes those frames in

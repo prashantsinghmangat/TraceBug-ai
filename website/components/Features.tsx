@@ -58,7 +58,7 @@ const FEATURES = [
   },
   {
     Icon: PlayCircle, title: "Saved tests + Replay", span: "lg:col-span-3",
-    desc: "Save a captured bug as a test, then press Replay after the fix: TraceBug clicks and types through it again in a new tab and says Passed, or which step failed and why. A failed run goes straight to your AI agent. Chrome and Edge; Firefox exports a Playwright test.",
+    desc: "Save a captured bug as a test, then press Replay after the fix: TraceBug clicks and types through it again in its own tab and says Passed, or which step failed and why. A failed run goes straight to your AI agent. Chrome and Edge; Firefox exports a Playwright test.",
     chip: "Extension",
   },
 ];

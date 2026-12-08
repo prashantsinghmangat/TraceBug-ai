@@ -161,7 +161,7 @@ Turn a captured bug into a test, then run it again after the fix. A pass proves 
   when you press Stop (you can still save it as a ticket). Link any test to a ticket in Home.
 - In Home → **Tests** you rename a test, change the start page or a typed value, remove or **+ Add a step**, and
   export it as a Playwright `.spec.ts`. Passwords and other hidden values are never stored: Replay asks for them.
-- **Replay** (Chrome and Edge) opens the start page in a new tab and does each step for real. The result is
+- **Replay** (Chrome and Edge) opens the start page in its own tab and does each step for real. The result is
   **Passed**, or **Failed at step N** with expected vs got, the console errors, failed requests and a screenshot.
 - A failed run goes to your agent with **Send to AI** (Claude Code, Claude, ChatGPT, Copy prompt). Claude Code reads
   the saved run over MCP (`kind: "test-run"`). After the fix, press Replay again.
