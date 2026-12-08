@@ -37,6 +37,49 @@ var TraceBugModule = (() => {
   var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
   // src/storage.ts
+  var storage_exports = {};
+  __export(storage_exports, {
+    QUOTA_ESTIMATE_BYTES: () => QUOTA_ESTIMATE_BYTES,
+    addAnnotation: () => addAnnotation,
+    addSessionCheck: () => addSessionCheck,
+    adoptStoredSession: () => adoptStoredSession,
+    appendEvent: () => appendEvent,
+    attachResponseSnippet: () => attachResponseSnippet,
+    clearActiveSessionId: () => clearActiveSessionId,
+    clearAllSessions: () => clearAllSessions,
+    clearEventsCaptureStartedAt: () => clearEventsCaptureStartedAt,
+    deleteSession: () => deleteSession,
+    emitStorageWarning: () => emitStorageWarning,
+    flushPendingEvents: () => flushPendingEvents,
+    generateSessionId: () => generateSessionId,
+    getActiveCaptureMode: () => getActiveCaptureMode,
+    getActiveSessionId: () => getActiveSessionId,
+    getAllSessions: () => getAllSessions,
+    getCachedSessions: () => getCachedSessions,
+    getEventsCaptureAsTest: () => getEventsCaptureAsTest,
+    getEventsCaptureStartedAt: () => getEventsCaptureStartedAt,
+    getSessionId: () => getSessionId,
+    getStorageStats: () => getStorageStats,
+    getStorageUsageBytes: () => getStorageUsageBytes,
+    getTrackedSessionId: () => getTrackedSessionId,
+    markSessionInStore: () => markSessionInStore,
+    markSessionSaved: () => markSessionSaved,
+    recordStorageStat: () => recordStorageStat,
+    removeSessionCheck: () => removeSessionCheck,
+    resetStorageWarningStateForTests: () => resetStorageWarningStateForTests,
+    saveConsoleLevel: () => saveConsoleLevel,
+    saveEnvironment: () => saveEnvironment,
+    saveStorageSnapshot: () => saveStorageSnapshot,
+    scheduleFlush: () => scheduleFlush,
+    setActiveCaptureMode: () => setActiveCaptureMode,
+    setActiveSessionId: () => setActiveSessionId,
+    setEventsCaptureAsTest: () => setEventsCaptureAsTest,
+    setEventsCaptureStartedAt: () => setEventsCaptureStartedAt,
+    setSessionAttachedVideo: () => setSessionAttachedVideo,
+    setSessionPriority: () => setSessionPriority,
+    setTrackedSessionId: () => setTrackedSessionId,
+    updateSessionError: () => updateSessionError
+  });
   function generateSessionId() {
     return typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : "bt_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   }
@@ -137,6 +180,9 @@ var TraceBugModule = (() => {
     } catch (e2) {
     }
   }
+  function getSessionId() {
+    return getActiveSessionId();
+  }
   function getAllSessions() {
     if (_dirty && _cachedSessions) {
       try {
@@ -162,6 +208,11 @@ var TraceBugModule = (() => {
       window.dispatchEvent(new CustomEvent("tracebug:storage-warning", { detail }));
     } catch (e2) {
     }
+  }
+  function resetStorageWarningStateForTests() {
+    for (const k of Object.keys(_lastWarnAt)) delete _lastWarnAt[k];
+    _nearFullWarned = false;
+    _refusedUntil = 0;
   }
   function getStorageStats() {
     try {
@@ -1614,8 +1665,8 @@ var TraceBugModule = (() => {
   function svgName(t2) {
     const clean3 = (s2) => (s2 || "").replace(/\s+/g, " ").trim().slice(0, 80);
     const own = (n3) => {
-      const aria = clean3(n3.getAttribute("aria-label"));
-      if (aria) return aria;
+      const aria2 = clean3(n3.getAttribute("aria-label"));
+      if (aria2) return aria2;
       const title = Array.from(n3.children).find((c2) => c2.tagName.toLowerCase() === "title");
       if (title) return clean3(title.textContent);
       const tag = n3.tagName.toLowerCase();
@@ -1630,7 +1681,17 @@ var TraceBugModule = (() => {
     }
     const g = t2.closest("g");
     const texts = g ? g.querySelectorAll("text") : null;
-    return texts && texts.length === 1 ? clean3(texts[0].textContent) : "";
+    if (texts && texts.length === 1) return clean3(texts[0].textContent);
+    const host2 = t2.closest('button, a, summary, [role="button"], [role="link"], [role="menuitem"], [role="tab"]');
+    if (!host2) return "";
+    const aria = clean3(host2.getAttribute("aria-label"));
+    if (aria) return aria;
+    const by = (host2.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean).map((id) => {
+      var _a2;
+      return clean3((_a2 = host2.ownerDocument.getElementById(id)) == null ? void 0 : _a2.textContent);
+    }).filter(Boolean).join(" ");
+    if (by) return clean3(by);
+    return clean3(host2.innerText || host2.textContent) || clean3(host2.getAttribute("title"));
   }
   function buildSelector(el) {
     if (!el) return "";
@@ -20859,25 +20920,27 @@ var TraceBugModule = (() => {
       line-height: 1.4 !important;
       animation: tracebug-toast-in 0.2s ease !important;
     }
+    /* The action variant must out-rank .bt-toast's !important rules above (centered bold text, a
+       460px cap): without !important here every action toast came out centered and cramped. */
     .bt-toast.bt-toast-action {
-      background: var(--tb-bg-secondary, #1a1a2e); color: var(--tb-text-primary, #e0e0e0);
-      border: 1px solid var(--tb-error, #ef4444); border-left: 4px solid var(--tb-error, #ef4444);
-      border-radius: 10px; padding: 12px 14px 12px 16px; font-size: 13px; font-weight: 400;
-      letter-spacing: normal; text-align: left;
-      font-family: system-ui, -apple-system, sans-serif;
-      box-shadow: 0 8px 32px rgba(0,0,0,0.4);
-      max-width: 480px; line-height: 1.4;
-      display: flex; align-items: center; gap: 12px;
+      background: var(--tb-bg-secondary, #1a1a2e) !important; color: var(--tb-text-primary, #e0e0e0) !important;
+      border: 1px solid var(--tb-error, #ef4444) !important; border-left: 4px solid var(--tb-error, #ef4444) !important;
+      border-radius: 10px !important; padding: 12px 14px 12px 16px !important; font-size: 13px !important; font-weight: 400 !important;
+      letter-spacing: normal !important; text-align: left !important;
+      font-family: system-ui, -apple-system, sans-serif !important;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4) !important;
+      width: max-content !important; max-width: min(620px, calc(100vw - 32px)) !important; line-height: 1.4 !important;
+      display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px 10px !important; box-sizing: border-box !important;
     }
     .bt-toast-dismissing { opacity: 0 !important; transform: translateX(-50%) translateY(8px) !important; transition: all 0.3s ease !important; }
-    .bt-toast-action .bt-toast-msg { flex: 1; }
+    .bt-toast-action .bt-toast-msg { flex: 1 1 240px !important; min-width: 0 !important; overflow-wrap: anywhere !important; text-align: left !important; }
     .bt-toast-action .bt-toast-action-btn {
       background: var(--tb-accent, #FF5C6C); color:var(--tb-on-accent, #0B0D14); border: none; border-radius: 6px;
-      padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; white-space: nowrap;
+      padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; white-space: nowrap; flex: 0 0 auto;
     }
     .bt-toast-action .bt-toast-dismiss-btn {
       background: none; border: none; color: var(--tb-text-muted, #888); cursor: pointer;
-      font-size: 16px; padding: 2px 6px; border-radius: 4px;
+      font-size: 16px; padding: 2px 6px; border-radius: 4px; flex: 0 0 auto;
     }
   `;
     document.head.appendChild(style);
@@ -80017,12 +80080,14 @@ First element: \`${exampleSnippet}\``,
       return;
     }
     const id = res.test.id;
-    showActionToast(`Saved as test: ${res.test.name}`, "Open in Home", () => {
+    const openHome = () => {
       try {
         window.dispatchEvent(new CustomEvent("tracebug-open-home", { detail: "#test/" + encodeURIComponent(id) }));
       } catch (e2) {
       }
-    }, root, { autoDismissMs: 15e3, secondary: { label: "Save as ticket", onClick: () => openTicket(root, session.sessionId) } });
+    };
+    openHome();
+    showActionToast(`Saved as test: ${res.test.name}`, "Open in Home", openHome, root, { autoDismissMs: 15e3, secondary: { label: "Save as ticket", onClick: () => openTicket(root, session.sessionId) } });
   }
   var init_test_recording = __esm({
     "src/ui/test-recording.ts"() {
@@ -82277,6 +82342,21 @@ First element: \`${exampleSnippet}\``,
       if (!this.sessionId) this._startActiveSession({ keepScreenshots: true });
       const { showQuickBugCapture: showQuickBugCapture2 } = await Promise.resolve().then(() => (init_quick_bug(), quick_bug_exports));
       return showQuickBugCapture2(root);
+    }
+    /**
+     * Open the ticket for a capture still kept on this page (a recorded test's
+     * capture, from Home's "Save as ticket"). Resolves false when this page no
+     * longer has that capture or the ticket is already open.
+     */
+    async openTicketForCapture(sessionId) {
+      const root = document.getElementById("tracebug-root");
+      if (!root || typeof sessionId !== "string" || !sessionId) return false;
+      const { getCachedSessions: getCachedSessions2 } = await Promise.resolve().then(() => (init_storage(), storage_exports));
+      if (!getCachedSessions2().some((s2) => s2.sessionId === sessionId)) return false;
+      const m = await Promise.resolve().then(() => (init_quick_bug(), quick_bug_exports));
+      if (m.isQuickBugOpen()) return false;
+      await m.showQuickBugCapture(root, { sessionId });
+      return true;
     }
     /**
      * Open the cloud dashboard in a new tab — where a signed-in user sees all

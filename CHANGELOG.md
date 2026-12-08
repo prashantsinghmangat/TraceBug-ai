@@ -16,8 +16,9 @@ All notable changes to TraceBug are documented here.
   other hidden fields are never stored: they are asked at each run. Tests live in Home → **Tests**, never uploaded.
   There you rename a test, edit or remove steps, **+ Add a step** (a click, typing, a check, a page), or export it
   as a Playwright test. Once a ticket is saved as a test, its button reads **Open test in Home**.
-  **Record test** in the popup (and Home's Record a test) saves the steps as a test the moment you press Stop; the
-  toast also offers **Save as ticket**. A ticket's page in Home lists its tests, and **Link test** links any saved
+  **Record test** in the popup (and Home's Record a test) saves the steps as a test the moment you press Stop and
+  opens it in Home, where **Save as ticket** opens the ticket in the tab you recorded in (the page's toast offers it
+  too). A ticket's page in Home lists its tests, and **Link test** links any saved
   test of that site to it.
   Steps find their element again more often: ids a chart library or framework makes up on each load are left out
   (older tests with one still work), a step whose position on the page moved still finds it when only one element
@@ -187,6 +188,11 @@ All notable changes to TraceBug are documented here.
   closes its tab, a failed or stopped one stays open so you can see where it stopped.
   Home now explains that Chrome's "started debugging this browser" bar shows on every tab by Chrome's design,
   while TraceBug controls only the Replay tab.
+- **"Saved as test" and other prompts are readable again.** The prompt with buttons came out centered and squeezed
+  into a narrow column; its text now sits on the left, the box widens to fit, and on a narrow window the buttons
+  move under the text.
+- **Icon buttons get their real name in a test.** A click on an icon inside a button or link (GitHub's toolbars)
+  was named "svg"; it now uses the button's own name, such as "Copy branch name".
 - **MCP: text from a report is marked as data, and only files that were checked are read.** An export is a file
   someone else can make, so the agent is told which fields came from it, including names chosen by whoever made
   the file. Marked now: `get_fix_context`'s stack frames (function names and file names, which the page

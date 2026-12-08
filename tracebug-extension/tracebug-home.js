@@ -8172,11 +8172,18 @@ ${shot}
     const openSite = site ? h("a", { class: "btn secondary", href: site, target: "_blank", rel: "noopener noreferrer", "data-action": "open-test-site", title: "Open start page", "aria-label": "Open start page" }, icon("external"), h("span", { class: "sr-only", text: "Open start page" })) : null;
     openSite == null ? void 0 : openSite.classList.add("icon-only");
     const fromCapture = saved.fromSessionId && (ticket == null ? void 0 : ticket.ok) ? h("a", { class: "btn secondary", href: captureHash(saved.fromSessionId), "data-action": "open-test-capture" }, icon("file"), h("span", { class: "btn-label", text: "Original capture" })) : null;
+    const makeTicket = saved.fromSessionId && !(ticket == null ? void 0 : ticket.ok) ? iconButton(icon("file"), "Save as ticket", { class: "secondary", "data-action": "test-save-as-ticket" }) : null;
+    makeTicket == null ? void 0 : makeTicket.addEventListener("click", async () => {
+      makeTicket.disabled = true;
+      const r = await send("tb:tests:open-ticket", { id: saved.id });
+      makeTicket.disabled = false;
+      announce(r.ok ? "The ticket is open in the tab you recorded in" : r.error || "Couldn't open the ticket");
+    });
     const redraw = () => {
       if (isCurrent()) void renderTest(content2, id, isCurrent);
     };
     const replay = replayControls(saved, () => dirty(), isCurrent, redraw);
-    head.appendChild(h("div", { class: "actions test-actions" }, replay.button, exportBtn, openSite, fromCapture, del));
+    head.appendChild(h("div", { class: "actions test-actions" }, replay.button, exportBtn, makeTicket, openSite, fromCapture, del));
     if (replay.button) head.appendChild(h("p", { class: "muted replay-note", text: "Replay runs the steps for real in its own tab (one tab, reused; closed when the run passes). While it runs, Chrome shows \u201CTraceBug started debugging this browser\u201D at the top of every tab: that is Chrome's own notice and it can't be limited to one tab. TraceBug controls only the Replay tab, and the notice goes away when the run ends. Cancel on it stops the run." }));
     head.appendChild(replay.panel);
     const nameInput = h("input", { type: "text", class: "test-name-input", maxlength: "120", "aria-label": "Test name", "data-home": "test-name" });

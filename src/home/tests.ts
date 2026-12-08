@@ -263,9 +263,19 @@ export async function renderTest(content: HTMLElement, id: string, isCurrent: ()
   const fromCapture = saved.fromSessionId && ticket?.ok
     ? h("a", { class: "btn secondary", href: captureHash(saved.fromSessionId), "data-action": "open-test-capture" }, icon("file"), h("span", { class: "btn-label", text: "Original capture" }))
     : null;
+  // A recorded test whose capture has no ticket yet: open the ticket in the tab it was recorded in.
+  const makeTicket = saved.fromSessionId && !ticket?.ok
+    ? iconButton(icon("file"), "Save as ticket", { class: "secondary", "data-action": "test-save-as-ticket" })
+    : null;
+  makeTicket?.addEventListener("click", async () => {
+    makeTicket.disabled = true;
+    const r = await send("tb:tests:open-ticket", { id: saved.id });
+    makeTicket.disabled = false;
+    announce(r.ok ? "The ticket is open in the tab you recorded in" : (r.error || "Couldn't open the ticket"));
+  });
   const redraw = () => { if (isCurrent()) void renderTest(content, id, isCurrent); };
   const replay = replayControls(saved, () => dirty(), isCurrent, redraw);
-  head.appendChild(h("div", { class: "actions test-actions" }, replay.button, exportBtn, openSite, fromCapture, del));
+  head.appendChild(h("div", { class: "actions test-actions" }, replay.button, exportBtn, makeTicket, openSite, fromCapture, del));
   if (replay.button) head.appendChild(h("p", { class: "muted replay-note", text: "Replay runs the steps for real in its own tab (one tab, reused; closed when the run passes). While it runs, Chrome shows “TraceBug started debugging this browser” at the top of every tab: that is Chrome's own notice and it can't be limited to one tab. TraceBug controls only the Replay tab, and the notice goes away when the run ends. Cancel on it stops the run." }));
   head.appendChild(replay.panel);
 

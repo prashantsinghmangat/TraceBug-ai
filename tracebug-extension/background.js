@@ -3765,7 +3765,43 @@ async function handleTicketMessage(message, sender) {
 // Home is saved under the test's stored site, never one the message names for
 // an existing test (test-store.js refuses an id that belongs to another site).
 const TEST_PAGE_VERBS = ["tb:tests:save", "tb:tests:list"];
-const TEST_EXT_VERBS = ["tb:tests:list", "tb:tests:get", "tb:tests:save", "tb:tests:delete", "tb:tests:runs", "tb:tests:record"];
+const TEST_EXT_VERBS = ["tb:tests:list", "tb:tests:get", "tb:tests:save", "tb:tests:delete", "tb:tests:runs", "tb:tests:record", "tb:tests:open-ticket"];
+
+// The tab a page saved each test from (a recorded test's capture lives in that
+// page), so Home's "Save as ticket" can open the ticket there. Session storage:
+// tab ids mean nothing after the browser restarts.
+const TEST_TABS_KEY = "tb_test_tabs";
+async function rememberTestTab(testId, tabId) {
+  if (typeof testId !== "string" || typeof tabId !== "number") return;
+  try {
+    const cur = (await chrome.storage.session.get(TEST_TABS_KEY))[TEST_TABS_KEY] || {};
+    const next = { ...cur, [testId]: tabId };
+    const keys = Object.keys(next);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 50))) delete next[k];
+    await chrome.storage.session.set({ [TEST_TABS_KEY]: next });
+  } catch { /* best effort */ }
+}
+
+// Home's "Save as ticket" on a recorded test: ask the tab it was recorded in to
+// open that capture's ticket, then bring the tab forward.
+async function openTestTicket(store, id) {
+  const got = await store.getTest(id, null);
+  if (!got.ok) return got;
+  const t = got.test;
+  if (!t.fromSessionId) return { ok: false, code: "no_capture", error: "This test wasn't saved from a capture." };
+  let tabId = null;
+  try { tabId = ((await chrome.storage.session.get(TEST_TABS_KEY))[TEST_TABS_KEY] || {})[t.id]; } catch {}
+  const gone = { ok: false, code: "no_tab", error: "The tab it was recorded in is closed or has moved on. Open the site, then TraceBug's Saved captures, to save the ticket." };
+  if (typeof tabId !== "number") return gone;
+  let res = null;
+  try { res = await chrome.tabs.sendMessage(tabId, { type: "TB_OPEN_TICKET", origin: t.origin, sessionId: t.fromSessionId }); } catch { res = null; }
+  if (!res || res.ok !== true) return gone;
+  try {
+    const tab = await chrome.tabs.update(tabId, { active: true });
+    if (tab && typeof tab.windowId === "number") await chrome.windows.update(tab.windowId, { focused: true });
+  } catch { /* opened anyway */ }
+  return { ok: true };
+}
 let _testStore = null;
 
 function testStore() {
@@ -3795,6 +3831,7 @@ async function handleTestMessage(message, sender) {
     case "tb:tests:delete": return store.removeTest(data.id, scope);
     case "tb:tests:runs": return store.listRuns(data.id, scope);
     case "tb:tests:record": return startTestRecording(data.url);
+    case "tb:tests:open-ticket": return openTestTicket(store, data.id);
     case "tb:tests:save": {
       if (!caller.ext) {
         // EXT-4: a page adds new tests only. Editing or replacing a saved test
@@ -3802,7 +3839,9 @@ async function handleTestMessage(message, sender) {
         // quietly change what a test does.
         const pid = data.test && typeof data.test.id === "string" ? data.test.id : "";
         if (pid && (await store.getTest(pid, null)).ok) return { ok: false, code: "conflict", error: "That test already exists." };
-        return store.saveTest(caller.origin, data.test);
+        const saved = await store.saveTest(caller.origin, data.test);
+        if (saved && saved.ok && saved.test && sender && sender.tab) await rememberTestTab(saved.test.id, sender.tab.id);
+        return saved;
       }
       // Home edits an existing test only, under its stored site.
       const id = data.test && typeof data.test.id === "string" ? data.test.id : "";

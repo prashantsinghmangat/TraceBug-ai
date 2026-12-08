@@ -38,25 +38,27 @@ function _ensureToastStyles(): void {
       line-height: 1.4 !important;
       animation: tracebug-toast-in 0.2s ease !important;
     }
+    /* The action variant must out-rank .bt-toast's !important rules above (centered bold text, a
+       460px cap): without !important here every action toast came out centered and cramped. */
     .bt-toast.bt-toast-action {
-      background: var(--tb-bg-secondary, #1a1a2e); color: var(--tb-text-primary, #e0e0e0);
-      border: 1px solid var(--tb-error, #ef4444); border-left: 4px solid var(--tb-error, #ef4444);
-      border-radius: 10px; padding: 12px 14px 12px 16px; font-size: 13px; font-weight: 400;
-      letter-spacing: normal; text-align: left;
-      font-family: system-ui, -apple-system, sans-serif;
-      box-shadow: 0 8px 32px rgba(0,0,0,0.4);
-      max-width: 480px; line-height: 1.4;
-      display: flex; align-items: center; gap: 12px;
+      background: var(--tb-bg-secondary, #1a1a2e) !important; color: var(--tb-text-primary, #e0e0e0) !important;
+      border: 1px solid var(--tb-error, #ef4444) !important; border-left: 4px solid var(--tb-error, #ef4444) !important;
+      border-radius: 10px !important; padding: 12px 14px 12px 16px !important; font-size: 13px !important; font-weight: 400 !important;
+      letter-spacing: normal !important; text-align: left !important;
+      font-family: system-ui, -apple-system, sans-serif !important;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4) !important;
+      width: max-content !important; max-width: min(620px, calc(100vw - 32px)) !important; line-height: 1.4 !important;
+      display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px 10px !important; box-sizing: border-box !important;
     }
     .bt-toast-dismissing { opacity: 0 !important; transform: translateX(-50%) translateY(8px) !important; transition: all 0.3s ease !important; }
-    .bt-toast-action .bt-toast-msg { flex: 1; }
+    .bt-toast-action .bt-toast-msg { flex: 1 1 240px !important; min-width: 0 !important; overflow-wrap: anywhere !important; text-align: left !important; }
     .bt-toast-action .bt-toast-action-btn {
       background: var(--tb-accent, #FF5C6C); color:var(--tb-on-accent, #0B0D14); border: none; border-radius: 6px;
-      padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; white-space: nowrap;
+      padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; white-space: nowrap; flex: 0 0 auto;
     }
     .bt-toast-action .bt-toast-dismiss-btn {
       background: none; border: none; color: var(--tb-text-muted, #888); cursor: pointer;
-      font-size: 16px; padding: 2px 6px; border-radius: 4px;
+      font-size: 16px; padding: 2px 6px; border-radius: 4px; flex: 0 0 auto;
     }
   `;
   document.head.appendChild(style);
