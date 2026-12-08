@@ -1,5 +1,5 @@
 import { defineConfig } from "tsup";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 /** The published maps must not name the build machine's folders: esbuild's CJS
@@ -94,6 +94,11 @@ const stubRrwebRuntime = {
   },
 };
 
+// Empty dist/ once, before any build starts. tsup runs the configs below in parallel, so `clean: true` on the
+// index build could land after the Playwright build had written dist/playwright.* and delete them: a packed
+// SDK then shipped without playwright.d.ts / .d.cts (seen 2026-12-08). Every config below keeps clean: false.
+rmSync("dist", { recursive: true, force: true });
+
 export default defineConfig([
   // ── Main SDK build (npm package) ──────────────────────────────────────
   // splitting: true so that `await import("html2canvas")` in screenshot.ts
@@ -105,7 +110,7 @@ export default defineConfig([
     entry: ["src/index.ts"],
     format: ["cjs", "esm"],
     dts: true,
-    clean: true,
+    clean: false, // dist/ is emptied above, before the parallel builds
     splitting: true,
     sourcemap: true,
     outDir: "dist",
