@@ -243,6 +243,7 @@ All notable changes to TraceBug are documented here.
 
 ### Changed
 
+- **Tighter page limits in the extension.** A site's scripts can add a saved test but no longer change an existing one, and can't open TraceBug tabs or turn TraceBug off unless you just clicked or typed on the page. Masked values show their first and last 4 characters only when the secret is long (24+ characters).
 - **Typed email addresses and phone numbers are no longer recorded.** Email and phone fields (by type, name or
   `autocomplete`) are stored as `[REDACTED]` in steps, form submits and checks, like passwords. A saved test asks
   for these values when it runs.

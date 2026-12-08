@@ -13,6 +13,7 @@ import { confineSearchDir, sourceRoots } from "./path-scope";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AuditCategory, AuditEvidence, AuditFindingKeys, AuditRunOf } from "../src/audit/types";
+import { isAuditScan } from "../src/audit/types";
 
 /** A finding as it sits in an export (the SDK `Issue` fields the audit uses). */
 export interface AuditFinding extends AuditFindingKeys {
@@ -67,12 +68,39 @@ function requireAudit(load: Loader, file: string): { run: AuditRun; resolved: st
 
 const httpsOnly = (u: unknown): string | null => (typeof u === "string" && /^https:\/\//.test(u) ? u : null);
 
+// Values outside `untrusted` are TraceBug's own; a crafted export can put
+// anything there, so each is checked against what TraceBug writes (MCP-11).
+const BROWSERS = new Set(["Chrome", "Firefox", "Edge", "Safari", "Other"]);
+const knownCategory = (v: unknown): AuditCategory | null => (CATEGORIES.includes(v as AuditCategory) ? (v as AuditCategory) : null);
+const ruleToken = (v: unknown): string | null => (typeof v === "string" && /^[\w./:@-]{1,80}$/.test(v) ? v : null);
+const finiteCount = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+/** ISO time, or null instead of throwing on a bad value (MCP-8). */
+const auditTime = (t: unknown): string | null => {
+  const d = new Date(typeof t === "number" || typeof t === "string" ? t : NaN);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+/** Only finite numbers: page metrics outside `untrusted` never carry text. */
+function numbersOnly(m: unknown): Record<string, number> | null {
+  if (!m || typeof m !== "object") return null;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(m as Record<string, unknown>)) {
+    if (/^[\w-]{1,40}$/.test(k) && typeof v === "number" && Number.isFinite(v)) out[k] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+/** Category rows TraceBug could have written; anything else is dropped. */
+function knownCategories(run: AuditRun) {
+  return (Array.isArray(run.categories) ? run.categories : []).filter(
+    (c) => !!c && typeof c === "object" && knownCategory(c.name) !== null,
+  );
+}
+
 /** One finding as a short list row. */
 function findingRow(f: AuditFinding) {
   return {
     id: f.id,
-    category: f.category ?? null,
-    ruleId: f.ruleId ?? null,
+    category: knownCategory(f.category),
+    ruleId: ruleToken(f.ruleId),
     severity: f.severity,
     occurrences: f.occurrences ?? 1,
     untrusted: {
@@ -84,13 +112,16 @@ function findingRow(f: AuditFinding) {
 }
 
 function categorySummaries(run: AuditRun) {
-  return run.categories.map((c) => ({
-    name: c.name,
-    ran: c.ran,
-    count: c.count,
-    ...(c.limitation ? { limitation: c.limitation } : {}),
-    ...(c.metrics ? { metrics: c.metrics } : {}),
-  }));
+  return knownCategories(run).map((c) => {
+    const metrics = numbersOnly(c.metrics);
+    return {
+      name: c.name,
+      ran: c.ran === true,
+      count: finiteCount(c.count),
+      ...(typeof c.limitation === "string" && c.limitation ? { limitation: c.limitation } : {}),
+      ...(metrics ? { metrics } : {}),
+    };
+  });
 }
 
 export function toolGetAudit(load: Loader, args: { file: string; category?: string; severity?: string }) {
@@ -106,13 +137,14 @@ export function toolGetAudit(load: Loader, args: { file: string; category?: stri
   const findings = run.findings.filter(
     (f) => (!args.category || f.category === args.category) && SEVERITIES.indexOf(f.severity) <= floor,
   );
-  const notRun = run.categories.filter((c) => !c.ran).map((c) => c.name);
+  const notRun = knownCategories(run).filter((c) => !c.ran).map((c) => c.name);
+  const vp = run.viewport;
   return {
     note: UNTRUSTED_NOTE,
-    scan: run.scan ?? "full",
-    scannedAt: new Date(run.scannedAt).toISOString(),
-    viewport: run.viewport,
-    browser: run.userAgentFamily,
+    scan: isAuditScan(run.scan) ? run.scan : "full",
+    scannedAt: auditTime(run.scannedAt),
+    viewport: vp && typeof vp === "object" ? { width: finiteCount(vp.width), height: finiteCount(vp.height) } : null,
+    browser: BROWSERS.has(run.userAgentFamily) ? run.userAgentFamily : "Other",
     score: scoreSummary(run),
     categories: categorySummaries(run),
     totalFindings: run.findings.length + run.truncated,
@@ -120,9 +152,9 @@ export function toolGetAudit(load: Loader, args: { file: string; category?: stri
     ...(args.category || args.severity ? { filter: { category: args.category ?? null, severity: args.severity ?? null }, shown: findings.length } : {}),
     findings: findings.map(findingRow),
     ...(Array.isArray(run.review) && run.review.length ? {
-      needsReview: run.review.slice(0, 20).map((r) => ({
-        ruleId: r.ruleId,
-        elements: r.count,
+      needsReview: run.review.slice(0, 20).filter((r) => !!r && typeof r === "object").map((r) => ({
+        ruleId: ruleToken(r.ruleId),
+        elements: finiteCount(r.count),
         wcag: (cleanWcag(r.wcag) ?? []).map(wcagLabel),
         helpUrl: httpsOnly(r.helpUrl),
         note: "axe couldn't decide this automatically: not a failure, not scored. Only change code if a person confirms it's a problem.",
@@ -208,8 +240,8 @@ export function toolGetFinding(
     note: UNTRUSTED_NOTE,
     id: f.id,
     fingerprint: f.fingerprint ?? null,
-    category: f.category ?? null,
-    ruleId: f.ruleId ?? null,
+    category: knownCategory(f.category),
+    ruleId: ruleToken(f.ruleId),
     severity: f.severity,
     occurrences: f.occurrences ?? 1,
     helpUrl: httpsOnly(f.helpUrl),
@@ -258,8 +290,8 @@ export function toolCompareAudits(load: Loader, args: { before: string; after: s
     comparable: true,
     note: UNTRUSTED_NOTE,
     ...(swapped ? { swappedNote: "The arguments were given newest first; compared in scan order instead." } : {}),
-    before: { scannedAt: new Date(before.run.scannedAt).toISOString() },
-    after: { scannedAt: new Date(after.run.scannedAt).toISOString() },
+    before: { scannedAt: auditTime(before.run.scannedAt) },
+    after: { scannedAt: auditTime(after.run.scannedAt) },
     // The report file names are whatever their maker chose.
     untrusted: { beforeFile: path.basename(before.resolved), afterFile: path.basename(after.resolved) },
     summary: { fixed: c.fixed.length, stillPresent: c.stillPresent.length, new: c.new.length, regressed: c.regressed.length },
@@ -278,14 +310,16 @@ export function toolCompareAudits(load: Loader, args: { before: string; after: s
   };
 }
 
-/** Short audit facts for list_bug_reports. */
+/** Short audit facts for list_bug_reports. Every field is type-checked: one
+ *  malformed audit gives defaults, never an error for the whole listing (MCP-8). */
 export function auditListing(run: AuditRun | undefined) {
-  if (!run || !Array.isArray(run.categories)) return null;
+  if (!run || typeof run !== "object" || !Array.isArray(run.categories)) return null;
+  const cats = knownCategories(run);
   return {
-    scan: run.scan ?? "full",
-    findings: run.findings.length + (run.truncated || 0),
-    ran: run.categories.filter((c) => c.ran).map((c) => c.name),
-    notRun: run.categories.filter((c) => !c.ran).map((c) => c.name),
-    scannedAt: new Date(run.scannedAt).toISOString(),
+    scan: isAuditScan(run.scan) ? run.scan : "full",
+    findings: (Array.isArray(run.findings) ? run.findings.length : 0) + finiteCount(run.truncated),
+    ran: cats.filter((c) => c.ran === true).map((c) => c.name),
+    notRun: cats.filter((c) => c.ran !== true).map((c) => c.name),
+    scannedAt: auditTime(run.scannedAt),
   };
 }

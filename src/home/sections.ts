@@ -301,9 +301,14 @@ async function runBackup(btn: HTMLButtonElement, status: HTMLElement, includeVid
   }
 }
 
+// STO-2: a backup is read whole into one string; past this size the browser
+// can't hold it anyway, so refuse it up front with a clear message.
+export const MAX_RESTORE_BYTES = 500 * 1024 * 1024;
+
 async function runRestore(f: File, btn: HTMLButtonElement, status: HTMLElement, onRestored?: () => void): Promise<void> {
   btn.disabled = true;
   try {
+    if (f.size > MAX_RESTORE_BYTES) throw new Error("This backup is larger than 500 MB, too large to restore in one go.");
     status.textContent = "Reading the backup…";
     let parsed: unknown;
     try { parsed = JSON.parse(await f.text()); } catch { throw new Error("This file isn't a TraceBug backup (it isn't valid JSON)."); }

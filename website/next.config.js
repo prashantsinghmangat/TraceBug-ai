@@ -37,6 +37,18 @@ const nextConfig = {
             value: "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'",
           },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          // Deny powerful features the site never uses. microphone stays
+          // allowed for our own origin only: /try.html loads the page SDK,
+          // whose screen recorder can add the mic for narration.
+          // display-capture is left at its default for the same reason.
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(), microphone=(self), geolocation=(), payment=(), usb=(), interest-cohort=()',
+          },
+          // Netlify already sends max-age=31536000 on the live site; declaring
+          // it here keeps it with the rest of the headers (deploy previews and
+          // any other host included).
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
         ],
       },
       {

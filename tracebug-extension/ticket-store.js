@@ -46,6 +46,10 @@
   /** The card thumbnail is the first screenshot, if it is small enough. */
   var MAX_THUMB_CHARS = 400 * 1024;
   var MAX_ID_LEN = 128;
+  // STO-5: video pieces are keyed "<id>#<n>" and one ticket's are deleted by
+  // the key range [id#, id$). An id holding "#" or "$" could fall inside
+  // another ticket's range, so such ids are refused (TraceBug never makes one).
+  function badId(id) { return typeof id !== "string" || !id || id.length > MAX_ID_LEN || /[#$]/.test(id); }
 
   function isOrigin(o) {
     if (typeof o !== "string" || !o || o === "null") return false;
@@ -108,7 +112,7 @@
       if (!isOrigin(origin)) return fail("bad_origin", "This page can't save tickets.");
       if (!ticket || typeof ticket !== "object" || Array.isArray(ticket)) return fail("bad_ticket", "Not a ticket.");
       var id = ticket.sessionId;
-      if (typeof id !== "string" || !id || id.length > MAX_ID_LEN) return fail("bad_ticket", "The ticket has no valid id.");
+      if (badId(id)) return fail("bad_ticket", "The ticket has no valid id.");
       var size = sizeOf(ticket);
       if (size < 0) return fail("bad_ticket", "The ticket can't be stored.");
       if (size > MAX_TICKET_BYTES) return fail("too_large", "This ticket is too large to save.");
@@ -180,7 +184,7 @@
       if (!isOrigin(origin)) return fail("bad_origin", "Not allowed.");
       if (!v || typeof v !== "object") return fail("bad_video", "Not a video piece.");
       var id = v.id, i = v.i, total = v.total;
-      if (typeof id !== "string" || !id || id.length > MAX_ID_LEN) return fail("bad_video", "No ticket id.");
+      if (badId(id)) return fail("bad_video", "No ticket id.");
       if (!(Number.isInteger(i) && Number.isInteger(total) && total > 0 && total <= MAX_VIDEO_PIECES && i >= 0 && i < total)) {
         return fail("bad_video", "Bad piece number.");
       }

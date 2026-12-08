@@ -50,7 +50,9 @@ const cap = (v: string) => (v.length > MAX_VALUE_LEN ? v.slice(0, MAX_VALUE_LEN)
 
 function maskValue(raw: string): string {
   if (!raw) return "";
-  if (raw.length <= 8) return "[REDACTED]";
+  // PRIV-13: below 24 characters, 4+4 visible would be a third or more of
+  // the secret, so nothing is kept.
+  if (raw.length < 24) return "[REDACTED]";
   // Keep first/last 4 so a tester can recognize which value it is.
   return `${raw.slice(0, 4)}…${raw.slice(-4)} [REDACTED]`;
 }

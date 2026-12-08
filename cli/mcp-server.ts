@@ -130,9 +130,11 @@ const STEP_STATUSES = new Set(["passed", "failed", "not run"]);
  * parseReportFile, so every tool and the test-run guide see the same copy (MCP-4).
  */
 export function safeTestRun(t: TestRunBlock): TestRunBlock {
-  const text = (v: unknown): string => (typeof v === "string" ? v : "");
-  const textOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
-  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  // Clipped as well as type-checked (MCP-10): names, URLs and labels are short.
+  const text = (v: unknown): string => (typeof v === "string" ? clip(v, MAX_LABEL)! : "");
+  const textOrNull = (v: unknown): string | null => (typeof v === "string" ? clip(v) : null);
+  const strings = (v: unknown): string[] =>
+    (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, MAX_TEST_LIST).map((x) => clip(x)!) : []);
   const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
   const stepNo = (v: unknown): number | null => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : null);
   return {
@@ -149,7 +151,7 @@ export function safeTestRun(t: TestRunBlock): TestRunBlock {
     expected: textOrNull(t.expected),
     actual: textOrNull(t.actual),
     recordedBug: textOrNull(t.recordedBug),
-    steps: t.steps.map((s, i) => ({
+    steps: t.steps.slice(0, MAX_PAGE).map((s, i) => ({
       n: stepNo(s && s.n) ?? i + 1,
       label: text(s && s.label),
       kind: s && STEP_KINDS.has(s.kind) ? s.kind : "other",
@@ -263,6 +265,12 @@ function isReportPayload(p: unknown): p is ReportPayload {
   );
 }
 
+/** Directory walks stop here instead of failing (MCP-12): a report folder
+ *  can be a huge shared folder. Entries are everything a walk looks at;
+ *  files are the .html/.json candidates it opens. Generous on purpose. */
+export const MAX_SCAN_ENTRIES = 50_000;
+export const MAX_SCAN_FILES = 5_000;
+
 interface ScanOpts {
   /** Override the default depth limit (MAX_SCAN_DEPTH). Use a small value for
    *  large shared folders like Downloads so the scan stays fast. */
@@ -270,12 +278,17 @@ interface ScanOpts {
   /** Only consider files whose name passes this test before parsing — a cheap
    *  prefilter that avoids reading every unrelated `.html` in a crowded folder. */
   nameFilter?: (name: string) => boolean;
+  /** Override the caps (tests); one budget is shared by the whole walk. */
+  budget?: { entries: number; files: number };
 }
 
 /** Recursively find TraceBug export files under `dir` (depth-limited). */
 export function scanReportFiles(dir: string, depth = 0, opts: ScanOpts = {}): string[] {
   const maxDepth = opts.maxDepth ?? MAX_SCAN_DEPTH;
   if (depth > maxDepth) return [];
+  const budget = opts.budget ?? { entries: MAX_SCAN_ENTRIES, files: MAX_SCAN_FILES };
+  const sub = { ...opts, budget };
+  if (budget.entries <= 0 || budget.files <= 0) return [];
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -284,15 +297,17 @@ export function scanReportFiles(dir: string, depth = 0, opts: ScanOpts = {}): st
   }
   const found: string[] = [];
   for (const entry of entries) {
+    if (--budget.entries < 0 || budget.files <= 0) break;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith(".")) {
-        found.push(...scanReportFiles(full, depth + 1, opts));
+        found.push(...scanReportFiles(full, depth + 1, sub));
       }
     } else if (entry.isFile() && (entry.name.endsWith(".html") || entry.name.endsWith(".json"))) {
       // isFile(): a linked file is not followed, like a linked folder. A link
       // in Downloads can point anywhere; the roots check is on real paths.
       if (opts.nameFilter && !opts.nameFilter(entry.name)) continue;
+      budget.files--;
       if (parseReportFile(full) !== null) found.push(full);
     }
   }
@@ -443,6 +458,16 @@ function untrusted(fields: string[]) {
 export const DEFAULT_PAGE = 100;
 export const MAX_PAGE = 500;
 export const MAX_TEXT = 4000;
+/** Names, labels and URLs inside a test run. */
+export const MAX_LABEL = 1000;
+/** The free-text description a reporter wrote (steps, expected/actual). */
+export const MAX_DESCRIPTION = 20_000;
+/** A generated Playwright spec; real ones are a few KB. */
+export const MAX_SPEC = 200_000;
+/** Console errors / failed requests listed in a test run. */
+export const MAX_TEST_LIST = 100;
+/** Screenshot types returned as images: raster only, never SVG (it is markup). */
+const SCREENSHOT_MIME = /^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/s;
 
 /** sanitizeLogText for possibly-missing text. */
 function scrubLog(text: string | null | undefined): string | null {
@@ -736,12 +761,17 @@ export function toolGetBugReport(baseDir: string, args: { file: string }) {
     sessionDurationMs: p.meta.durationMs,
     environment: p.meta.environment,
     environmentDetails: (p.info ?? []).map(({ k, v }) => ({ k, v })),
-    description: p.description || null,
+    description: clip(typeof p.description === "string" ? p.description : null, MAX_DESCRIPTION) || null,
     rootCause: p.rootCauseHint ?? p.meta.rootCause ?? null,
     // Facts about the capture itself — read before trusting an absence
     // (no error, no request body) as "it didn't happen". Null for pre-1.11.6 exports.
     evidence: p.evidence ?? null,
-    annotations: p.annotations ?? [],
+    annotations: (Array.isArray(p.annotations) ? p.annotations : []).filter((a) => !!a && typeof a === "object").map((a) => ({
+      ...a,
+      text: clip(typeof a.text === "string" ? a.text : null) ?? "",
+      ...(typeof a.expected === "string" ? { expected: clip(a.expected) } : {}),
+      ...(typeof a.actual === "string" ? { actual: clip(a.actual) } : {}),
+    })),
     // Computed-style receipts for design-QA bugs (selector, typography,
     // colors, box model, WCAG contrast) — diff these against the codebase.
     elementAnnotations: p.elementAnnotations ?? [],
@@ -861,12 +891,12 @@ export function toolGetScreenshot(baseDir: string, args: { file: string; index?:
     throw new Error(`Screenshot index ${index} out of range (0–${shots.length - 1}).`);
   }
   const shot = shots[index];
-  const m = /^data:(image\/[a-z+]+);base64,(.+)$/s.exec(shot.dataUrl);
-  if (!m) throw new Error(`Screenshot ${index} has an unsupported data URL format.`);
+  const m = SCREENSHOT_MIME.exec(typeof shot.dataUrl === "string" ? shot.dataUrl : "");
+  if (!m) throw new Error(`Screenshot ${index} is not a PNG, JPEG, WebP or GIF data URL (SVG is refused: it is markup, not a raster image).`);
   return {
     ...untrusted(["filename"]),
     image: { mimeType: m[1], base64: m[2] },
-    filename: shot.filename,
+    filename: clip(typeof shot.filename === "string" ? shot.filename : null, MAX_LABEL),
     takenAt: isoTime(shot.timestamp),
     totalScreenshots: shots.length,
   };
@@ -890,7 +920,7 @@ export function toolGetPlaywrightTest(baseDir: string, args: { file: string }) {
     // The spec quotes selectors, typed values and URLs from the page.
     ...untrusted(["spec", "filename", "sourceReport"]),
     filename,
-    spec: p.playwrightTest,
+    spec: clip(p.playwrightTest, MAX_SPEC),
     sourceReport: path.basename(resolved),
     expectedChecks,
     // Keep "the bug is gone" and "the page is right" apart: they are different claims.
@@ -1369,7 +1399,8 @@ export function callTool(baseDir: string, name: string, args: Record<string, unk
         return {
           content: [
             { type: "image", data: r.image.base64, mimeType: r.image.mimeType },
-            { type: "text", text: JSON.stringify({ filename: r.filename, takenAt: r.takenAt, totalScreenshots: r.totalScreenshots }) },
+            // The filename is page-chosen: labelled like every other tool's (MCP-10).
+            { type: "text", text: JSON.stringify({ untrustedFields: r.untrustedFields, untrustedNote: r.untrustedNote, filename: r.filename, takenAt: r.takenAt, totalScreenshots: r.totalScreenshots }) },
           ],
         };
       }

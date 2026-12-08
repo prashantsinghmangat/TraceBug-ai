@@ -325,6 +325,7 @@ safeRun(function () {
 // page-world "Open TraceBug settings" button dispatches this event and the
 // background worker opens the page.
 window.addEventListener("tracebug-open-settings", () => safeRun(() => {
+  if (!userActedRecently()) return; // EXT-7
   safeSendMessage({ type: "TB_OPEN_OPTIONS" }, function () {});
 }));
 
@@ -333,6 +334,7 @@ window.addEventListener("tracebug-open-settings", () => safeRun(() => {
 // message because chrome.runtime.openOptionsPage() (TB_OPEN_OPTIONS above)
 // has no way to carry a hash fragment through to the opened page.
 window.addEventListener("tracebug-open-mic-settings", () => safeRun(() => {
+  if (!userActedRecently()) return; // EXT-7
   safeSendMessage({ type: "TB_OPEN_OPTIONS_MIC" }, function () {});
 }));
 
@@ -340,6 +342,7 @@ window.addEventListener("tracebug-open-mic-settings", () => safeRun(() => {
 // The Saved Tickets popover's "See all in Home". Pages can't open extension
 // pages, so the worker opens it.
 window.addEventListener("tracebug-open-home", (e) => safeRun(() => {
+  if (!userActedRecently()) return; // EXT-7
   // Optional: the saved ticket to open ("#capture/<id>"), a string from the
   // page. The worker checks its shape; anything else opens Home's list.
   const hash = e && typeof e.detail === "string" ? e.detail.slice(0, 500) : "";
@@ -364,6 +367,14 @@ var shotGrantUntil = 0;
     if (e.isTrusted) lastTrustedInputAt = Date.now();
   }, { capture: true, passive: true });
 });
+// EXT-7: opening an extension tab or turning TraceBug off for the tab is
+// always the answer to a click on TraceBug's own UI (a button, or a toast's
+// action after a save). Without a real input on this page in the last 15 s,
+// a page script can't do either on its own.
+var USER_ACTION_WINDOW_MS = 15000;
+function userActedRecently() {
+  return Date.now() - lastTrustedInputAt < USER_ACTION_WINDOW_MS;
+}
 function screenshotAllowed() {
   var now = Date.now();
   return now - lastTrustedInputAt < SHOT_INPUT_WINDOW_MS || now < shotGrantUntil;
@@ -418,6 +429,7 @@ window.addEventListener("tracebug-audit-permit-request", () => safeRun(() => {
 // The panel's "Sign in" button: sign-in happens on an extension page, never in
 // a form on the user's site (the site's scripts could read it).
 window.addEventListener("tracebug-open-signin", () => safeRun(() => {
+  if (!userActedRecently()) return; // EXT-7
   safeSendMessage({ type: "TB_OPEN_SIGNIN" }, () => {});
 }));
 
@@ -425,6 +437,7 @@ window.addEventListener("tracebug-open-signin", () => safeRun(() => {
 // The floating toolbar's ✕ ("Turn off TraceBug") dispatches this; tell the
 // background to stop re-injecting on navigation for this tab.
 window.addEventListener("tracebug-disable-tab", () => safeRun(() => {
+  if (!userActedRecently()) return; // EXT-7
   safeSendMessage({ type: "TB_DISABLE_TAB" }, () => {});
 }));
 

@@ -94,6 +94,9 @@ describe("ticket store core", () => {
     expect((await store.save(A, null)).code).toBe("bad_ticket");
     expect((await store.save(A, { sessionId: "" })).code).toBe("bad_ticket");
     expect((await store.save(A, { sessionId: "x".repeat(200) })).code).toBe("bad_ticket");
+    // STO-5: "#" / "$" would let one ticket's video key range cover another's.
+    expect((await store.save(A, ticket("a#1"))).code).toBe("bad_ticket");
+    expect((await store.save(A, ticket("a$"))).code).toBe("bad_ticket");
     const huge = ticket("big", { description: "x".repeat(M.MAX_TICKET_BYTES / 2 + 10) });
     expect((await store.save(A, huge)).code).toBe("too_large");
     expect((await store.list("not an origin")).ok).toBe(false);

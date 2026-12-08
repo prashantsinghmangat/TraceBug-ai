@@ -1059,13 +1059,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // The popup uses this to show a "loaded / not loaded" indicator.
   if (message.type === "GET_STATE") {
     const tabId = message.tabId || sender?.tab?.id;
-    sendResponse({
-      loaded: tabId ? injectedTabs.has(tabId) : false,
-      // The popup uses this to avoid silently clobbering a capture already
-      // running on this tab — starting a new one ends the active session.
-      capturing: tabId ? captureTabs.has(tabId) : false,
+    // EXT-9: if this message woke the worker, answer from the rehydrated
+    // state, not the empty sets it starts with.
+    _hydrated.catch(() => {}).then(() => {
+      sendResponse({
+        loaded: tabId ? injectedTabs.has(tabId) : false,
+        // The popup uses this to avoid silently clobbering a capture already
+        // running on this tab — starting a new one ends the active session.
+        capturing: tabId ? captureTabs.has(tabId) : false,
+      });
     });
-    return false;
+    return true;
   }
 
   // ── Is this tab's capture still running? (Phase 1.11.1) ─────────────────
@@ -3792,7 +3796,14 @@ async function handleTestMessage(message, sender) {
     case "tb:tests:runs": return store.listRuns(data.id, scope);
     case "tb:tests:record": return startTestRecording(data.url);
     case "tb:tests:save": {
-      if (!caller.ext) return store.saveTest(caller.origin, data.test);
+      if (!caller.ext) {
+        // EXT-4: a page adds new tests only. Editing or replacing a saved test
+        // (even its own site's) is for Home, so a script on the site can't
+        // quietly change what a test does.
+        const pid = data.test && typeof data.test.id === "string" ? data.test.id : "";
+        if (pid && (await store.getTest(pid, null)).ok) return { ok: false, code: "conflict", error: "That test already exists." };
+        return store.saveTest(caller.origin, data.test);
+      }
       // Home edits an existing test only, under its stored site.
       const id = data.test && typeof data.test.id === "string" ? data.test.id : "";
       const cur = await store.getTest(id, null);

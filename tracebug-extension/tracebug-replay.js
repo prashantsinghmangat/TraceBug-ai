@@ -390,7 +390,7 @@ var TraceBugReplay = (() => {
     { name: "labeled_hex", re: /\b(?:secret|token|key|password|api[_-]?key|auth)["':\s=]{1,5}([a-fA-F0-9]{32,})\b/gi, replace: (s) => s.replace(/[a-fA-F0-9]{32,}/, REDACTED3) }
   ];
   function mask(s) {
-    if (s.length <= 12) return REDACTED3;
+    if (s.length < 24) return REDACTED3;
     return `${s.slice(0, 4)}\u2026${REDACTED3}\u2026${s.slice(-4)}`;
   }
   function sanitizeText(s) {

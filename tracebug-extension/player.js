@@ -141,7 +141,10 @@
     var msg = e.data;
     if (!msg || typeof msg.type !== "string") return;
 
-    if (msg.type === "tb:player:load" && (msg.buffer instanceof ArrayBuffer || typeof msg.dataUrl === "string")) {
+    // EXT-8: the legacy string path takes a video data: URL only; the player
+    // never fetches an arbitrary URL with the extension's privileges.
+    if (msg.type === "tb:player:load" && (msg.buffer instanceof ArrayBuffer ||
+        (typeof msg.dataUrl === "string" && /^data:video\/[a-z0-9.+-]+(;[^,]*)?,/i.test(msg.dataUrl)))) {
       // First load wins and pins the only origin we'll ever reply to.
       if (embedderOrigin && e.origin !== embedderOrigin) return;
       embedderOrigin = e.origin;

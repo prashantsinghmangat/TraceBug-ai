@@ -131,7 +131,7 @@ const popover = (page) => page.evaluate(() => {
 /** Click Saved tickets and return the Home tab it opens, or null. */
 const ticketsOpensHome = async (page) => {
   const next = ctx.waitForEvent("page", { timeout: 8000 }).catch(() => null);
-  await page.evaluate(() => document.getElementById("tracebug-toolbar-tickets-btn")?.click());
+  await page.click("#tracebug-toolbar-tickets-btn", { force: true }); // a real click: EXT-7 ignores script clicks
   const p = await next;
   if (p) { await p.waitForLoadState("load").catch(() => {}); await sleep(900); }
   return p;
@@ -139,7 +139,7 @@ const ticketsOpensHome = async (page) => {
 const homeTitles = (p) => p.evaluate(() => [...document.querySelectorAll('[data-home="grid"] .card-title')].map((a) => a.textContent));
 
 const toggleTickets = async (page) => {
-  await page.evaluate(() => document.getElementById("tracebug-toolbar-tickets-btn")?.click());
+  await page.click("#tracebug-toolbar-tickets-btn", { force: true }); // a real click: EXT-7 ignores script clicks
   await sleep(1200);
 };
 

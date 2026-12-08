@@ -138,3 +138,13 @@ describe('personal data inside harmless-looking keys', () => {
     expect(e.value).not.toContain('jane.do');
   });
 });
+
+// PRIV-13: a short secret is hidden whole; only long tokens keep 4+4.
+import { sanitizeText as _p13 } from "../src/sanitize/log-text";
+describe("PRIV-13: short masked values show nothing", () => {
+  it("log text keeps no characters of a short token value", () => {
+    const out = _p13("token=SYNTHabc12345") || "";
+    expect(out).not.toContain("SYNT");
+    expect(out).not.toContain("2345");
+  });
+});

@@ -480,7 +480,7 @@ var TraceBugHome = (() => {
     { name: "labeled_hex", re: /\b(?:secret|token|key|password|api[_-]?key|auth)["':\s=]{1,5}([a-fA-F0-9]{32,})\b/gi, replace: (s) => s.replace(/[a-fA-F0-9]{32,}/, REDACTED3) }
   ];
   function mask(s) {
-    if (s.length <= 12) return REDACTED3;
+    if (s.length < 24) return REDACTED3;
     return `${s.slice(0, 4)}\u2026${REDACTED3}\u2026${s.slice(-4)}`;
   }
   function sanitizeText(s) {
@@ -513,7 +513,7 @@ var TraceBugHome = (() => {
   var cap = (v) => v.length > MAX_VALUE_LEN ? v.slice(0, MAX_VALUE_LEN) + "\u2026" : v;
   function maskValue(raw) {
     if (!raw) return "";
-    if (raw.length <= 8) return "[REDACTED]";
+    if (raw.length < 24) return "[REDACTED]";
     return `${raw.slice(0, 4)}\u2026${raw.slice(-4)} [REDACTED]`;
   }
   function readArea(area) {
@@ -8937,9 +8937,11 @@ ${link}`)}`;
       btn.disabled = false;
     }
   }
+  var MAX_RESTORE_BYTES = 500 * 1024 * 1024;
   async function runRestore(f, btn, status, onRestored) {
     btn.disabled = true;
     try {
+      if (f.size > MAX_RESTORE_BYTES) throw new Error("This backup is larger than 500 MB, too large to restore in one go.");
       status.textContent = "Reading the backup\u2026";
       let parsed;
       try {

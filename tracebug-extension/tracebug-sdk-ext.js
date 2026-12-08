@@ -911,7 +911,7 @@ var TraceBugExtensionModule = (() => {
 
   // src/sanitize/log-text.ts
   function mask(s2) {
-    if (s2.length <= 12) return REDACTED3;
+    if (s2.length < 24) return REDACTED3;
     return `${s2.slice(0, 4)}\u2026${REDACTED3}\u2026${s2.slice(-4)}`;
   }
   function sanitizeText(s2) {
@@ -1094,7 +1094,7 @@ var TraceBugExtensionModule = (() => {
   }
   function maskValue(raw) {
     if (!raw) return "";
-    if (raw.length <= 8) return "[REDACTED]";
+    if (raw.length < 24) return "[REDACTED]";
     return `${raw.slice(0, 4)}\u2026${raw.slice(-4)} [REDACTED]`;
   }
   function readArea(area) {

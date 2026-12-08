@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabase-server";
 import { confirmEmail, emailConfigured, sendEmail } from "@/lib/mailer.mjs";
+import { clientIp } from "@/lib/client-ip";
 
 const ALLOWED_SOURCES = new Set([
   "pricing-pro", "pricing-team", "viewer-footer", "blog", "milestone-5",
@@ -172,12 +173,6 @@ async function underDailyCap(admin: ReturnType<typeof createSupabaseAdminClient>
 const IP_WINDOW_MS = 10 * 60 * 1000;
 const IP_MAX = 5;
 const ipHits = new Map<string, number[]>();
-
-function clientIp(req: Request): string {
-  return req.headers.get("x-nf-client-connection-ip")
-    ?? req.headers.get("x-forwarded-for")?.split(",")[0].trim()
-    ?? "unknown";
-}
 
 function ipLimited(ip: string): boolean {
   const now = Date.now();

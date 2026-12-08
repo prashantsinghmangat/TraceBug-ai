@@ -9,6 +9,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { createSupabaseAdminClient } from "@/lib/supabase-server";
 import { isOurExtensionOrigin } from "@/lib/ext-origin";
+import { clientIp } from "@/lib/client-ip";
 
 // Only TraceBug's own extension pages may call these routes from a browser
 // (lib/ext-origin.ts: Chrome by ID, Firefox by scheme). A request with no Origin
@@ -159,13 +160,7 @@ export async function otpSendBudget(
 // per-hour email limit is the real cap on codes sent.
 const hits = new Map<string, number[]>();
 export function ipLimited(req: Request, max: number, windowMs: number, bucket: string): boolean {
-  // Netlify sets x-nf-client-connection-ip at its edge. Fallback: the LAST
-  // x-forwarded-for entry (appended by the proxy) — the first one is whatever
-  // the client sent, so it would let anyone pick a fresh "IP" per request.
-  const ip =
-    req.headers.get("x-nf-client-connection-ip") ??
-    req.headers.get("x-forwarded-for")?.split(",").pop()?.trim() ??
-    "unknown";
+  const ip = clientIp(req);
   const key = `${bucket}:${ip}`;
   const now = Date.now();
   const list = (hits.get(key) ?? []).filter((t) => now - t < windowMs);

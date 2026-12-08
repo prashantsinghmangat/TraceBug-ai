@@ -528,12 +528,16 @@ try {
 
   // ── Ways in ────────────────────────────────────────────────────────────
   await pA.bringToFront();
+  // EXT-7: a page script's click (no real input for 15 s) opens nothing.
+  await sleep(15500);
+  const scripted = ctx.waitForEvent("page", { timeout: 2500 }).catch(() => null);
+  await pA.evaluate(() => document.getElementById("tracebug-toolbar-tickets-btn")?.click());
+  const p0 = await scripted;
+  check("a page script's click on Saved tickets opens no tab (EXT-7)", !p0, p0 ? p0.url() : "");
+  if (p0) await p0.close();
   const opened1 = ctx.waitForEvent("page", { timeout: 8000 }).catch(() => null);
-  const clicked = await pA.evaluate(() => {
-    const b = document.getElementById("tracebug-toolbar-tickets-btn");
-    b?.click();
-    return !!b;
-  });
+  // A real click: EXT-7 ignores a page script's click on it.
+  const clicked = await pA.click("#tracebug-toolbar-tickets-btn", { force: true, timeout: 5000 }).then(() => true, () => false);
   const p1 = await opened1;
   if (p1) await p1.waitForLoadState("load").catch(() => {});
   check("the toolbar's Saved tickets button opens Home", clicked && !!p1 && p1.url().startsWith(HOME), JSON.stringify({ clicked, url: p1 && p1.url() }));

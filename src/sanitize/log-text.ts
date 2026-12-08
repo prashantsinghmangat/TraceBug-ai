@@ -58,7 +58,8 @@ const TOKEN_PATTERNS: { name: string; re: RegExp; replace: (m: string) => string
 // Show first 4 and last 4 chars so the user can still recognize which token
 // fired without exposing the secret value.
 function mask(s: string): string {
-  if (s.length <= 12) return REDACTED;
+  // PRIV-13: 4+4 visible is only kept for long tokens (24+ characters).
+  if (s.length < 24) return REDACTED;
   return `${s.slice(0, 4)}…${REDACTED}…${s.slice(-4)}`;
 }
 

@@ -173,19 +173,25 @@ export function resolvePosition(map: SourceMapV3, genLine: number, genColumn: nu
 
 const MAP_SKIP_DIRS = new Set(["node_modules", ".git", ".next/cache", "coverage"]);
 const MAP_SCAN_DEPTH = 6;
+/** Directory entries one map search looks at before giving up (MCP-12). */
+export const MAX_MAP_SCAN_ENTRIES = 20_000;
+/** Largest .map file read; a bigger one is skipped, its frames left unresolved. */
+export const MAX_MAP_BYTES = 50 * 1024 * 1024;
 
 /** Find `<bundleBasename>.map` under `searchDir` (build output dirs included —
  *  that's where maps live). First match wins; cache per scan. */
-export function findMapFile(searchDir: string, bundleBasename: string): string | null {
+export function findMapFile(searchDir: string, bundleBasename: string, maxEntries = MAX_MAP_SCAN_ENTRIES): string | null {
   const target = bundleBasename + ".map";
+  let budget = maxEntries;
   const walk = (dir: string, depth: number): string | null => {
-    if (depth > MAP_SCAN_DEPTH) return null;
+    if (depth > MAP_SCAN_DEPTH || budget <= 0) return null;
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
     } catch {
       return null;
     }
+    budget -= entries.length;
     // Files first so shallow matches win before descending.
     for (const e of entries) {
       // isFile(): a linked .map can point outside the search folder.
@@ -244,6 +250,8 @@ export function resolveStackWithMaps(stack: string, searchDir: string): Resolved
     let map = _mapDataCache.get(mapPath);
     if (map === undefined) {
       try {
+        const st = fs.statSync(mapPath);
+        if (!st.isFile() || st.size > MAX_MAP_BYTES) throw new Error("map too large");
         const parsed = JSON.parse(fs.readFileSync(mapPath, "utf8")) as SourceMapV3;
         map = parsed && parsed.version === 3 && typeof parsed.mappings === "string" ? parsed : null;
       } catch {

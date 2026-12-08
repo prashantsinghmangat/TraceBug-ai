@@ -191,11 +191,13 @@ describe("worker: who may use the test store", () => {
     await send({ type: "tb:tests:save", data: { test: test("l1") } }, page(A));
     const linked = await send({ type: "tb:tests:save", data: { test: test("l1", { ticketIds: ["s_1121", "s_1121", "", 5] }) } }, extPage("home.html"));
     expect(linked.test.ticketIds).toEqual(["s_1121"]);
-    // The site saves the test again, trying to change the links: they stay.
+    // EXT-4: the site can't save over an existing test at all (links, name, steps all stay).
     const again = await send({ type: "tb:tests:save", data: { test: test("l1", { name: "Renamed", ticketIds: ["evil"] }) } }, page(A));
-    expect(again.ok).toBe(true);
-    expect(again.test.ticketIds).toEqual(["s_1121"]);
-    expect(again.test.name).toBe("Renamed");
+    expect(again.ok).toBe(false);
+    expect(again.code).toBe("conflict");
+    const kept = await send({ type: "tb:tests:get", data: { id: "l1" } }, extPage("home.html"));
+    expect(kept.test.ticketIds).toEqual(["s_1121"]);
+    expect(kept.test.name).not.toBe("Renamed");
     // Home unlinks.
     expect((await send({ type: "tb:tests:save", data: { test: test("l1", { ticketIds: [] }) } }, extPage("home.html"))).test.ticketIds).toEqual([]);
   });
