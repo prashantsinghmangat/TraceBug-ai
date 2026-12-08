@@ -21,6 +21,21 @@
  * Each block says exactly which TS file/function it mirrors.
  */
 
+/* ── src/ui/helpers.ts — SVG_GUARD_CSS (verbatim; tests/svg-guard.test.ts) ── */
+/* TraceBug's icons are outline SVGs drawn with fill="none". A page rule such as
+   "svg path { fill: currentColor }" beats an SVG attribute and turns every outline
+   into a solid blob (seen on app.netlify.com). Put the attributes back. */
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="none"],
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="none"] :is(path, circle, rect, line, polyline, polygon, ellipse):not([fill]),
+:is([id^="tracebug-"], [data-tracebug]) svg [fill="none"] { fill: none !important; }
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="currentColor"],
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="currentColor"] :is(path, circle, rect, line, polyline, polygon, ellipse):not([fill]),
+:is([id^="tracebug-"], [data-tracebug]) svg [fill="currentColor"] { fill: currentColor !important; }
+:is([id^="tracebug-"], [data-tracebug]) svg[stroke="currentColor"],
+:is([id^="tracebug-"], [data-tracebug]) svg[stroke="currentColor"] :is(path, circle, rect, line, polyline, polygon, ellipse):not([stroke]),
+:is([id^="tracebug-"], [data-tracebug]) svg [stroke="currentColor"] { stroke: currentColor !important; }
+/* ── end SVG_GUARD_CSS ── */
+
 /* ── src/theme.ts — design tokens, both themes ──────────────────────────
  * Was written as a single <style> tag REWRITTEN per theme change
  * (textContent swapped between the dark/light token maps). Changed here to

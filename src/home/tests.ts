@@ -266,7 +266,7 @@ export async function renderTest(content: HTMLElement, id: string, isCurrent: ()
   const redraw = () => { if (isCurrent()) void renderTest(content, id, isCurrent); };
   const replay = replayControls(saved, () => dirty(), isCurrent, redraw);
   head.appendChild(h("div", { class: "actions test-actions" }, replay.button, exportBtn, openSite, fromCapture, del));
-  if (replay.button) head.appendChild(h("p", { class: "muted replay-note", text: "Replay opens the start page in a new tab and does each step for real. Chrome shows “TraceBug started debugging this browser” while it runs; Cancel on that bar stops it." }));
+  if (replay.button) head.appendChild(h("p", { class: "muted replay-note", text: "Replay runs the steps for real in its own tab (one tab, reused; closed when the run passes). While it runs, Chrome shows “TraceBug started debugging this browser” at the top of every tab: that is Chrome's own notice and it can't be limited to one tab. TraceBug controls only the Replay tab, and the notice goes away when the run ends. Cancel on it stops the run." }));
   head.appendChild(replay.panel);
 
   // Name
@@ -335,7 +335,7 @@ export async function renderTest(content: HTMLElement, id: string, isCurrent: ()
   content.appendChild(section("Start page", startInput,
     h("p", { class: "muted", text: `Replay opens this page first. It must be on ${saved.origin}.` })));
   content.appendChild(section("Steps",
-    h("p", { class: "muted", text: "Replay runs these in order, in a new tab on the start page. Values marked “asked at each run” (passwords and other hidden fields always are) are never stored: Replay asks for them." }),
+    h("p", { class: "muted", text: "Replay runs these in order, in its own tab on the start page. Values marked “asked at each run” (passwords and other hidden fields always are) are never stored: Replay asks for them." }),
     ol, addStepPanel(saved.origin, () => draft.steps, (st, after) => {
       draft = { ...draft, steps: insertStep(draft.steps, st, after) };
       renderSteps();

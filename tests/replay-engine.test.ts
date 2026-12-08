@@ -223,6 +223,29 @@ describe("replay engine", () => {
     expect(r).toMatchObject({ result: "failed", expected: "/never", actual: "/cart" });
   });
 
+  it("a recorded redirect hop passes when the page went through it", async () => {
+    const W = (url: string) => ({ kind: "wait_url", label: "w", url } as TestStep);
+    const cdp = fakeCdp({ onClick: (_el, emit) => {
+      emit("Page.navigatedWithinDocument", { frameId: "main", url: ORIGIN + "/configuration" });
+      cdp.setPath("/configuration/general");
+      emit("Page.navigatedWithinDocument", { frameId: "main", url: ORIGIN + "/configuration/general" });
+    } });
+    const r = await run(test([S.add, W("/configuration"), W("/configuration/general")]), cdp);
+    expect(r.result).toBe("passed");
+  });
+
+  it("a hop the site now skips passes only because the next wait is met", async () => {
+    const W = (url: string) => ({ kind: "wait_url", label: "w", url } as TestStep);
+    const cdp = fakeCdp({ onClick: () => cdp.setPath("/configuration/general") });
+    expect((await run(test([S.add, W("/configuration"), W("/configuration/general")]), cdp)).result).toBe("passed");
+    // Without a following wait the hop is still a real check.
+    const lone = fakeCdp({ onClick: () => lone.setPath("/configuration/general") });
+    expect(await run(test([S.add, W("/configuration")]), lone)).toMatchObject({ result: "failed", expected: "/configuration", actual: "/configuration/general" });
+    // A path seen before the step acted doesn't count.
+    const early = fakeCdp({ onClick: () => early.setPath("/elsewhere") });
+    expect((await run(test([W("/cart"), S.add, W("/cart")]), early)).result).toBe("failed");
+  });
+
   it("opens the start page first and enables what it listens to", async () => {
     const cdp = fakeCdp();
     await run(test([S.add]), cdp);

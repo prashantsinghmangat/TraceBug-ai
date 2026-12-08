@@ -588,6 +588,15 @@ var TraceBugReplay = (() => {
     let lastNetAt = now();
     let mainFrame = "";
     let loading = false;
+    let seenPaths = [];
+    const notePath = (url) => {
+      try {
+        const u = new URL(String(url || ""));
+        if (seenPaths[seenPaths.length - 1] !== u.pathname) seenPaths.push(u.pathname);
+        if (seenPaths.length > 50) seenPaths = seenPaths.slice(-50);
+      } catch (e) {
+      }
+    };
     let mainOrigin = "";
     const push = (list, s) => {
       if (list.length < MAX_LIST && s) list.push(sanitizeLogText(redactUrlsInText(s.slice(0, 2e3))).slice(0, 500));
@@ -635,7 +644,11 @@ var TraceBugReplay = (() => {
             mainFrame = p.frame.id;
             inflight.clear();
             mainOrigin = frameOrigin(p.frame);
+            notePath(p.frame.url);
           }
+          break;
+        case "Page.navigatedWithinDocument":
+          if (!mainFrame || p.frameId === mainFrame) notePath(p.url);
           break;
         case "Page.loadEventFired":
         case "Page.frameStoppedLoading":
@@ -711,10 +724,15 @@ var TraceBugReplay = (() => {
         case "wait_url": {
           const t0 = now();
           let path = "";
+          const next = test.steps[i + 1];
+          const onTo = next && next.kind === "wait_url" ? next.url : null;
           while (now() - t0 < stepTimeout) {
             stopCheck();
             path = await evaluate("location.pathname");
-            if (path === step.url) return;
+            if (path === step.url || seenPaths.includes(step.url) || onTo && path === onTo) {
+              seenPaths = path ? [path] : [];
+              return;
+            }
             await sleep(200);
           }
           throw new StepFailure(`The page didn't reach ${step.url}.`, step.url, path);
@@ -815,6 +833,7 @@ var TraceBugReplay = (() => {
         const step = test.steps[i];
         (_f = opts.onProgress) == null ? void 0 : _f.call(opts, { index: i, total: test.steps.length, label: step.label });
         if (step.kind !== "navigate") await checkOrigin();
+        if (step.kind !== "wait_url") seenPaths = [];
         await runStep(step, i);
       }
       current = -1;

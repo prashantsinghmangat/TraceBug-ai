@@ -127,6 +127,17 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
   let lastNetAt = now();
   let mainFrame = "";
   let loading = false;
+  /** Main-frame paths the page has been on since the last step that acted.
+   *  A redirect (/configuration -> /configuration/general) can pass through
+   *  a recorded path faster than a 200 ms poll sees it. */
+  let seenPaths: string[] = [];
+  const notePath = (url: unknown) => {
+    try {
+      const u = new URL(String(url || ""));
+      if (seenPaths[seenPaths.length - 1] !== u.pathname) seenPaths.push(u.pathname);
+      if (seenPaths.length > 50) seenPaths = seenPaths.slice(-50);
+    } catch { /* about:blank and the like */ }
+  };
   /** Origin of the main frame as last reported by CDP ("" until known). */
   let mainOrigin = "";
   // Run results are stored and can be exported or sent to AI: scrub them like
@@ -171,7 +182,11 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
         if (!p.frame?.parentId) {
           mainFrame = p.frame.id; inflight.clear();
           mainOrigin = frameOrigin(p.frame);
+          notePath(p.frame.url);
         }
+        break;
+      case "Page.navigatedWithinDocument":
+        if (!mainFrame || p.frameId === mainFrame) notePath(p.url);
         break;
       case "Page.loadEventFired":
       case "Page.frameStoppedLoading":
@@ -248,10 +263,18 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
       case "wait_url": {
         const t0 = now();
         let path = "";
+        // A redirect hop: when the next step waits for the page the site
+        // redirects on to, being there already means this hop happened (or the
+        // site now links straight past it). The next step still checks it.
+        const next = test.steps[i + 1];
+        const onTo = next && next.kind === "wait_url" ? next.url : null;
         while (now() - t0 < stepTimeout) {
           stopCheck();
           path = await evaluate<string>("location.pathname");
-          if (path === step.url) return;
+          if (path === step.url || seenPaths.includes(step.url!) || (onTo && path === onTo)) {
+            seenPaths = path ? [path] : [];
+            return;
+          }
           await sleep(200);
         }
         throw new StepFailure(`The page didn't reach ${step.url}.`, step.url, path);
@@ -348,6 +371,8 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
       const step = test.steps[i];
       opts.onProgress?.({ index: i, total: test.steps.length, label: step.label });
       if (step.kind !== "navigate") await checkOrigin();
+      // Only paths reached after this step acts can satisfy the waits that follow it.
+      if (step.kind !== "wait_url") seenPaths = [];
       await runStep(step, i);
     }
     current = -1;

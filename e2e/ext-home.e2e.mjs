@@ -528,6 +528,17 @@ try {
 
   // ── Ways in ────────────────────────────────────────────────────────────
   await pA.bringToFront();
+  // While the recording bar is up the side toolbar hides (the bar has the tools); stop the capture to get it back.
+  const tbShown = () => pA.evaluate(() => { const t = document.getElementById("tracebug-compact-toolbar"); return !!t && getComputedStyle(t).display !== "none"; });
+  const hudUp = await pA.evaluate(() => !!document.getElementById("tracebug-recording-hud"));
+  if (hudUp) {
+    check("the side toolbar hides while the recording bar is up", !(await tbShown()));
+    await pA.evaluate(() => window.__TraceBugExtension.stopEventsCapture());
+    await sleep(800);
+    await pA.evaluate(() => document.querySelector('#tracebug-quick-bug-modal [data-action="close"]')?.click());
+    await sleep(400);
+  }
+  check("the side toolbar is back once the recording bar is gone", await tbShown());
   // EXT-7: a page script's click (no real input for 15 s) opens nothing.
   await sleep(15500);
   const scripted = ctx.waitForEvent("page", { timeout: 2500 }).catch(() => null);

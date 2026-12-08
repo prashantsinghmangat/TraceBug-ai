@@ -3913,6 +3913,35 @@ async function handleReplayMessage(message, sender) {
   return { ok: false, code: "rejected", error: "Unsupported request type." };
 }
 
+// One Replay tab at a time. A failed run leaves its tab open (it shows where the run stopped);
+// the next run reuses it instead of opening another. A passed run closes its tab.
+// Kept in chrome.storage.session too, so a worker restart doesn't lose it.
+let _replayTabId = null;
+const REPLAY_TAB_KEY = "tb_replay_tab";
+async function rememberReplayTab(id) {
+  _replayTabId = id;
+  try { await chrome.storage.session.set({ [REPLAY_TAB_KEY]: id }); } catch {}
+}
+// A worker that restarted mid-run has no run, but Chrome may still have TraceBug attached to the Replay tab.
+async function releaseOrphanReplayTab() {
+  if (_replay || !debuggerApi()) return;
+  let id = null;
+  try { id = (await chrome.storage.session.get(REPLAY_TAB_KEY))[REPLAY_TAB_KEY]; } catch {}
+  if (typeof id !== "number") return;
+  try { await debuggerApi().detach({ tabId: id }); } catch { /* not attached: nothing to do */ }
+}
+setTimeout(() => { releaseOrphanReplayTab(); }, 0);
+
+async function reusableReplayTab() {
+  let id = _replayTabId;
+  if (id == null) { try { id = (await chrome.storage.session.get(REPLAY_TAB_KEY))[REPLAY_TAB_KEY]; } catch {} }
+  if (typeof id !== "number") return null;
+  try {
+    const t = await chrome.tabs.get(id);
+    return t && !t.discarded ? t : null;
+  } catch { return null; }
+}
+
 async function startReplay(data, sender) {
   if (!replayAvailable()) return { ok: false, code: "no_permission", error: "Replay isn't available in this browser." };
   if (_replay) return { ok: false, code: "busy", error: "A replay is already running." };
@@ -3935,8 +3964,15 @@ async function startReplay(data, sender) {
   _replay = { testId: test.id, index: -1, total: test.steps.length, label: "Opening the start page", startedAt: Date.now(), stop: false, tabId: null };
   let tab;
   try {
-    tab = await chrome.tabs.create({ url: "about:blank", active: true });
+    const old = await reusableReplayTab();
+    if (old) {
+      tab = await chrome.tabs.update(old.id, { url: "about:blank", active: true });
+      try { await chrome.windows.update(old.windowId, { focused: true }); } catch {}
+    } else {
+      tab = await chrome.tabs.create({ url: "about:blank", active: true });
+    }
     _replay.tabId = tab.id;
+    await rememberReplayTab(tab.id);
     await debuggerApi().attach({ tabId: tab.id }, "1.3");
   } catch (e) {
     _replay = null;
@@ -4080,7 +4116,11 @@ async function runReplay(test, tabId, values, homeTabId) {
   } finally {
     dbg.onEvent.removeListener(onEvent);
     dbg.onDetach.removeListener(onDetach);
-    if (!detached) { try { await dbg.detach(target); } catch {} }
+    // Always let go, whatever ended the run. giveUp() marks a run "detached" when it stops trying, which is not
+    // the same as Chrome having detached: skipping this left TraceBug attached, and Chrome's "started debugging
+    // this browser" bar on every tab, until the browser restarted. A re-attach still in flight lands first.
+    if (reattaching) { try { await reattaching; } catch {} }
+    try { await dbg.detach(target); } catch { /* already detached */ }
   }
   let saved = null;
   try {
@@ -4091,6 +4131,11 @@ async function runReplay(test, tabId, values, homeTabId) {
   _replay = null;
   broadcastReplay("tb:replay:done", { testId: test.id, run: saved ? { id: saved.id, result: saved.result, failedStep: saved.failedStep } : { result: result.result } });
   if (homeTabId != null) { try { await chrome.tabs.update(homeTabId, { active: true }); } catch {} }
+  // A pass needs nothing more from its tab; anything else keeps it for a look, and the next run reuses it.
+  if (result && result.result === "passed") {
+    await rememberReplayTab(null);
+    try { await chrome.tabs.remove(tabId); } catch {}
+  }
 }
 
 // ── Site Audits log (ADR 011, Phase 5) ─────────────────────────────────────

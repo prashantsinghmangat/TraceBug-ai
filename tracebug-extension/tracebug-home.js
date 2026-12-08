@@ -6887,7 +6887,9 @@ ${entry.summary}${files}`;
       if (ev.page && ev.page !== page) {
         const path = ev.page;
         if (ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
-          steps.push(step({ kind: "wait_url", url: path }));
+          const prev = steps[steps.length - 1];
+          if (prev && prev.kind === "wait_url") steps[steps.length - 1] = step({ kind: "wait_url", url: path });
+          else steps.push(step({ kind: "wait_url", url: path }));
         } else {
           steps.push(step({ kind: "navigate", url: origin + path }));
         }
@@ -8175,7 +8177,7 @@ ${shot}
     };
     const replay = replayControls(saved, () => dirty(), isCurrent, redraw);
     head.appendChild(h("div", { class: "actions test-actions" }, replay.button, exportBtn, openSite, fromCapture, del));
-    if (replay.button) head.appendChild(h("p", { class: "muted replay-note", text: "Replay opens the start page in a new tab and does each step for real. Chrome shows \u201CTraceBug started debugging this browser\u201D while it runs; Cancel on that bar stops it." }));
+    if (replay.button) head.appendChild(h("p", { class: "muted replay-note", text: "Replay runs the steps for real in its own tab (one tab, reused; closed when the run passes). While it runs, Chrome shows \u201CTraceBug started debugging this browser\u201D at the top of every tab: that is Chrome's own notice and it can't be limited to one tab. TraceBug controls only the Replay tab, and the notice goes away when the run ends. Cancel on it stops the run." }));
     head.appendChild(replay.panel);
     const nameInput = h("input", { type: "text", class: "test-name-input", maxlength: "120", "aria-label": "Test name", "data-home": "test-name" });
     nameInput.value = saved.name;
@@ -8250,7 +8252,7 @@ ${shot}
     ));
     content2.appendChild(section(
       "Steps",
-      h("p", { class: "muted", text: "Replay runs these in order, in a new tab on the start page. Values marked \u201Casked at each run\u201D (passwords and other hidden fields always are) are never stored: Replay asks for them." }),
+      h("p", { class: "muted", text: "Replay runs these in order, in its own tab on the start page. Values marked \u201Casked at each run\u201D (passwords and other hidden fields always are) are never stored: Replay asks for them." }),
       ol,
       addStepPanel(saved.origin, () => draft.steps, (st, after) => {
         draft = { ...draft, steps: insertStep(draft.steps, st, after) };

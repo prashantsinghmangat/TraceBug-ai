@@ -241,6 +241,7 @@ export function showRecordingHUD(
 
   root.appendChild(hud);
   _hud = hud;
+  root.setAttribute("data-tb-recording", ""); // hides the side toolbar (compact-toolbar.ts)
 
   const timerEl = hud.querySelector('[data-tb-hud="timer"]') as HTMLElement;
   const gripEl = hud.querySelector('[data-tb-hud="grip"]') as HTMLElement | null;
@@ -470,6 +471,7 @@ export function hideRecordingHUD(): void {
   removeAllBlurBoxes();
   _hud?.remove();
   _hud = null;
+  _root?.removeAttribute("data-tb-recording");
   _root = null;
   _onStopRequested = null;
   _eventsStartedAt = null;

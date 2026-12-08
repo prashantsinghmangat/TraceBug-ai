@@ -159,7 +159,11 @@ export function stepsFromEvents(events: TraceBugEvent[], origin: string): TestSt
     if (ev.page && ev.page !== page) {
       const path = ev.page;
       if (ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
-        steps.push(step({ kind: "wait_url", url: path }));
+        // Two page changes from one action is a redirect (/configuration ->
+        // /configuration/general): wait for where it lands, not the hop.
+        const prev = steps[steps.length - 1];
+        if (prev && prev.kind === "wait_url") steps[steps.length - 1] = step({ kind: "wait_url", url: path });
+        else steps.push(step({ kind: "wait_url", url: path }));
       } else {
         steps.push(step({ kind: "navigate", url: origin + path }));
       }

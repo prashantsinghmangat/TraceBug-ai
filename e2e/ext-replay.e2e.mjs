@@ -154,6 +154,14 @@ try {
   check("shows what the page said", ((await home.textContent('.run.is-latest [data-home="run-actual"]')) || "").includes("Total: $30.00"));
   check("lists the console error seen during the run", ((await home.textContent(".run.is-latest .run-errors")) || "").includes("cart broke"));
   check("keeps a screenshot of the failure", !!(await home.$(".run.is-latest img.run-shot")));
+  // A failed run keeps its tab, and must have let go of it (or Chrome's debugging bar stays on every tab).
+  const failedProbe = await sw.evaluate(async () => {
+    const tid = (await chrome.storage.session.get("tb_replay_tab")).tb_replay_tab;
+    if (typeof tid !== "number") return { tab: false };
+    try { await chrome.debugger.attach({ tabId: tid }, "1.3"); await chrome.debugger.detach({ tabId: tid }); return { tab: true, stillOurs: false }; }
+    catch (e) { const m = String((e && e.message) || e); return { tab: true, stillOurs: /already attached/i.test(m), m }; }
+  });
+  check("a failed run's tab stays open with TraceBug detached", failedProbe.tab && failedProbe.stillOurs === false, JSON.stringify(failedProbe));
   check("the typed password reached the page", lastPassword === PASSWORD, lastPassword);
   const marks = await home.$$eval(".test-step", (els) => els.map((e) => e.getAttribute("data-run")));
   check("steps 1–5 ticked, step 6 marked failed", JSON.stringify(marks) === JSON.stringify(["passed", "passed", "passed", "passed", "passed", "failed"]), JSON.stringify(marks));
@@ -189,6 +197,8 @@ try {
   const marks2 = await home.$$eval(".test-step", (els) => els.map((e) => e.getAttribute("data-run")));
   check("every step ticked", marks2.every((m) => m === "passed"), JSON.stringify(marks2));
   check("Home is in front again after the run", await home.evaluate(() => document.visibilityState === "visible"));
+  check("a passed run closes its replay tab", !ctx.pages().some((p) => p.url().startsWith(SITE + "/cart") || p.url().startsWith(SITE + "/done")),
+    ctx.pages().map((p) => p.url()).join(" "));
   if (SHOTS) await home.screenshot({ path: join(SHOTS, "replay-passed.png"), fullPage: true });
 
   // ── Remember until the browser closes (chrome.storage.session, opt-in) ──
@@ -227,19 +237,39 @@ try {
   await home.waitForSelector('[data-action="replay-stop"]', { timeout: 8000 });
   await home.bringToFront();
   await home.waitForFunction(() => /Step 2 of 2/.test(document.querySelector('[data-home="replay-running"]')?.textContent || ""), null, { timeout: 15000 }).catch(() => {});
+  // The probe used below really sees TraceBug's attachment: mid-run it must say "still ours".
+  const midProbe = await sw.evaluate(async () => {
+    const tid = (await chrome.storage.session.get("tb_replay_tab")).tb_replay_tab;
+    try { await chrome.debugger.attach({ tabId: tid }, "1.3"); await chrome.debugger.detach({ tabId: tid }); return { stillOurs: false }; }
+    catch (e) { const m = String((e && e.message) || e); return { stillOurs: /already attached/i.test(m), m }; }
+  });
+  check("(probe check) mid-run, TraceBug is attached to the Replay tab", midProbe.stillOurs === true, JSON.stringify(midProbe));
   await home.click('[data-action="replay-stop"]');
   await home.waitForSelector('[data-home="run-result"]', { timeout: 20000 }).catch(() => {});
   const r3 = (await home.textContent('.run.is-latest [data-home="run-result"]').catch(() => "")) || "";
   check("Stop ends the run as stopped", r3 === "Stopped", r3);
   check("a stopped run says who stopped it", ((await home.textContent('.run.is-latest [data-home="run-message"]').catch(() => "")) || "").includes("You pressed Stop"));
   check("a stopped run offers no Send to AI (nothing to fix)", !(await home.$('.run.is-latest [data-action="send-run"]')));
+  // The stopped run's tab stays open, but the debugger has let go of it (so Chrome's bar goes away).
+  const keptState = await sw.evaluate(async () => {
+    const id = (await chrome.storage.session.get("tb_replay_tab")).tb_replay_tab;
+    // (getTargets().attached also counts Playwright's own CDP session, so probe instead: a second attach by
+    // TraceBug fails only while TraceBug is still attached.)
+    try { await chrome.debugger.attach({ tabId: id }, "1.3"); } catch (e) { return { id, ours: true, err: String(e && e.message || e) }; }
+    await chrome.debugger.detach({ tabId: id });
+    return { id, ours: false };
+  });
+  check("a stopped run's tab stays open with the debugger detached", keptState.id != null && keptState.ours === false, JSON.stringify(keptState));
 
   // ── The replay tab is closed mid-run ──
-  const opened = ctx.waitForEvent("page", { timeout: 8000 }).catch(() => null);
+  // The stopped run left its tab open; this run reuses it rather than opening another.
+  const tabsBefore = ctx.pages().length;
+  const kept = ctx.pages().find((p) => p.url().startsWith(SITE + "/cart") || p.url().startsWith(SITE + "/done"));
   await home.click('[data-action="replay-test"]');
   await home.waitForSelector('[data-action="replay-stop"]', { timeout: 8000 });
   await home.waitForFunction(() => /Step 2 of 2/.test(document.querySelector('[data-home="replay-running"]')?.textContent || ""), null, { timeout: 15000 }).catch(() => {});
-  const replayTab = await opened;
+  check("a run after a stopped one reuses its tab (no new tab)", !!kept && ctx.pages().length === tabsBefore, `${tabsBefore} -> ${ctx.pages().length}`);
+  const replayTab = kept;
   if (replayTab) await replayTab.close();
   await home.waitForFunction(() => !document.querySelector('[data-home="replay-running"]'), null, { timeout: 20000 }).catch(() => {});
   await sleep(500);
@@ -311,14 +341,26 @@ async function withInjector(shadow, run) {
       if (!st.running) break;
     }
     const runs = await h.evaluate(() => chrome.runtime.sendMessage({ type: "tb:tests:runs", data: { id: "tst_inj" } }));
-    await run(runs?.runs?.[0] || {});
+    // Is TraceBug still attached to the Replay tab? A second attach says "already attached" only if so
+    // (here Chrome may refuse it for the other extension's frame instead, which is fine).
+    const probe = await w.evaluate(async () => {
+      const tid = (await chrome.storage.session.get("tb_replay_tab")).tb_replay_tab;
+      if (typeof tid !== "number") return { tab: false };
+      try { await chrome.tabs.get(tid); } catch { return { tab: false }; }
+      try { await chrome.debugger.attach({ tabId: tid }, "1.3"); await chrome.debugger.detach({ tabId: tid }); return { tab: true, stillOurs: false }; }
+      catch (e) { const m = String((e && e.message) || e); return { tab: true, stillOurs: /already attached/i.test(m), m }; }
+    });
+    await run(runs?.runs?.[0] || {}, probe);
   } finally {
     await c.close().catch(() => {});
   }
 }
 try {
   await withInjector(false, (r) => check("another extension's frame in the page: Replay re-attaches and passes", r.result === "passed", JSON.stringify(r).slice(0, 200)));
-  await withInjector(true, (r) => check("a frame it can't remove: Stopped, naming the other extension", r.result === "stopped" && /Another extension/.test(r.message || ""), JSON.stringify(r).slice(0, 200)));
+  await withInjector(true, (r, probe) => {
+    check("a frame it can't remove: Stopped, naming the other extension", r.result === "stopped" && /Another extension/.test(r.message || ""), JSON.stringify(r).slice(0, 200));
+    check("…and TraceBug lets go of the tab (Chrome's debugging bar goes away)", probe.tab && probe.stillOurs === false, JSON.stringify(probe));
+  });
 } catch (e) {
   failures++;
   console.log("FAIL  injector runs threw — " + (e && e.message));

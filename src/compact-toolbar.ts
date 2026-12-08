@@ -1337,6 +1337,8 @@ function _ensureToolbarBaseStyles(): void {
       background: var(--tb-toolbar-bg, #0f0f1aee); border: 1px solid var(--tb-border, #2a2a3e);
       border-radius: 14px; box-shadow: var(--tb-shadow-md, 0 4px 24px rgba(0,0,0,0.5));
     }
+    /* While the recording bar is up it carries the tools and the Stop; one set of controls, not two. */
+    [data-tb-recording] > #${TOOLBAR_ID} { display: none !important; }
   `;
   document.head.appendChild(style);
 }

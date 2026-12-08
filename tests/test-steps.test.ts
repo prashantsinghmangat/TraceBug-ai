@@ -82,6 +82,20 @@ describe("stepsFromEvents", () => {
     ]);
   });
 
+  it("records a redirect as one wait for where it lands", () => {
+    const steps = stepsFromEvents([
+      ev("click", 1000, { element: { tag: "a", text: "Project configuration" } }, "/overview"),
+      ev("route_change", 1200, { to: "/configuration" }, "/configuration"),
+      ev("route_change", 1300, { to: "/configuration/general" }, "/configuration/general"),
+      ev("click", 2000, { element: { tag: "a", text: "Emails" } }, "/configuration/general"),
+    ], O);
+    expect(steps.map((s) => [s.kind, s.url, s.label])).toEqual([
+      ["click", undefined, 'Click "Project configuration"'],
+      ["wait_url", "/configuration/general", "Wait for /configuration/general"],
+      ["click", undefined, 'Click "Emails"'],
+    ]);
+  });
+
   it("drops a double click and a trailing wait", () => {
     const steps = stepsFromEvents([
       ev("click", 1, { element: { tag: "button", text: "Save" } }),

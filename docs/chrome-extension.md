@@ -143,7 +143,7 @@ Required:
 | `scripting` | Inject the TraceBug SDK into the page when you start a capture |
 | `alarms` | Cancel an unanswered send-confirmation window after two minutes |
 | `offscreen` | Host the optional screen recording ("Record video too") so it survives moving between pages |
-| `debugger` | Chrome and Edge only (2.0.0+): **Replay** a saved test. Used only while a replay you started runs, on the tab that replay opens; Chrome shows "TraceBug started debugging this browser" meanwhile. Not in the Firefox build |
+| `debugger` | Chrome and Edge only (2.0.0+): **Replay** a saved test. Used only while a replay you started runs, on the tab that replay opens; Chrome shows "TraceBug started debugging this browser" meanwhile, on every tab (Chrome's own notice; it can't be limited to one tab), though TraceBug attaches only to the Replay tab and detaches when the run ends. Not in the Firefox build |
 | `tabCapture` | Record the current tab in **Tab** mode with no browser share picker (`chrome.tabCapture.getMediaStreamId`). Chrome shows it at install as "Read and change all your data on all websites". Chrome only, and only for a tab you opened TraceBug on |
 
 Optional host permissions — **not requested at install**, asked for only at the moment they are

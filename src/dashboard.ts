@@ -23,7 +23,7 @@ export { setToolbarSessionLifecycleHandlers as setSessionLifecycleHandlers, setN
 import { showAnnotationBadges, clearAnnotationBadges } from "./element-annotate";
 import { addLogoPulse, cleanupOnboarding } from "./onboarding";
 import { showQuickBugCapture, isQuickBugOpen } from "./ui/quick-bug";
-import { matchesShortcut, setInnerHTML, createStyleTag, setInlineStyle } from "./ui/helpers";
+import { matchesShortcut, setInnerHTML, createStyleTag, setInlineStyle, SVG_GUARD_CSS } from "./ui/helpers";
 import { isExtensionContext } from "./video-recorder";
 import { applyThemeToRoot } from "./theme";
 import { runExportPlugins } from "./plugin-system";
@@ -88,7 +88,7 @@ export function mountDashboard(
 
   // ── Inject !important CSS to guarantee we stay on top ───────────────
   const style = createStyleTag("tracebug-styles");
-  style.textContent = `
+  style.textContent = SVG_GUARD_CSS + `
     #tracebug-root {
       position: fixed !important;
       top: 0 !important;

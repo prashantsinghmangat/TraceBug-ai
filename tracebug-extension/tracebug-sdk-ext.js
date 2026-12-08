@@ -3045,11 +3045,25 @@ var TraceBugExtensionModule = (() => {
     if (nonce) style.nonce = nonce;
     return style;
   }
-  var _ttPolicy, _cspNonce;
+  var _ttPolicy, _cspNonce, SVG_GUARD_CSS;
   var init_helpers = __esm({
     "src/ui/helpers.ts"() {
       "use strict";
       init_success_signal();
+      SVG_GUARD_CSS = `
+/* TraceBug's icons are outline SVGs drawn with fill="none". A page rule such as
+   "svg path { fill: currentColor }" beats an SVG attribute and turns every outline
+   into a solid blob (seen on app.netlify.com). Put the attributes back. */
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="none"],
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="none"] :is(path, circle, rect, line, polyline, polygon, ellipse):not([fill]),
+:is([id^="tracebug-"], [data-tracebug]) svg [fill="none"] { fill: none !important; }
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="currentColor"],
+:is([id^="tracebug-"], [data-tracebug]) svg[fill="currentColor"] :is(path, circle, rect, line, polyline, polygon, ellipse):not([fill]),
+:is([id^="tracebug-"], [data-tracebug]) svg [fill="currentColor"] { fill: currentColor !important; }
+:is([id^="tracebug-"], [data-tracebug]) svg[stroke="currentColor"],
+:is([id^="tracebug-"], [data-tracebug]) svg[stroke="currentColor"] :is(path, circle, rect, line, polyline, polygon, ellipse):not([stroke]),
+:is([id^="tracebug-"], [data-tracebug]) svg [stroke="currentColor"] { stroke: currentColor !important; }
+`;
     }
   });
 
@@ -31869,7 +31883,9 @@ ${issueSignatureSlack()}`;
       if (ev.page && ev.page !== page) {
         const path = ev.page;
         if (ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
-          steps.push(step({ kind: "wait_url", url: path }));
+          const prev = steps[steps.length - 1];
+          if (prev && prev.kind === "wait_url") steps[steps.length - 1] = step({ kind: "wait_url", url: path });
+          else steps.push(step({ kind: "wait_url", url: path }));
         } else {
           steps.push(step({ kind: "navigate", url: origin + path }));
         }
@@ -39092,6 +39108,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
   `);
     root.appendChild(hud);
     _hud = hud;
+    root.setAttribute("data-tb-recording", "");
     const timerEl = hud.querySelector('[data-tb-hud="timer"]');
     const gripEl = hud.querySelector('[data-tb-hud="grip"]');
     const pauseBtn = hud.querySelector('[data-tb-hud="pause"]');
@@ -39314,6 +39331,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     removeAllBlurBoxes();
     _hud == null ? void 0 : _hud.remove();
     _hud = null;
+    _root == null ? void 0 : _root.removeAttribute("data-tb-recording");
     _root = null;
     _onStopRequested = null;
     _eventsStartedAt = null;
@@ -44570,6 +44588,8 @@ Response: ${match.response.slice(0, 160)}` : "";
       background: var(--tb-toolbar-bg, #0f0f1aee); border: 1px solid var(--tb-border, #2a2a3e);
       border-radius: 14px; box-shadow: var(--tb-shadow-md, 0 4px 24px rgba(0,0,0,0.5));
     }
+    /* While the recording bar is up it carries the tools and the Stop; one set of controls, not two. */
+    [data-tb-recording] > #${TOOLBAR_ID2} { display: none !important; }
   `;
     document.head.appendChild(style);
   }
@@ -44871,7 +44891,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     if (document.getElementById("tracebug-compact-toolbar")) return () => {
     };
     const style = createStyleTag("tracebug-styles");
-    style.textContent = `
+    style.textContent = SVG_GUARD_CSS + `
     #tracebug-root {
       position: fixed !important;
       top: 0 !important;

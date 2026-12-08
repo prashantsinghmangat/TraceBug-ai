@@ -87,9 +87,14 @@ Press **Replay** on a test.
    and reloads too: they go to the browser's session storage (not to disk, not into the test) and are gone when
    the browser closes or the test is deleted. If you change which steps are asked, Replay asks again. If the test clicks Pay, Delete, Send or similar, a warning says so: replay
    against a test or staging site, not production.
-2. TraceBug opens the start page in a new tab and does each step for real. Home shows which step is running,
-   with **Stop**. Chrome shows "TraceBug started debugging this browser" while it runs; **Cancel** on that bar
-   also stops the run.
+2. TraceBug opens the start page in its own Replay tab and does each step for real. Home shows which step is
+   running, with **Stop**. Running a test again reuses that tab; a passed run closes it, a failed or stopped one
+   stays open so you can see where it stopped.
+
+   While it runs, Chrome shows "TraceBug started debugging this browser" at the top of **every** tab. That is
+   Chrome's own notice: it appears whenever any extension uses the debugger, and no extension can limit it to one
+   tab. TraceBug attaches only to the Replay tab, never to your other tabs, and lets go when the run ends, so the
+   notice goes away then. **Cancel** on it also stops the run.
 3. When it ends, Home comes back to the front with the result:
    - **Passed**: every step ran and every check held. A test with no checks shows **Passed (no checks)**: it only
      proves the steps still run (and that the recorded error didn't come back), so add a check;

@@ -128,8 +128,18 @@ const popover = (page) => page.evaluate(() => {
   return pop ? pop.textContent || "" : null;
 });
 
+/** The side toolbar hides while the recording bar is up; end the capture so it is back. */
+const ensureToolbar = async (page) => {
+  if (!(await page.evaluate(() => !!document.getElementById("tracebug-recording-hud")))) return;
+  await page.evaluate(() => window.__TraceBugExtension.stopEventsCapture());
+  await sleep(800);
+  await page.evaluate(() => document.querySelector('#tracebug-quick-bug-modal [data-action="close"]')?.click());
+  await sleep(400);
+};
+
 /** Click Saved tickets and return the Home tab it opens, or null. */
 const ticketsOpensHome = async (page) => {
+  await ensureToolbar(page);
   const next = ctx.waitForEvent("page", { timeout: 8000 }).catch(() => null);
   await page.click("#tracebug-toolbar-tickets-btn", { force: true }); // a real click: EXT-7 ignores script clicks
   const p = await next;
@@ -139,6 +149,7 @@ const ticketsOpensHome = async (page) => {
 const homeTitles = (p) => p.evaluate(() => [...document.querySelectorAll('[data-home="grid"] .card-title')].map((a) => a.textContent));
 
 const toggleTickets = async (page) => {
+  await ensureToolbar(page);
   await page.click("#tracebug-toolbar-tickets-btn", { force: true }); // a real click: EXT-7 ignores script clicks
   await sleep(1200);
 };

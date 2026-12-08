@@ -176,6 +176,17 @@ All notable changes to TraceBug are documented here.
 
 ### Fixed
 
+- **Replay and redirects.** A site that redirects (e.g. `/configuration` to `/configuration/general`) no longer
+  fails a saved test at the hop: a recording now waits for where the redirect lands, and Replay accepts a hop the
+  page passed through, or one the site now skips when the next step waits for where it lands.
+- **Icons stay outlined on every site.** A page that styles all SVGs (app.netlify.com does) turned TraceBug's
+  outline icons into solid shapes; the toolbar, recording bar and panels now keep their own icon styles.
+- **One set of controls while recording.** The side toolbar hides while the recording bar is up (the bar has
+  the screenshot, annotate, blur, note and Stop buttons) and comes back when the recording stops.
+- **One Replay tab.** Running a test again reuses the tab of the last run instead of opening another; a passed run
+  closes its tab, a failed or stopped one stays open so you can see where it stopped.
+  Home now explains that Chrome's "started debugging this browser" bar shows on every tab by Chrome's design,
+  while TraceBug controls only the Replay tab.
 - **MCP: text from a report is marked as data, and only files that were checked are read.** An export is a file
   someone else can make, so the agent is told which fields came from it, including names chosen by whoever made
   the file. Marked now: `get_fix_context`'s stack frames (function names and file names, which the page

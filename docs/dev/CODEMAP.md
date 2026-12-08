@@ -251,7 +251,7 @@ the same step.
   **Replay:** engine `src/replay/engine.ts` (`runTest(test, cdp, opts)`; waits, settle, failure re-check) + in-page
   functions `src/replay/page-fns.ts` (sent as source with `resolveTarget` from `src/locator.ts`), bundled by tsup to
   `tracebug-extension/tracebug-replay.js` (`TraceBugReplay`, Chrome only). Worker `handleReplayMessage` / `startReplay` /
-  `runReplay` in `background.js` (`tb:replay:start|stop|status`; broadcasts `tb:replay:progress|done`). Home
+  `runReplay` in `background.js` (`tb:replay:start|stop|status`; broadcasts `tb:replay:progress|done`). One Replay tab (`_replayTabId`, `tb_replay_tab` in storage.session): reused, closed on a pass. `wait_url` accepts redirect hops (`seenPaths`). Home
   `src/home/replay-ui.ts` (asked values: memory + opt-in `chrome.storage.session` `tb_replay_values`, `askedSig`; failed run: `runActions` → Send to AI / Export run via `src/exporters/test-run-export.ts`;
   MCP reads it as `kind: "test-run"`, `testRunGuide` in `cli/mcp-server.ts`). `debugger` is a required permission in the Chrome build (`chromeManifest()` adds it, `manifest.json` lists it; Chrome refuses it as optional); Firefox never declares it.
   Tests `tests/replay-engine.test.ts`; e2e `e2e/ext-replay.e2e.mjs` (gate `e2e:replay`; harness copy makes `debugger` required).

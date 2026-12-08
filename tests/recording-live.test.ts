@@ -145,4 +145,13 @@ describe('the page waits for live before showing the timer', () => {
     expect(timer().textContent).toBe('00:00');
     expect(timer().hasAttribute('data-tb-starting')).toBe(false);
   });
+
+  it('marks the root while the bar is up, so the side toolbar hides', () => {
+    hideRecordingHUD();
+    expect(hudRoot.hasAttribute('data-tb-recording')).toBe(false);
+    showRecordingHUD(hudRoot, { onStop: () => {}, mode: 'events', startedAt: Date.now(), asTest: true });
+    expect(hudRoot.hasAttribute('data-tb-recording')).toBe(true);
+    hideRecordingHUD();
+    expect(hudRoot.hasAttribute('data-tb-recording')).toBe(false);
+  });
 });
