@@ -310,7 +310,7 @@ function _issueRowHtml(issue: Issue): string {
           <span style="font-size:13px;color:var(--tb-text-primary, #e0e0e0);font-weight:500">${escapeHtml(issue.title)}</span>
         </div>
         <div style="font-size:11px;color:var(--tb-text-muted, #888);line-height:1.5;white-space:pre-wrap">${escapeHtml(desc)}</div>
-        ${issue.helpUrl ? `<a href="${issue.helpUrl}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--tb-accent, #FF5C6C);margin-top:4px;display:inline-block">Learn more →</a>` : ""}
+        ${issue.helpUrl && /^https:\/\//.test(issue.helpUrl) ? `<a href="${escapeHtml(issue.helpUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--tb-accent, #FF5C6C);margin-top:4px;display:inline-block">Learn more →</a>` : ""}
         ${samplesHtml}
       </div>
       <div class="tb-issue-actions">

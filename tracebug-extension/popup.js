@@ -358,10 +358,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   // the way to unload it.
   boundShortcut = await loadBoundShortcut();
 
-  const stateResponse = await chrome.runtime.sendMessage({
+  const stateResponse = await sendWithin({
     type: "GET_STATE",
     tabId: currentTabId,
-  });
+  }, 5000).catch(() => null);
   updateHint(!!stateResponse?.loaded);
 
   // ── Microphone toggle ────────────────────────────────────────────────
@@ -983,7 +983,7 @@ async function runCombo(messageType, busyText, extra) {
   setBusy(true);
   showToast(busyText);
   try {
-    const res = await chrome.runtime.sendMessage({ type: messageType, tabId: currentTabId, ...(extra || {}) });
+    const res = await sendWithin({ type: messageType, tabId: currentTabId, ...(extra || {}) }, 120000);
     if (res?.error) {
       reportFailure(res.error);
       return;
@@ -1012,6 +1012,16 @@ async function runCombo(messageType, busyText, extra) {
   } catch (err) {
     reportFailure(err);
   }
+}
+
+/** sendMessage that gives up: a worker that never answers can't leave the
+ *  popup busy forever (A-38). */
+function sendWithin(message, ms) {
+  let timer;
+  return Promise.race([
+    chrome.runtime.sendMessage(message),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("TraceBug didn't answer in time. Reload the page and try again.")), ms); }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 /**

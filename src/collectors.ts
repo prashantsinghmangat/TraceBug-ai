@@ -198,13 +198,15 @@ export function collectClicks(emit: Emit): () => void {
       const words = unmaskedText(t);
       const el: Record<string, unknown> = {
         tag,
-        text: isSvg ? words.replace(/\s+/g, " ").trim().slice(0, 120) : words.slice(0, 120),
+        // Token shapes in what was clicked (a <code>ghp_…</code>) never reach
+        // the issue or the AI prompt (A-29); typed values already get this.
+        text: sanitizeTokenShapes(isSvg ? words.replace(/\s+/g, " ").trim().slice(0, 120) : words.slice(0, 120)),
         id: t.id || "",
         className: t.getAttribute("class") || "",
       };
       if (masked) el.masked = true;
       // A chart point or icon has no words of its own: name it after its title or a labelled ancestor.
-      if (isSvg && !masked) { const name = svgName(t as unknown as SVGElement); if (name) el.label = name; }
+      if (isSvg && !masked) { const name = svgName(t as unknown as SVGElement); if (name) el.label = sanitizeTokenShapes(name); }
       const data: Record<string, unknown> = { element: el };
       if (tag === "a" && !masked) el.href = redactUrl((t as HTMLAnchorElement).href || "");
       if (tag === "button" || (t as HTMLButtonElement).type === "submit") {
@@ -213,7 +215,7 @@ export function collectClicks(emit: Emit): () => void {
       }
       if (tag === "label") el.forField = (t as HTMLLabelElement).htmlFor || "";
       const ariaLabel = masked ? "" : t.getAttribute("aria-label");
-      if (ariaLabel) el.ariaLabel = ariaLabel;
+      if (ariaLabel) el.ariaLabel = sanitizeTokenShapes(ariaLabel);
       const role = t.getAttribute("role");
       if (role) el.role = role;
       const testId = t.getAttribute("data-testid");
@@ -372,7 +374,32 @@ export function isSensitiveElement(el: Element | null | undefined, inputType = "
   const labels = [typeof named.name === "string" ? named.name : "", el.id || ""];
   for (const attr of FIELD_LABEL_ATTRS) labels.push(el.getAttribute(attr) || "");
   if (labels.some((l) => l && isSensitiveField(l))) return true;
+  if (labelTextSensitive(el, type)) return true;
   return isInMaskedRegion(el);
+}
+
+// Whole words only: label text is prose, where the attribute substrings above
+// would hit "hotpot" (otp) or "headphones" (phone).
+const SENSITIVE_LABEL_TEXT_RE = /\b(e-?mail|phone|mobile|telephone|password|passcode|pin|otp|one-time|verification code|security code|cvv|cvc|card number|credit card|ssn|social security|iban|secret|token|api key)\b/i;
+const NOT_TEXT_ENTRY = ["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color", "hidden"];
+
+/** A text field named only by its <label> or aria-labelledby text ("Email
+ *  address" over name="user"): its typed value is not recorded either (A-16). */
+function labelTextSensitive(el: Element, type: string): boolean {
+  const tag = el.tagName;
+  const textEntry = (tag === "INPUT" && !NOT_TEXT_ENTRY.includes(type)) || tag === "TEXTAREA" || (el as HTMLElement).isContentEditable === true;
+  if (!textEntry) return false;
+  const texts: string[] = [];
+  const own = (el as HTMLInputElement).labels;
+  if (own) for (const l of Array.from(own).slice(0, 3)) texts.push((l.textContent || "").slice(0, 200));
+  const by = el.getAttribute("aria-labelledby");
+  if (by) {
+    for (const id of by.split(/\s+/).slice(0, 3)) {
+      const n = id ? el.ownerDocument?.getElementById(id) : null;
+      if (n) texts.push((n.textContent || "").slice(0, 200));
+    }
+  }
+  return texts.some((t) => SENSITIVE_LABEL_TEXT_RE.test(t));
 }
 
 // ── Click context: the fields a clicked button acts on ────────────────────
@@ -877,6 +904,14 @@ export function collectXhrRequests(emit: Emit): () => void {
 // we don't double-count when our fetch/XHR wraps also catch the same request.
 // Module-level so drainPerformanceNetwork() and the observer share state.
 const _perfSeen = new Set<string>();
+// Bounded: a long-lived page loads resources forever. Well above the browser's
+// Resource Timing buffer (250 by default), so a re-drain still finds every key
+// it could see again; the oldest keys go first.
+const PERF_SEEN_MAX = 2000;
+function markPerfSeen(key: string): void {
+  if (_perfSeen.size >= PERF_SEEN_MAX) _perfSeen.delete(_perfSeen.values().next().value as string);
+  _perfSeen.add(key);
+}
 
 /** Resource Timing initiator types whose method is genuinely knowable: the
  *  browser issues these itself, always with GET. Anything else — fetch,
@@ -952,11 +987,11 @@ function _emitPerfEntry(
     // recorded by its wrapper (with method and status; this copy was only
     // ever dropped again by dedupe), and an asset load explains a bug only
     // when it failed or was slow, the same rule as page load above.
-    _perfSeen.add(key);
+    markPerfSeen(key);
     return;
   }
 
-  _perfSeen.add(key);
+  markPerfSeen(key);
   try {
     emit("api_request", {
       // `source` and `startedAt` are what let report-builder tell this row
@@ -1008,17 +1043,22 @@ export function resetPerformanceSeen(): void {
   _perfSeen.clear();
 }
 
-export function collectPerformanceNetwork(emit: Emit): () => void {
+/** `isRecording` (optional): while it returns false, entries are skipped
+ *  outright — emit would drop them anyway, and marking them seen only grew
+ *  `_perfSeen`. Arming a session re-drains the whole buffer (see above). */
+export function collectPerformanceNetwork(emit: Emit, isRecording?: () => boolean): () => void {
   if (typeof performance === "undefined" || typeof PerformanceObserver === "undefined") {
     return () => {};
   }
+  const off = () => !!isRecording && !isRecording();
 
   // Drain whatever's already in the buffer when we attach.
-  drainPerformanceNetwork(emit);
+  if (!off()) drainPerformanceNetwork(emit);
 
   let observer: PerformanceObserver | null = null;
   try {
     observer = new PerformanceObserver((list) => {
+      if (off()) return;
       for (const e of list.getEntries() as PerformanceResourceTiming[]) {
         _emitPerfEntry(emit, e);
       }
@@ -1048,18 +1088,77 @@ export function capMessage(s: string, max = CONSOLE_MSG_MAX): string {
   return s.length > max ? s.slice(0, max) + "…[truncated]" : s;
 }
 
+const STRINGIFY_STOP = {};
+
+/** JSON.stringify that stops once the output passes `max` chars, so logging a
+ *  multi-MB object costs ~`max` of work, not its whole size. Below the limit
+ *  the output is JSON.stringify's; past it, a prefix longer than `max` (the
+ *  caller caps it). Throws on a cycle or a BigInt, like JSON.stringify. */
+function boundedStringify(value: unknown, max: number): string | undefined {
+  const out: string[] = [];
+  let len = 0;
+  const path: object[] = [];
+  const put = (s: string) => { out.push(s); len += s.length; if (len > max) throw STRINGIFY_STOP; };
+  // Writes `v`; false when JSON.stringify would omit it (undefined, function, symbol).
+  const walk = (v: unknown, key: string): boolean => {
+    if ((v !== null && typeof v === "object") || typeof v === "bigint") {
+      const toJSON = (v as { toJSON?: unknown }).toJSON;
+      if (typeof toJSON === "function") v = toJSON.call(v, key);
+    }
+    if (v instanceof Number || v instanceof String || v instanceof Boolean) v = v.valueOf();
+    switch (typeof v) {
+      case "string": put(JSON.stringify(v.length > max ? v.slice(0, max + 1) : v)); return true;
+      case "number": put(Number.isFinite(v) ? String(v) : "null"); return true;
+      case "boolean": put(String(v)); return true;
+      case "bigint": throw new TypeError("BigInt value can't be serialized in JSON");
+      case "object": break;
+      default: return false;
+    }
+    if (v === null) { put("null"); return true; }
+    if (path.includes(v)) throw new TypeError("Converting circular structure to JSON");
+    path.push(v);
+    if (Array.isArray(v)) {
+      put("[");
+      for (let i = 0; i < v.length; i++) {
+        if (i) put(",");
+        if (!walk(v[i], String(i))) put("null");
+      }
+      put("]");
+    } else {
+      put("{");
+      let first = true;
+      for (const k of Object.keys(v)) {
+        const mark = out.length, markLen = len;
+        put((first ? "" : ",") + JSON.stringify(k) + ":");
+        if (walk((v as Record<string, unknown>)[k], k)) first = false;
+        else { out.length = mark; len = markLen; }
+      }
+      put("}");
+    }
+    path.pop();
+    return true;
+  };
+  try {
+    return walk(value, "") ? out.join("") : undefined;
+  } catch (e) {
+    if (e === STRINGIFY_STOP) return out.join("");
+    throw e;
+  }
+}
+
 /** Stringify console args safely: strings pass through, others are JSON-encoded
  *  but circular refs / throwers degrade to a tag instead of throwing (the old
  *  bare `JSON.stringify` threw on circular objects → the whole event was
- *  silently dropped by the caller's try/catch). The joined result is capped. */
+ *  silently dropped by the caller's try/catch). The joined result is capped;
+ *  each part stops just past the cap, so a huge arg is never built in full. */
 export function formatConsoleArgs(args: unknown[]): string {
   const parts = args.map((a) => {
-    if (typeof a === "string") return a;
+    if (typeof a === "string") return a.length > CONSOLE_MSG_MAX ? a.slice(0, CONSOLE_MSG_MAX + 1) : a;
     // An Error's own props are non-enumerable, so JSON.stringify gives "{}" —
     // `catch (err) { console.error(err) }` captured as an empty message.
     if (a instanceof Error) return `${a.name}: ${a.message}`;
     try {
-      const s = JSON.stringify(a);
+      const s = boundedStringify(a, CONSOLE_MSG_MAX);
       return s === undefined ? String(a) : s;
     } catch {
       return "[unserializable]";
@@ -1164,11 +1263,18 @@ function stickyConsoleHook(method: ConsoleMethod, record: (args: unknown[]) => v
   };
 }
 
+/** Per-session capture cap for console.error. Higher than the other levels
+ *  (errors matter most), but an app logging an error every frame must not
+ *  fill the event buffer and push out the clicks that led to the bug. */
+export const CONSOLE_ERROR_CAP = 200;
+
 export function collectConsoleErrors(emit: Emit): () => void {
   let _insideEmit = false;
+  let _count = 0; // per install, i.e. per capture — like wrapConsoleLevel
   return stickyConsoleHook("error", (args) => {
-    if (_insideEmit) return;
+    if (_insideEmit || _count >= CONSOLE_ERROR_CAP) return;
     _insideEmit = true;
+    _count++;
     try {
       const err = args.find((a): a is Error => a instanceof Error);
       emit("console_error", {

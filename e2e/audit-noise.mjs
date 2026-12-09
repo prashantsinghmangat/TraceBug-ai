@@ -4,9 +4,11 @@
 // Build first: npm run build (uses website/public/tracebug-sdk.js).
 import { createRequire } from "node:module";
 import { writeFileSync } from "node:fs";
-const require = createRequire("D:/Project/TraceBug-ai/package.json");
+import { join } from "node:path";
+import { ROOT, PUBLIC_DIR } from "./paths.mjs";
+const require = createRequire(join(ROOT, "package.json"));
 const { chromium } = require("playwright");
-const SDK = "D:/Project/TraceBug-ai/website/public/tracebug-sdk.js";
+const SDK = join(PUBLIC_DIR, "tracebug-sdk.js");
 const OUT = process.argv[2];
 const SITES = (process.argv[3] || [
   "https://tracebug.dev/",

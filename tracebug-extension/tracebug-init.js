@@ -358,10 +358,8 @@
     return new Promise(function (resolve) {
       var ta = document.createElement("textarea");
       ta.value = text;
-      ta.setAttribute(
-        "style",
-        "position:fixed;left:-9999px;top:-9999px;opacity:0"
-      );
+      // CSSOM, not a style attribute: a strict style-src blocks the attribute (A-32).
+      ta.style.cssText = "position:fixed;left:-9999px;top:-9999px;opacity:0";
       document.body.appendChild(ta);
       ta.focus();
       ta.select();

@@ -1,3 +1,7 @@
+// The cheap, safe CSP directives every page keeps: no <base> hijack, no
+// plugins, forms post only to us. Only frame-ancestors differs per route.
+const CSP_BASE = "base-uri 'self'; object-src 'none'; form-action 'self'";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   // The website is its own app: trace files from here, not from the repo root
@@ -19,22 +23,16 @@ const nextConfig = {
         source: '/(.*)',
         headers: [
           { key: 'X-Content-Type-Options', value: 'nosniff' },
-          // SAMEORIGIN (not DENY) so a same-origin iframe can embed a page -
-          // /share/[token] renders an exported report that way. The old
-          // /demo.html this comment named was retired in 1.11 (unreferenced,
-          // and still claiming v1.6.0 and "No API keys").
-          // Still blocks external clickjacking.
-          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
           // A CSP that restricts no scripts or styles (that would need hashes for
           // the inline theme/JSON-LD scripts — audit SEC-11), only the cheap,
-          // safe directives: no framing by other sites, no <base> hijack, no
-          // plugins, forms post only to us. /sdk-bridge and /share/:token below
-          // replace it with their own (later entries with the same key win).
+          // safe directives: no framing by other sites, plus CSP_BASE.
+          // /sdk-bridge and /share/:token below replace it with their own
+          // (later entries with the same key win), keeping CSP_BASE.
           // X-XSS-Protection is gone: browsers removed that filter, and "1"
           // could itself be abused in the old ones.
           {
             key: 'Content-Security-Policy',
-            value: "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'",
+            value: `frame-ancestors 'self'; ${CSP_BASE}`,
           },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           // Deny powerful features the site never uses. microphone stays
@@ -52,14 +50,19 @@ const nextConfig = {
         ],
       },
       {
-        // SDK iframe bridge must be embeddable on customer sites.
-        // Override the global X-Frame-Options here and use CSP frame-ancestors
-        // (which supersedes X-Frame-Options in modern browsers) to allow all.
+        // SAMEORIGIN (not DENY) so a same-origin iframe can embed a page.
+        // Still blocks external clickjacking. Every path except the two
+        // framable routes below: Next has no way to unset a header a matching
+        // entry set, and "ALLOWALL" (what they used to send to override it) is
+        // not a valid value. Their CSP frame-ancestors governs framing instead.
+        source: '/((?!sdk-bridge$|share/[^/]+$).*)',
+        headers: [{ key: 'X-Frame-Options', value: 'SAMEORIGIN' }],
+      },
+      {
+        // SDK iframe bridge must be embeddable on customer sites:
+        // frame-ancestors * here, and no X-Frame-Options (see above).
         source: '/sdk-bridge',
-        headers: [
-          { key: 'X-Frame-Options', value: 'ALLOWALL' },
-          { key: 'Content-Security-Policy', value: 'frame-ancestors *' },
-        ],
+        headers: [{ key: 'Content-Security-Policy', value: `frame-ancestors *; ${CSP_BASE}` }],
       },
       {
         // Public share viewer should be embeddable in Jira, Linear, Notion,
@@ -67,11 +70,10 @@ const nextConfig = {
         // viewer itself sandboxes the report iframe with `allow-scripts`
         // only (no allow-same-origin) so even if the parent page is hostile
         // it cannot exfiltrate auth tokens from the embedded report.
+        // The report iframe is srcdoc, so it inherits this CSP: CSP_BASE is safe
+        // for it (exported reports use no <base>, <object> or <form>).
         source: '/share/:token',
-        headers: [
-          { key: 'X-Frame-Options', value: 'ALLOWALL' },
-          { key: 'Content-Security-Policy', value: 'frame-ancestors *' },
-        ],
+        headers: [{ key: 'Content-Security-Policy', value: `frame-ancestors *; ${CSP_BASE}` }],
       },
     ];
   },

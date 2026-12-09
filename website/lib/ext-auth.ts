@@ -93,12 +93,64 @@ export async function codeLockSeconds(email: string): Promise<number> {
   }
 }
 
-/** Record a wrong code (and prune rows older than two days). Best effort. */
-export async function recordCodeFailure(email: string): Promise<void> {
+/**
+ * Claim a code attempt BEFORE checking the code (audit A-31). The attempt's row
+ * goes in first, then the address's rows in the last hour are counted with it,
+ * so parallel requests can't all pass a "fewer than 5" check made before any of
+ * them recorded a failure. Refused (retryAfter > 0) when the count including this
+ * attempt exceeds MAX_WRONG_CODES_PER_HOUR; the refused row is removed again, so
+ * waiting while locked doesn't extend the lock. The caller keeps the row on a
+ * wrong code (recordCodeFailure with its id), clears all rows on a right one, and
+ * releases it (releaseCodeAttempt) when the code was never checked. Fails open
+ * ({ retryAfter: 0 }) like codeLockSeconds.
+ */
+export async function claimCodeAttempt(email: string): Promise<{ retryAfter: number; id: number | null }> {
+  const now = Date.now();
+  let id: number | null = null;
   try {
     const db = createSupabaseAdminClient();
-    const ins = await db.from("otp_fail_log").insert({ email_hash: emailHash(email) });
+    const ins = await db.from("otp_fail_log").insert({ email_hash: emailHash(email) }).select("id").single();
     if (ins.error) throw ins.error;
+    id = ins.data.id as number;
+    const { data, error } = await db
+      .from("otp_fail_log")
+      .select("id, created_at")
+      .eq("email_hash", emailHash(email))
+      .gte("created_at", new Date(now - HOUR).toISOString())
+      .order("created_at", { ascending: true });
+    if (error) throw error;
+    const earlier = data.filter((r) => r.id !== id);
+    if (earlier.length + 1 <= MAX_WRONG_CODES_PER_HOUR) return { retryAfter: 0, id };
+    await releaseCodeAttempt(id);
+    // Unlocked when enough failures age out to drop below the limit.
+    const freeAt = Date.parse(earlier[earlier.length - MAX_WRONG_CODES_PER_HOUR].created_at) + HOUR;
+    return { retryAfter: Math.max(1, Math.ceil((freeAt - now) / 1000)), id: null };
+  } catch (e) {
+    console.error("[ext/otp] fail log unavailable, allowing", errMsg(e));
+    return { retryAfter: 0, id };
+  }
+}
+
+/** Remove an attempt row whose code was never checked (refused, or Supabase unavailable). Best effort. */
+export async function releaseCodeAttempt(id: number | null): Promise<void> {
+  if (id === null) return;
+  try {
+    await createSupabaseAdminClient().from("otp_fail_log").delete().eq("id", id);
+  } catch {}
+}
+
+/**
+ * Record a wrong code (and prune rows older than two days). Best effort.
+ * `attemptId`: the row claimCodeAttempt already inserted, which becomes the
+ * failure record; without one (the claim failed open) a row is inserted here.
+ */
+export async function recordCodeFailure(email: string, attemptId: number | null = null): Promise<void> {
+  try {
+    const db = createSupabaseAdminClient();
+    if (attemptId === null) {
+      const ins = await db.from("otp_fail_log").insert({ email_hash: emailHash(email) });
+      if (ins.error) throw ins.error;
+    }
     await db.from("otp_fail_log").delete().lt("created_at", new Date(Date.now() - 48 * HOUR).toISOString());
   } catch (e) {
     console.error("[ext/otp] could not record failure", errMsg(e));
@@ -158,14 +210,25 @@ export async function otpSendBudget(
 
 // Per-IP limit, in memory, best effort (one warm instance). Supabase Auth's own
 // per-hour email limit is the real cap on codes sent.
-const hits = new Map<string, number[]>();
+// Map order = least recently hit first (each hit re-inserts its key). Above
+// MAX_IP_KEYS, expired keys go first, then the least recently hit ones: clearing
+// the whole map would let rotating IPs flush everyone's counts (audit A-31).
+const MAX_IP_KEYS = 5000;
+const hits = new Map<string, { t: number[]; windowMs: number }>();
 export function ipLimited(req: Request, max: number, windowMs: number, bucket: string): boolean {
   const ip = clientIp(req);
   const key = `${bucket}:${ip}`;
   const now = Date.now();
-  const list = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
+  const list = (hits.get(key)?.t ?? []).filter((t) => now - t < windowMs);
   list.push(now);
-  hits.set(key, list);
-  if (hits.size > 5000) hits.clear();
+  hits.delete(key);
+  hits.set(key, { t: list, windowMs });
+  if (hits.size > MAX_IP_KEYS) {
+    for (const [k, v] of hits) if (now - v.t[v.t.length - 1] >= v.windowMs) hits.delete(k);
+    for (const k of hits.keys()) {
+      if (hits.size <= MAX_IP_KEYS) break;
+      hits.delete(k);
+    }
+  }
   return list.length > max;
 }

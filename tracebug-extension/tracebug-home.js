@@ -531,12 +531,11 @@ var TraceBugHome = (() => {
       let value = "";
       try {
         key = area.key(i);
-        if (key == null) continue;
+        if (key == null || INTERNAL_KEY.test(key)) continue;
         value = (_a = area.getItem(key)) != null ? _a : "";
       } catch (e) {
         continue;
       }
-      if (INTERNAL_KEY.test(key)) continue;
       if (entries.length >= MAX_ENTRIES_PER_AREA) {
         truncated++;
         continue;
@@ -687,6 +686,9 @@ var TraceBugHome = (() => {
     "phone"
   ];
   var SENSITIVE_FIELD_RE = new RegExp(SENSITIVE_FIELD_WORDS.join("|"), "i");
+  function isSensitiveField(name, inputType = "") {
+    return ["password", "credit-card", "ssn", "email", "tel"].includes(inputType) || SENSITIVE_FIELD_RE.test(name || "") || isCustomSensitiveKey(name);
+  }
   var _consoleCapped = /* @__PURE__ */ new Set();
   function getConsoleCapped() {
     return Array.from(_consoleCapped);
@@ -2331,13 +2333,21 @@ var TraceBugHome = (() => {
       data = { ...d, from: typeof d.from === "string" ? redactUrl(d.from) : d.from, to: typeof d.to === "string" ? redactUrl(d.to) : d.to };
     } else if ((d == null ? void 0 : d.request) && typeof d.request.url === "string") {
       data = { ...d, request: { ...d.request, url: redactUrl(d.request.url) } };
-    } else if ((d == null ? void 0 : d.element) && (typeof d.element.formAction === "string" || typeof d.element.href === "string")) {
+    } else if ((d == null ? void 0 : d.element) && typeof d.element === "object") {
       const el = { ...d.element };
       if (typeof el.formAction === "string") el.formAction = redactUrl(el.formAction);
       if (typeof el.href === "string") el.href = redactUrl(el.href);
+      for (const k of ["text", "ariaLabel", "label"]) if (typeof el[k] === "string") el[k] = sanitizeTokenShapes(el[k]);
       data = { ...d, element: el };
     }
     return page === e.page && data === e.data ? e : { ...e, page, data };
+  }
+  function scrubContext(ctx) {
+    const out = {};
+    for (const [k, v] of Object.entries(ctx || {})) {
+      out[k] = typeof v !== "string" ? v : isSensitiveField(k) ? "[REDACTED]" : sanitizeLogText(v);
+    }
+    return out;
   }
   function buildReport(session2, extraScreenshots) {
     var _a, _b, _c, _d, _e, _f;
@@ -2509,7 +2519,7 @@ var TraceBugHome = (() => {
       timeline,
       voiceTranscripts,
       video,
-      context: getCurrentContext(),
+      context: scrubContext(getCurrentContext()),
       // Store the trimmed-events session so the HTML export's timeline/duration
       // match the live ticket (both anchored to the capture, no stale span).
       session: { ...session2, events },
@@ -2902,7 +2912,7 @@ var TraceBugHome = (() => {
 
   // src/exporters/html-template.ts
   function buildReplayHtml(payload, extras) {
-    const dataJson = JSON.stringify(payload).replace(/<\/script>/gi, "<\\/script>");
+    const dataJson = JSON.stringify(payload).replace(/</g, "\\u003c");
     const hasRrwebData = Array.isArray(payload.rrwebEvents) && payload.rrwebEvents.length > 0 || typeof payload.rrwebEventsGz === "string" && payload.rrwebEventsGz.length > 0;
     const hasRrweb = hasRrwebData && !!(extras == null ? void 0 : extras.rrwebJs);
     const rrwebCssTag = hasRrweb && (extras == null ? void 0 : extras.rrwebCss) ? `<style>${extras.rrwebCss}</style>` : "";
@@ -2928,6 +2938,7 @@ var TraceBugHome = (() => {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>TraceBug Replay \u2014 ${escapeHtml(payload.meta.title)}</title>
 <style>${REPLAY_CSS}</style>
@@ -3540,7 +3551,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   // uploaded) and clipboard markdown that pastes into any tracker.
   if (data.github && data.github.issueUrl) {
     var ghOpen = document.getElementById("gh-open");
-    if (ghOpen) { ghOpen.href = data.github.issueUrl; ghOpen.style.display = ""; }
+    if (ghOpen && String(data.github.issueUrl).indexOf("https://github.com/") === 0) { ghOpen.href = data.github.issueUrl; ghOpen.style.display = ""; }
   }
   if (data.github && data.github.markdown) {
     var ghCopy = document.getElementById("gh-copy");
@@ -3653,7 +3664,8 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   }
 
   // \u2500\u2500 Tabs: populate counts + content \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  // Quotes too: page text lands inside data-search="\u2026" and title="\u2026".
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
   function setBadge(id, n) {
     var el = document.getElementById(id);
     if (el) el.textContent = n > 0 ? String(n) : "";
@@ -4624,7 +4636,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
         if (blob) setTimeout(function(){ try { URL.revokeObjectURL(url); } catch(_e){} }, 30000);
       } catch (err) {
         // Fallback: open the dataUrl in a new tab; user can Save As.
-        try { window.open(data.video.dataUrl, "_blank"); } catch(_e){}
+        try { window.open(data.video.dataUrl, "_blank", "noopener"); } catch(_e){}
       }
     });
   }
@@ -4935,7 +4947,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
       const ta = document.createElement("textarea");
       ta.value = text;
       ta.dataset.tracebug = "clipboard";
-      ta.setAttribute("style", "position:fixed;left:-9999px;top:0;opacity:0");
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
       document.body.appendChild(ta);
       ta.select();
       const ok = document.execCommand("copy");
@@ -5501,6 +5513,7 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     }
     return out;
   }
+  var TOKEN_NOTE = " // a token in this path was left out \u2014 use a fresh one from your test site";
   function stepLines(step2) {
     var _a;
     const t = step2.target || {};
@@ -5535,10 +5548,15 @@ ${(req.response || "").replace(/```/g, "` ` `")}
           path = u.pathname + u.search + u.hash;
         } catch (e) {
         }
-        return [`  await page.goto(BASE_URL + ${q(path)});`];
+        const safe = redactUrl(path);
+        return [`  await page.goto(BASE_URL + ${q(safe)});${safe !== path ? TOKEN_NOTE : ""}`];
       }
-      case "wait_url":
-        return [`  await page.waitForURL((u) => u.pathname === ${q(step2.url || "/")});`];
+      case "wait_url": {
+        const path = step2.url || "/";
+        const safe = redactPathTokens(path);
+        if (safe === path) return [`  await page.waitForURL((u) => u.pathname === ${q(path)});`];
+        return [`  await page.waitForURL((u) => u.pathname.startsWith(${q(safe.split("[REDACTED]")[0])}));${TOKEN_NOTE}`];
+      }
       case "assert":
         return checkLines({ element: t, check: step2.assert }) || [];
     }
@@ -5568,8 +5586,10 @@ ${(req.response || "").replace(/```/g, "` ` `")}
       startPath = u.pathname + u.search;
     } catch (e) {
     }
+    const rawStart = startPath;
+    startPath = redactUrl(startPath);
     const failure = test.failure ? { ...test.failure } : { kind: "none", needle: "", display: "" };
-    const name = clean(test.name) || "TraceBug saved test";
+    const name = clean(redactPathTokens(test.name || "")) || "TraceBug saved test";
     const lines = [
       `import { test, expect } from '@playwright/test';`,
       ``,
@@ -5580,7 +5600,7 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     if (destructive) lines.push(`// WARNING: this flow clicks ${q(destructive)}. Run it against a test or staging environment, never production.`);
     lines.push(`const BASE_URL = process.env.BASE_URL || ${q(origin)};`, ``, `test(${q(name)}, async ({ page }) => {`);
     lines.push(...failureSetup(failure));
-    lines.push(``, `  await page.goto(BASE_URL + ${q(startPath)});`, ...body, ``);
+    lines.push(``, `  await page.goto(BASE_URL + ${q(startPath)});${startPath !== rawStart ? TOKEN_NOTE : ""}`, ...body, ``);
     lines.push(`  await page.waitForLoadState('networkidle').catch(() => {});`, ``);
     lines.push(...failureAssert(failure));
     lines.push(`});`, ``);
@@ -7452,24 +7472,24 @@ ${entry.summary}${files}`;
     });
   }
   function testRunBlock(test, run) {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e, _f;
     const st = stepStatuses(test, run);
     const n = typeof run.failedStep === "number" ? run.failedStep : null;
     return {
       testId: test.id,
-      name: test.name,
+      name: redactPathTokens(test.name || ""),
       site: test.origin,
-      startUrl: test.startUrl,
+      startUrl: redactUrl(test.startUrl),
       result: run.result,
       ranAt: new Date(run.startedAt).toISOString(),
       durationMs: run.durationMs,
       failedStepNumber: n === null ? null : n + 1,
-      failedStepLabel: n === null ? null : (_b = (_a = test.steps[n]) == null ? void 0 : _a.label) != null ? _b : null,
-      message: (_c = run.message) != null ? _c : null,
-      expected: (_d = run.expected) != null ? _d : null,
-      actual: (_e = run.actual) != null ? _e : null,
-      recordedBug: (_g = (_f = test.failure) == null ? void 0 : _f.display) != null ? _g : null,
-      steps: test.steps.map((s, i) => ({ n: i + 1, label: s.label, kind: s.kind, status: st[i] })),
+      failedStepLabel: n === null ? null : ((_a = test.steps[n]) == null ? void 0 : _a.label) != null ? redactPathTokens(test.steps[n].label) : null,
+      message: (_b = run.message) != null ? _b : null,
+      expected: (_c = run.expected) != null ? _c : null,
+      actual: (_d = run.actual) != null ? _d : null,
+      recordedBug: (_f = (_e = test.failure) == null ? void 0 : _e.display) != null ? _f : null,
+      steps: test.steps.map((s, i) => ({ n: i + 1, label: redactPathTokens(s.label || ""), kind: s.kind, status: st[i] })),
       consoleErrors: run.consoleErrors || [],
       failedRequests: run.failedRequests || [],
       checks: test.steps.filter((s) => s.kind === "assert").length
@@ -7688,7 +7708,29 @@ ${shot}
         if (r && r.sig === sig && !known()) askedValues.set(test.id, { sig, values: r.values, remember: true });
       });
     }
+    let watch = null;
+    const stopWatch = () => {
+      if (watch) {
+        clearInterval(watch);
+        watch = null;
+      }
+    };
+    const watchRun = () => {
+      if (watch) return;
+      watch = setInterval(async () => {
+        if (!isCurrent() || !panel.isConnected) {
+          stopWatch();
+          return;
+        }
+        const s = await send("tb:replay:status", {});
+        if (s.ok && (!s.running || s.running.testId !== test.id)) {
+          stopWatch();
+          onFinished();
+        }
+      }, 5e3);
+    };
     const showRunning = (p) => {
+      watchRun();
       panel.textContent = "";
       const stop = h("button", { type: "button", class: "secondary small", "data-action": "replay-stop", text: "Stop" });
       stop.addEventListener("click", () => {
@@ -7709,7 +7751,10 @@ ${shot}
     onProgress = (p, done) => {
       if (!isCurrent()) return;
       if (p && p.testId === test.id) showRunning(p);
-      if (done && done.testId === test.id) onFinished();
+      if (done && done.testId === test.id) {
+        stopWatch();
+        onFinished();
+      }
     };
     const start = async (values) => {
       button.disabled = true;
@@ -8056,7 +8101,7 @@ ${shot}
     content2.appendChild(h("p", { class: "muted", text: "Loading\u2026" }));
   }
   async function renderTests(content2, isCurrent) {
-    const head = sectionHead("Tests", "Recordings you saved as tests. Replay one after a fix to see that it still works. Tests stay in this browser.");
+    const head = sectionHead("Tests", canReplay() ? "Recordings you saved as tests. Replay one after a fix to see that it still works. Tests stay in this browser." : "Recordings you saved as tests. Export one as a Playwright test to run it after a fix. Tests stay in this browser.");
     const rec = recordPanel();
     head.appendChild(h("div", { class: "actions test-actions" }, rec.button));
     head.appendChild(rec.panel);
@@ -8255,11 +8300,11 @@ ${shot}
     content2.appendChild(section(
       "Start page",
       startInput,
-      h("p", { class: "muted", text: `Replay opens this page first. It must be on ${saved.origin}.` })
+      h("p", { class: "muted", text: `${canReplay() ? "Replay" : "The test"} opens this page first. It must be on ${saved.origin}.` })
     ));
     content2.appendChild(section(
       "Steps",
-      h("p", { class: "muted", text: "Replay runs these in order, in its own tab on the start page. Values marked \u201Casked at each run\u201D (passwords and other hidden fields always are) are never stored: Replay asks for them." }),
+      h("p", { class: "muted", text: canReplay() ? "Replay runs these in order, in its own tab on the start page. Values marked \u201Casked at each run\u201D (passwords and other hidden fields always are) are never stored: Replay asks for them." : "The steps run in this order. Values marked \u201Casked at each run\u201D (passwords and other hidden fields always are) are never stored: the exported test marks where to fill one in." }),
       ol,
       addStepPanel(saved.origin, () => draft.steps, (st, after) => {
         draft = { ...draft, steps: insertStep(draft.steps, st, after) };
@@ -9587,7 +9632,7 @@ ${report.steps}`;
         report.video = void 0;
         name = (await exportSessionAsHtml(got.ticket, report, { includeVideo: false, filename })).filename;
       }
-      announce("Replay exported (.html)");
+      announce(v && !blob ? "Replay exported (.html) without its video: part of the recording couldn't be read" : "Replay exported (.html)");
     } catch (e) {
       announce("Export failed");
     }

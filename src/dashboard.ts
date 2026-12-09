@@ -7,7 +7,8 @@ import { getAllSessions, deleteSession, clearAllSessions, addAnnotation } from "
 import { StoredSession, TraceBugEvent, Annotation, ScreenshotData } from "./types";
 import { captureScreenshot, getScreenshots, downloadAllScreenshots, downloadScreenshot, clearScreenshots } from "./screenshot";
 import { clearNetworkFailures } from "./collectors";
-import { buildReport } from "./report-builder";
+import { buildReport, scrubEventUrls } from "./report-builder";
+import { redactPathTokens } from "./url-hygiene";
 import { generateGitHubIssue } from "./github-issue";
 import { generateJiraTicket } from "./jira-issue";
 import { generatePdfReport } from "./pdf-generator";
@@ -480,7 +481,13 @@ function _pageName(path: string): string {
 
 function renderSessionDetail(panel: HTMLElement, session: StoredSession): void {
   const content = panel.querySelector("#bt-content") as HTMLElement;
-  const s = session;
+  // What this view shows and downloads (text, HTML, JSON, Copy Full Report)
+  // gets the same URL/path-token and click-text scrub as buildReport (A-28).
+  const s: StoredSession = {
+    ...session,
+    events: session.events.map(scrubEventUrls),
+    reproSteps: session.reproSteps ? session.reproSteps.split("\n").map(redactPathTokens).join("\n") : session.reproSteps,
+  };
 
   // ── Analyze session for problems ──
   const problems: {severity:"critical"|"warning"|"info";icon:string;title:string;detail:string;color:string}[] = [];
@@ -1030,7 +1037,12 @@ function renderSessionDetail(panel: HTMLElement, session: StoredSession): void {
 
   content.querySelector("#bt-delete")!.addEventListener("click", () => {
     if (confirm("Delete this session?")) {
-      deleteSession(session.sessionId);
+      // A refused write keeps the session; say so instead of re-rendering it.
+      if (!deleteSession(session.sessionId)) {
+        const root = document.getElementById("tracebug-root");
+        if (root) showToast("Couldn't delete this session — storage write failed", root);
+        return;
+      }
       renderPanel(panel);
     }
   });
@@ -1928,6 +1940,8 @@ function noteCaptureIsPageOnly(root: HTMLElement): void {
 
 function showToast(message: string, root: HTMLElement): void {
   const existing = root.querySelector(".bt-toast");
+  // Like ui/toast.ts: a routine toast never evicts an action toast (storage full).
+  if (existing?.classList.contains("bt-toast-action")) return;
   if (existing) existing.remove();
 
   const toast = document.createElement("div");

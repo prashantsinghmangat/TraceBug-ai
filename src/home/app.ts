@@ -143,7 +143,8 @@ async function exportTicket(id: string, btn: HTMLButtonElement, filename?: strin
       report.video = undefined;
       name = (await exportSessionAsHtml(got.ticket, report, { includeVideo: false, filename })).filename;
     }
-    announce("Replay exported (.html)");
+    // A saved video that couldn't be read back is said, not dropped quietly (A-24).
+    announce(v && !blob ? "Replay exported (.html) without its video: part of the recording couldn't be read" : "Replay exported (.html)");
   } catch {
     announce("Export failed");
   }

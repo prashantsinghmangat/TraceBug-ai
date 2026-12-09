@@ -367,6 +367,99 @@ describe('saved-ticket protection', () => {
     expect(getAllSessions().find(s => s.sessionId === 's1')?.saved).toBe(true);
   });
 
+  it('quota eviction drops the fewest oldest unsaved sessions in O(log n) writes', () => {
+    appendEvent('sv', event('sv', { data: { note: 'SYNTHETIC '.repeat(20) } as any }), 100, 100);
+    markSessionSaved('sv');
+    for (let i = 0; i < 40; i++) appendEvent(`u${i}`, event(`u${i}`, { data: { pad: 'p'.repeat(200) } as any }), 100, 100);
+    flushPendingEvents();
+    appendEvent('act', event('act'), 100, 100); // pending; newest = protected
+
+    // Storage fits only once the 30 oldest unsaved sessions are gone.
+    const gone = new Set(Array.from({ length: 30 }, (_, i) => `u${i}`));
+    const limit = JSON.stringify(getCachedSessions().filter(s => !gone.has(s.sessionId))).length;
+    const warnings: any[] = [];
+    const onWarn = (e: Event) => warnings.push((e as CustomEvent).detail);
+    window.addEventListener('tracebug:storage-warning', onWarn);
+    let writes = 0;
+    const origSet = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === 'tracebug_sessions') {
+        writes++;
+        if (v.length > limit) throw new Error('QuotaExceededError');
+      }
+      origSet.call(this, k, v);
+    });
+    const ok = flushPendingEvents();
+    spy.mockRestore();
+    window.removeEventListener('tracebug:storage-warning', onWarn);
+
+    expect(ok).toBe(true);
+    const ids = getAllSessions().map(s => s.sessionId);
+    // Exactly the 30 oldest unsaved went; the saved ticket and the active one stayed.
+    expect(ids).toEqual(['sv', ...Array.from({ length: 10 }, (_, i) => `u${30 + i}`), 'act']);
+    expect(getCachedSessions().map(s => s.sessionId)).toEqual(ids);
+    // One write per dropped session would be 31; gallop + binary search is ~11.
+    expect(writes).toBeLessThanOrEqual(13);
+    expect(warnings.find(w => w?.code === 'unsaved_evicted')?.message).toContain('removed 30 old unsaved sessions');
+  });
+
+  it('after evicting every unsaved session it still trims the active one, never a saved ticket', () => {
+    appendEvent('sv', event('sv'), 100, 100);
+    markSessionSaved('sv');
+    appendEvent('u1', event('u1'), 100, 100);
+    appendEvent('u2', event('u2'), 100, 100);
+    flushPendingEvents();
+    for (let i = 0; i < 8; i++) appendEvent('act', event('act', { data: { pad: 'q'.repeat(300) } as any }), 100, 100);
+
+    // Fits only with u1/u2 gone AND the active session halved to 4 events.
+    const expected = JSON.parse(JSON.stringify(getCachedSessions())).filter((s: any) => s.sessionId === 'sv' || s.sessionId === 'act');
+    const act = expected.find((s: any) => s.sessionId === 'act');
+    act.events = act.events.slice(4);
+    act.droppedEvents = 4;
+    const limit = JSON.stringify(expected).length;
+    const origSet = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === 'tracebug_sessions' && v.length > limit) throw new Error('QuotaExceededError');
+      origSet.call(this, k, v);
+    });
+    const ok = flushPendingEvents();
+    spy.mockRestore();
+
+    expect(ok).toBe(true);
+    const stored = getAllSessions();
+    expect(stored.map(s => s.sessionId)).toEqual(['sv', 'act']);
+    expect(stored.find(s => s.sessionId === 'act')!.events.length).toBe(4);
+  });
+
+  it('deleteSession returns true and removes the session when the write lands', () => {
+    appendEvent('s1', event('s1'), 100, 10);
+    appendEvent('s2', event('s2'), 100, 10);
+    expect(deleteSession('s1')).toBe(true);
+    expect(getAllSessions().map(s => s.sessionId)).toEqual(['s2']);
+  });
+
+  it('deleteSession returns false on a refused write and keeps the session and unflushed edits', () => {
+    appendEvent('s1', event('s1'), 100, 10);
+    appendEvent('s2', event('s2'), 100, 10);
+    flushPendingEvents();
+    appendEvent('s2', event('s2'), 100, 10); // pending in the cache only
+
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    const ok = deleteSession('s1');
+    spy.mockRestore();
+
+    expect(ok).toBe(false);
+    // The cache was not dropped: the session is still there, and so is the
+    // unflushed second event, which the next flush persists.
+    expect(getCachedSessions().map(s => s.sessionId)).toEqual(['s1', 's2']);
+    expect(flushPendingEvents()).toBe(true);
+    const stored = getAllSessions();
+    expect(stored.find(s => s.sessionId === 's1')).toBeDefined();
+    expect(stored.find(s => s.sessionId === 's2')!.events.length).toBe(2);
+  });
+
   it('deleteSession preserves un-flushed mutations when the pre-delete flush is refused', () => {
     // sv is saved (unevictable), s2 has one flushed event.
     appendEvent('sv', event('sv'), 100, 10);

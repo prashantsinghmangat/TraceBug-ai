@@ -263,9 +263,9 @@ var TraceBugModule = (() => {
       return true;
     } catch (e2) {
     }
-    const commit = (next) => {
+    const commit = (next, json) => {
       try {
-        localStorage.setItem(SESSIONS_KEY, JSON.stringify(next));
+        localStorage.setItem(SESSIONS_KEY, json != null ? json : JSON.stringify(next));
         sessions.length = 0;
         sessions.push(...next);
         return true;
@@ -273,23 +273,50 @@ var TraceBugModule = (() => {
         return false;
       }
     };
-    const working = sessions.slice();
+    let working = sessions.slice();
     let active;
     for (const s2 of working) {
       if (!active || (s2.updatedAt || 0) >= (active.updatedAt || 0)) active = s2;
     }
-    let dropped = 0;
-    let idx;
-    while ((idx = working.findIndex((s2) => !s2.saved && s2 !== active)) !== -1) {
-      working.splice(idx, 1);
-      dropped++;
-      if (commit(working)) {
+    const evictable = [];
+    working.forEach((s2, i2) => {
+      if (!s2.saved && s2 !== active) evictable.push(i2);
+    });
+    if (evictable.length) {
+      let pieces = null;
+      try {
+        pieces = working.map((s2) => JSON.stringify(s2));
+      } catch (e2) {
+      }
+      const tryDrop = (k) => {
+        const gone = new Set(evictable.slice(0, k));
+        const keep = (_, i2) => !gone.has(i2);
+        return commit(working.filter(keep), pieces ? `[${pieces.filter(keep).join(",")}]` : void 0);
+      };
+      const n2 = evictable.length;
+      let fails = 0;
+      let fits = 0;
+      for (let k = 1; ; k = Math.min(k * 2, n2)) {
+        if (tryDrop(k)) {
+          fits = k;
+          break;
+        }
+        fails = k;
+        if (k === n2) break;
+      }
+      if (fits) {
+        while (fits - fails > 1) {
+          const mid = fails + fits >> 1;
+          if (tryDrop(mid)) fits = mid;
+          else fails = mid;
+        }
         emitStorageWarning({
           code: "unsaved_evicted",
-          message: `Browser storage full \u2014 removed ${dropped} old unsaved session${dropped === 1 ? "" : "s"} to make room. Saved tickets were kept.`
+          message: `Browser storage full \u2014 removed ${fits} old unsaved session${fits === 1 ? "" : "s"} to make room. Saved tickets were kept.`
         });
         return true;
       }
+      working = working.filter((s2) => s2.saved || s2 === active);
     }
     if (active && !active.saved && Array.isArray(active.events)) {
       const originalEvents = active.events;
@@ -404,9 +431,10 @@ var TraceBugModule = (() => {
   function deleteSession(sessionId) {
     flushPendingEvents();
     const remaining = getCachedSessions().filter((s2) => s2.sessionId !== sessionId);
+    if (!saveSessions(remaining)) return false;
     invalidateCache();
-    saveSessions(remaining);
     emitTicketsChanged();
+    return true;
   }
   function addAnnotation(sessionId, annotation) {
     const sessions = getCachedSessions();
@@ -1176,12 +1204,11 @@ var TraceBugModule = (() => {
       let value = "";
       try {
         key = area.key(i2);
-        if (key == null) continue;
+        if (key == null || INTERNAL_KEY.test(key)) continue;
         value = (_a2 = area.getItem(key)) != null ? _a2 : "";
       } catch (e2) {
         continue;
       }
-      if (INTERNAL_KEY.test(key)) continue;
       if (entries.length >= MAX_ENTRIES_PER_AREA) {
         truncated++;
         continue;
@@ -1609,14 +1636,16 @@ var TraceBugModule = (() => {
         const words = unmaskedText(t2);
         const el = {
           tag,
-          text: isSvg ? words.replace(/\s+/g, " ").trim().slice(0, 120) : words.slice(0, 120),
+          // Token shapes in what was clicked (a <code>ghp_…</code>) never reach
+          // the issue or the AI prompt (A-29); typed values already get this.
+          text: sanitizeTokenShapes(isSvg ? words.replace(/\s+/g, " ").trim().slice(0, 120) : words.slice(0, 120)),
           id: t2.id || "",
           className: t2.getAttribute("class") || ""
         };
         if (masked) el.masked = true;
         if (isSvg && !masked) {
           const name = svgName(t2);
-          if (name) el.label = name;
+          if (name) el.label = sanitizeTokenShapes(name);
         }
         const data = { element: el };
         if (tag === "a" && !masked) el.href = redactUrl(t2.href || "");
@@ -1626,7 +1655,7 @@ var TraceBugModule = (() => {
         }
         if (tag === "label") el.forField = t2.htmlFor || "";
         const ariaLabel = masked ? "" : t2.getAttribute("aria-label");
-        if (ariaLabel) el.ariaLabel = ariaLabel;
+        if (ariaLabel) el.ariaLabel = sanitizeTokenShapes(ariaLabel);
         const role = t2.getAttribute("role");
         if (role) el.role = role;
         const testId = t2.getAttribute("data-testid");
@@ -1734,7 +1763,25 @@ var TraceBugModule = (() => {
     const labels = [typeof named.name === "string" ? named.name : "", el.id || ""];
     for (const attr of FIELD_LABEL_ATTRS) labels.push(el.getAttribute(attr) || "");
     if (labels.some((l2) => l2 && isSensitiveField(l2))) return true;
+    if (labelTextSensitive(el, type)) return true;
     return isInMaskedRegion(el);
+  }
+  function labelTextSensitive(el, type) {
+    var _a2;
+    const tag = el.tagName;
+    const textEntry = tag === "INPUT" && !NOT_TEXT_ENTRY.includes(type) || tag === "TEXTAREA" || el.isContentEditable === true;
+    if (!textEntry) return false;
+    const texts = [];
+    const own = el.labels;
+    if (own) for (const l2 of Array.from(own).slice(0, 3)) texts.push((l2.textContent || "").slice(0, 200));
+    const by = el.getAttribute("aria-labelledby");
+    if (by) {
+      for (const id of by.split(/\s+/).slice(0, 3)) {
+        const n2 = id ? (_a2 = el.ownerDocument) == null ? void 0 : _a2.getElementById(id) : null;
+        if (n2) texts.push((n2.textContent || "").slice(0, 200));
+      }
+    }
+    return texts.some((t2) => SENSITIVE_LABEL_TEXT_RE.test(t2));
   }
   function clickContextFields(target) {
     const actionable = target.closest(
@@ -2142,6 +2189,10 @@ var TraceBugModule = (() => {
       OrigXHR.prototype.send = origSend;
     };
   }
+  function markPerfSeen(key) {
+    if (_perfSeen.size >= PERF_SEEN_MAX) _perfSeen.delete(_perfSeen.values().next().value);
+    _perfSeen.add(key);
+  }
   function _emitPerfEntry(emit, e2, opts) {
     if (!e2 || !e2.name) return;
     try {
@@ -2166,10 +2217,10 @@ var TraceBugModule = (() => {
       if (!failed && !slow) return;
       phase = "page-load";
     } else if (WRAPPED_INITIATORS.has(initiator) || status < 400 && durationMs <= PAGE_LOAD_SLOW_MS) {
-      _perfSeen.add(key);
+      markPerfSeen(key);
       return;
     }
-    _perfSeen.add(key);
+    markPerfSeen(key);
     try {
       emit("api_request", {
         // `source` and `startedAt` are what let report-builder tell this row
@@ -2203,15 +2254,17 @@ var TraceBugModule = (() => {
   function resetPerformanceSeen() {
     _perfSeen.clear();
   }
-  function collectPerformanceNetwork(emit) {
+  function collectPerformanceNetwork(emit, isRecording2) {
     if (typeof performance === "undefined" || typeof PerformanceObserver === "undefined") {
       return () => {
       };
     }
-    drainPerformanceNetwork(emit);
+    const off = () => !!isRecording2 && !isRecording2();
+    if (!off()) drainPerformanceNetwork(emit);
     let observer = null;
     try {
       observer = new PerformanceObserver((list) => {
+        if (off()) return;
         for (const e2 of list.getEntries()) {
           _emitPerfEntry(emit, e2);
         }
@@ -2229,12 +2282,81 @@ var TraceBugModule = (() => {
   function capMessage(s2, max = CONSOLE_MSG_MAX) {
     return s2.length > max ? s2.slice(0, max) + "\u2026[truncated]" : s2;
   }
+  function boundedStringify(value, max) {
+    const out = [];
+    let len = 0;
+    const path = [];
+    const put = (s2) => {
+      out.push(s2);
+      len += s2.length;
+      if (len > max) throw STRINGIFY_STOP;
+    };
+    const walk = (v2, key) => {
+      if (v2 !== null && typeof v2 === "object" || typeof v2 === "bigint") {
+        const toJSON = v2.toJSON;
+        if (typeof toJSON === "function") v2 = toJSON.call(v2, key);
+      }
+      if (v2 instanceof Number || v2 instanceof String || v2 instanceof Boolean) v2 = v2.valueOf();
+      switch (typeof v2) {
+        case "string":
+          put(JSON.stringify(v2.length > max ? v2.slice(0, max + 1) : v2));
+          return true;
+        case "number":
+          put(Number.isFinite(v2) ? String(v2) : "null");
+          return true;
+        case "boolean":
+          put(String(v2));
+          return true;
+        case "bigint":
+          throw new TypeError("BigInt value can't be serialized in JSON");
+        case "object":
+          break;
+        default:
+          return false;
+      }
+      if (v2 === null) {
+        put("null");
+        return true;
+      }
+      if (path.includes(v2)) throw new TypeError("Converting circular structure to JSON");
+      path.push(v2);
+      if (Array.isArray(v2)) {
+        put("[");
+        for (let i2 = 0; i2 < v2.length; i2++) {
+          if (i2) put(",");
+          if (!walk(v2[i2], String(i2))) put("null");
+        }
+        put("]");
+      } else {
+        put("{");
+        let first = true;
+        for (const k of Object.keys(v2)) {
+          const mark2 = out.length, markLen = len;
+          put((first ? "" : ",") + JSON.stringify(k) + ":");
+          if (walk(v2[k], k)) first = false;
+          else {
+            out.length = mark2;
+            len = markLen;
+          }
+        }
+        put("}");
+      }
+      path.pop();
+      return true;
+    };
+    try {
+      return walk(value, "") ? out.join("") : void 0;
+    } catch (e2) {
+      if (e2 === STRINGIFY_STOP) return out.join("");
+      throw e2;
+    }
+  }
   function formatConsoleArgs(args) {
     const parts = args.map((a2) => {
-      if (typeof a2 === "string") return a2;
+      if (typeof a2 === "string") return a2.length > CONSOLE_MSG_MAX ? a2.slice(0, CONSOLE_MSG_MAX + 1) : a2;
       if (a2 instanceof Error) return `${a2.name}: ${a2.message}`;
       try {
-        const s2 = JSON.stringify(a2);
+        const s2 = boundedStringify(a2, CONSOLE_MSG_MAX);
         return s2 === void 0 ? String(a2) : s2;
       } catch (e2) {
         return "[unserializable]";
@@ -2322,9 +2444,11 @@ var TraceBugModule = (() => {
   }
   function collectConsoleErrors(emit) {
     let _insideEmit = false;
+    let _count = 0;
     return stickyConsoleHook("error", (args) => {
-      if (_insideEmit) return;
+      if (_insideEmit || _count >= CONSOLE_ERROR_CAP) return;
       _insideEmit = true;
+      _count++;
       try {
         const err = args.find((a2) => a2 instanceof Error);
         emit("console_error", {
@@ -2378,7 +2502,7 @@ var TraceBugModule = (() => {
   function collectConsoleLogs(emit) {
     return wrapConsoleLevel("log", "console_log", emit);
   }
-  var ROOT_ID, PANEL_ID, BTN_ID, NETWORK_FAILURE_LIMIT, RESPONSE_SNIPPET_CHARS, SCRUB_WINDOW_CHARS, _networkFailures, _failureListener, MAX_BODY_BYTES, BINARY_CONTENT_TYPE_RE, INTERNAL_URL_PATTERNS, _rootCache, INPUT_VALUE_MAX, SENSITIVE_FIELD_WORDS, SENSITIVE_FIELD_RE, SENSITIVE_AUTOCOMPLETE_RE, FIELD_LABEL_ATTRS, CLICK_CONTEXT_MAX_FIELDS, CLICK_CONTEXT_SKIP_TYPES, CLICK_CONTEXT_SKIP_AUTOCOMPLETE, EDITABLE_SELECTOR, _perfSeen, GET_ONLY_INITIATORS, PAGE_LOAD_SLOW_MS, WRAPPED_INITIATORS, CONSOLE_MSG_MAX, CONSOLE_LEVEL_CAP, _consoleCapped;
+  var ROOT_ID, PANEL_ID, BTN_ID, NETWORK_FAILURE_LIMIT, RESPONSE_SNIPPET_CHARS, SCRUB_WINDOW_CHARS, _networkFailures, _failureListener, MAX_BODY_BYTES, BINARY_CONTENT_TYPE_RE, INTERNAL_URL_PATTERNS, _rootCache, INPUT_VALUE_MAX, SENSITIVE_FIELD_WORDS, SENSITIVE_FIELD_RE, SENSITIVE_AUTOCOMPLETE_RE, FIELD_LABEL_ATTRS, SENSITIVE_LABEL_TEXT_RE, NOT_TEXT_ENTRY, CLICK_CONTEXT_MAX_FIELDS, CLICK_CONTEXT_SKIP_TYPES, CLICK_CONTEXT_SKIP_AUTOCOMPLETE, EDITABLE_SELECTOR, _perfSeen, PERF_SEEN_MAX, GET_ONLY_INITIATORS, PAGE_LOAD_SLOW_MS, WRAPPED_INITIATORS, CONSOLE_MSG_MAX, STRINGIFY_STOP, CONSOLE_ERROR_CAP, CONSOLE_LEVEL_CAP, _consoleCapped;
   var init_collectors = __esm({
     "src/collectors.ts"() {
       "use strict";
@@ -2444,6 +2568,8 @@ var TraceBugModule = (() => {
       SENSITIVE_FIELD_RE = new RegExp(SENSITIVE_FIELD_WORDS.join("|"), "i");
       SENSITIVE_AUTOCOMPLETE_RE = /\bcc-|password|one-time-code|\bemail\b|\btel\b/i;
       FIELD_LABEL_ATTRS = ["name", "id", "aria-label", "data-placeholder", "placeholder", "data-testid"];
+      SENSITIVE_LABEL_TEXT_RE = /\b(e-?mail|phone|mobile|telephone|password|passcode|pin|otp|one-time|verification code|security code|cvv|cvc|card number|credit card|ssn|social security|iban|secret|token|api key)\b/i;
+      NOT_TEXT_ENTRY = ["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color", "hidden"];
       CLICK_CONTEXT_MAX_FIELDS = 5;
       CLICK_CONTEXT_SKIP_TYPES = /* @__PURE__ */ new Set([
         "hidden",
@@ -2461,6 +2587,7 @@ var TraceBugModule = (() => {
       CLICK_CONTEXT_SKIP_AUTOCOMPLETE = /cc-|password|one-time-code/i;
       EDITABLE_SELECTOR = '[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"]';
       _perfSeen = /* @__PURE__ */ new Set();
+      PERF_SEEN_MAX = 2e3;
       GET_ONLY_INITIATORS = /* @__PURE__ */ new Set([
         "img",
         "image",
@@ -2480,6 +2607,8 @@ var TraceBugModule = (() => {
       PAGE_LOAD_SLOW_MS = 1e3;
       WRAPPED_INITIATORS = /* @__PURE__ */ new Set(["fetch", "xmlhttprequest"]);
       CONSOLE_MSG_MAX = 1e4;
+      STRINGIFY_STOP = {};
+      CONSOLE_ERROR_CAP = 200;
       CONSOLE_LEVEL_CAP = 50;
       _consoleCapped = /* @__PURE__ */ new Set();
     }
@@ -20109,25 +20238,21 @@ var TraceBugModule = (() => {
   });
 
   // src/rrweb-recorder.ts
-  function trimEventBuffer(events, softMax = SOFT_MAX, hardMax = HARD_MAX) {
-    if (events.length <= softMax) return false;
-    let trimmed = false;
-    let lastFull = -1;
-    for (let i2 = events.length - 1; i2 >= 0; i2--) {
-      if (events[i2].type === FULL_SNAPSHOT) {
-        lastFull = i2;
-        break;
-      }
-    }
+  function pushBoundedEvent(events, event, lastFull, softMax = SOFT_MAX, hardMax = HARD_MAX, slack = HARD_SLACK) {
+    if (lastFull >= events.length) lastFull = -1;
+    if (event.type === FULL_SNAPSHOT) lastFull = events.length;
+    events.push(event);
+    if (events.length <= softMax) return lastFull;
     if (lastFull > 0) {
       events.splice(0, lastFull);
-      trimmed = true;
+      lastFull = 0;
     }
-    if (events.length > hardMax) {
-      events.splice(0, events.length - hardMax);
-      trimmed = true;
+    if (events.length > hardMax + slack) {
+      const drop = events.length - hardMax;
+      events.splice(0, drop);
+      lastFull = lastFull >= drop ? lastFull - drop : -1;
     }
-    return trimmed;
+    return lastFull;
   }
   function loadRrweb() {
     if (_recordFn !== void 0) return Promise.resolve(_recordFn);
@@ -20229,6 +20354,7 @@ var TraceBugModule = (() => {
     const record2 = await loadRrweb();
     if (!record2) return false;
     _events = [];
+    _lastFull = -1;
     _hiddenIds = /* @__PURE__ */ new Set();
     _maskedIds = /* @__PURE__ */ new Set();
     try {
@@ -20237,8 +20363,7 @@ var TraceBugModule = (() => {
           const data = event.data;
           if (event.type === 4 && data && typeof data.href === "string") data.href = redactUrl(data.href);
           scrubHiddenInputs(event, _hiddenIds, _maskedIds);
-          _events.push(event);
-          trimEventBuffer(_events);
+          _lastFull = pushBoundedEvent(_events, event, _lastFull);
         },
         // Periodic full snapshots keep the buffer trimmable without losing
         // replayability, and also speed up seeking in long recordings.
@@ -20305,6 +20430,7 @@ var TraceBugModule = (() => {
     _recording = false;
     const events = _events;
     _events = [];
+    _lastFull = -1;
     return events;
   }
   function snapshotDomEvents() {
@@ -20323,7 +20449,7 @@ var TraceBugModule = (() => {
   function clearStashedDomReplay() {
     _stashed = null;
   }
-  var MASKED_MEDIA_SELECTOR, _recordFn, _loadPromise, _events, _stopFn, _recording, FULL_SNAPSHOT, CHECKOUT_EVERY_MS, SOFT_MAX, HARD_MAX, _hiddenIds, _maskedIds, URL_ATTRS, NOT_A_URL_RE, SECRET_META_RE, SRCSET_ATTRS, URL_VALUE_RE, MASKED_KEEP_ATTRS, _stashed;
+  var MASKED_MEDIA_SELECTOR, _recordFn, _loadPromise, _events, _lastFull, _stopFn, _recording, FULL_SNAPSHOT, CHECKOUT_EVERY_MS, SOFT_MAX, HARD_MAX, HARD_SLACK, _hiddenIds, _maskedIds, URL_ATTRS, NOT_A_URL_RE, SECRET_META_RE, SRCSET_ATTRS, URL_VALUE_RE, MASKED_KEEP_ATTRS, _stashed;
   var init_rrweb_recorder = __esm({
     "src/rrweb-recorder.ts"() {
       "use strict";
@@ -20332,12 +20458,14 @@ var TraceBugModule = (() => {
       MASKED_MEDIA_SELECTOR = [".tb-mask", "[data-tb-mask]"].flatMap((m) => ["img", "picture", "video", "canvas", "svg", "iframe", "object", "embed"].flatMap((t2) => [`${m} ${t2}`, `${t2}${m}`])).join(", ");
       _loadPromise = null;
       _events = [];
+      _lastFull = -1;
       _stopFn = null;
       _recording = false;
       FULL_SNAPSHOT = 2;
       CHECKOUT_EVERY_MS = 12e4;
       SOFT_MAX = 3e4;
       HARD_MAX = 6e4;
+      HARD_SLACK = 1e3;
       _hiddenIds = /* @__PURE__ */ new Set();
       _maskedIds = /* @__PURE__ */ new Set();
       URL_ATTRS = ["href", "src", "action", "formaction", "poster", "data", "xlink:href"];
@@ -23529,13 +23657,21 @@ var TraceBugModule = (() => {
       data = { ...d, from: typeof d.from === "string" ? redactUrl(d.from) : d.from, to: typeof d.to === "string" ? redactUrl(d.to) : d.to };
     } else if ((d == null ? void 0 : d.request) && typeof d.request.url === "string") {
       data = { ...d, request: { ...d.request, url: redactUrl(d.request.url) } };
-    } else if ((d == null ? void 0 : d.element) && (typeof d.element.formAction === "string" || typeof d.element.href === "string")) {
+    } else if ((d == null ? void 0 : d.element) && typeof d.element === "object") {
       const el = { ...d.element };
       if (typeof el.formAction === "string") el.formAction = redactUrl(el.formAction);
       if (typeof el.href === "string") el.href = redactUrl(el.href);
+      for (const k of ["text", "ariaLabel", "label"]) if (typeof el[k] === "string") el[k] = sanitizeTokenShapes(el[k]);
       data = { ...d, element: el };
     }
     return page === e2.page && data === e2.data ? e2 : { ...e2, page, data };
+  }
+  function scrubContext(ctx) {
+    const out = {};
+    for (const [k, v2] of Object.entries(ctx || {})) {
+      out[k] = typeof v2 !== "string" ? v2 : isSensitiveField(k) ? "[REDACTED]" : sanitizeLogText(v2);
+    }
+    return out;
   }
   function buildReport(session, extraScreenshots) {
     var _a2, _b, _c, _d, _e, _f;
@@ -23707,7 +23843,7 @@ var TraceBugModule = (() => {
       timeline,
       voiceTranscripts,
       video,
-      context: getCurrentContext(),
+      context: scrubContext(getCurrentContext()),
       // Store the trimmed-events session so the HTML export's timeline/duration
       // match the live ticket (both anchored to the capture, no stale span).
       session: { ...session, events },
@@ -23995,6 +24131,7 @@ var TraceBugModule = (() => {
       init_evidence_summary();
       init_collectors();
       init_cloud_upload();
+      init_log_text();
       init_action_chips();
       init_url_hygiene();
       init_annotation_store();
@@ -24457,7 +24594,7 @@ var TraceBugModule = (() => {
       const ta = document.createElement("textarea");
       ta.value = text;
       ta.dataset.tracebug = "clipboard";
-      ta.setAttribute("style", "position:fixed;left:-9999px;top:0;opacity:0");
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
       document.body.appendChild(ta);
       ta.select();
       const ok = document.execCommand("copy");
@@ -25232,7 +25369,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
 `;
       for (const req of report.networkErrors) {
         const status = req.status === 0 ? "Network Error" : String(req.status);
-        html += `<tr class="error"><td>${req.method}</td><td style="word-break:break-all">${escapeHtml2(req.url.slice(0, 80))}</td><td>${status}</td><td>${req.duration}ms</td></tr>
+        html += `<tr class="error"><td>${escapeHtml2(String(req.method))}</td><td style="word-break:break-all">${escapeHtml2(req.url.slice(0, 80))}</td><td>${status}</td><td>${req.duration}ms</td></tr>
 `;
       }
       html += `</tbody></table>
@@ -27121,7 +27258,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
 
   // src/exporters/html-template.ts
   function buildReplayHtml(payload, extras) {
-    const dataJson = JSON.stringify(payload).replace(/<\/script>/gi, "<\\/script>");
+    const dataJson = JSON.stringify(payload).replace(/</g, "\\u003c");
     const hasRrwebData = Array.isArray(payload.rrwebEvents) && payload.rrwebEvents.length > 0 || typeof payload.rrwebEventsGz === "string" && payload.rrwebEventsGz.length > 0;
     const hasRrweb = hasRrwebData && !!(extras == null ? void 0 : extras.rrwebJs);
     const rrwebCssTag = hasRrweb && (extras == null ? void 0 : extras.rrwebCss) ? `<style>${extras.rrwebCss}</style>` : "";
@@ -27147,6 +27284,7 @@ _Captured with [TraceBug|https://tracebug.dev/?ref=jira] \u2014 free, local-firs
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>TraceBug Replay \u2014 ${escapeHtml3(payload.meta.title)}</title>
 <style>${REPLAY_CSS}</style>
@@ -27767,7 +27905,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   // uploaded) and clipboard markdown that pastes into any tracker.
   if (data.github && data.github.issueUrl) {
     var ghOpen = document.getElementById("gh-open");
-    if (ghOpen) { ghOpen.href = data.github.issueUrl; ghOpen.style.display = ""; }
+    if (ghOpen && String(data.github.issueUrl).indexOf("https://github.com/") === 0) { ghOpen.href = data.github.issueUrl; ghOpen.style.display = ""; }
   }
   if (data.github && data.github.markdown) {
     var ghCopy = document.getElementById("gh-copy");
@@ -27880,7 +28018,8 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   }
 
   // \u2500\u2500 Tabs: populate counts + content \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
-  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  // Quotes too: page text lands inside data-search="\u2026" and title="\u2026".
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
   function setBadge(id, n) {
     var el = document.getElementById(id);
     if (el) el.textContent = n > 0 ? String(n) : "";
@@ -28851,7 +28990,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
         if (blob) setTimeout(function(){ try { URL.revokeObjectURL(url); } catch(_e){} }, 30000);
       } catch (err) {
         // Fallback: open the dataUrl in a new tab; user can Save As.
-        try { window.open(data.video.dataUrl, "_blank"); } catch(_e){}
+        try { window.open(data.video.dataUrl, "_blank", "noopener"); } catch(_e){}
       }
     });
   }
@@ -30488,7 +30627,7 @@ ${issueSignatureSlack()}`;
     v2.dataset.tracebug = "trim-encoder";
     v2.playsInline = true;
     v2.preload = "auto";
-    v2.setAttribute("style", "position:fixed!important;left:0!important;top:0!important;width:2px!important;height:2px!important;opacity:0!important;pointer-events:none!important;z-index:-1!important");
+    setInlineStyle(v2, "position:fixed!important;left:0!important;top:0!important;width:2px!important;height:2px!important;opacity:0!important;pointer-events:none!important;z-index:-1!important");
     document.body.appendChild(v2);
     let raf = 0;
     const cleanup = () => {
@@ -32169,7 +32308,7 @@ ${issueSignatureSlack()}`;
     setInnerHTML(box2, `
     <div class="tb-qb-confirm-card tb-qb-test-card" role="dialog" aria-modal="true" aria-labelledby="tb-qb-st-title">
       <h3 id="tb-qb-st-title">Save as test</h3>
-      <p>Replay runs these steps again after a fix and tells you if the checks pass. Change a value, or remove any step you don't want replayed.</p>
+      <p>Replay (Chrome, Edge) runs these steps again after a fix and tells you if the checks pass; in Firefox, export them as a Playwright test. Change a value, or remove any step you don't want replayed.</p>
       <label class="tb-qb-test-name">Name <input type="text" data-st="name" maxlength="120"></label>
       <label class="tb-qb-test-name">Start page <input type="text" data-st="start" maxlength="2000" spellcheck="false"></label>
       <ol class="tb-qb-test-steps" data-st="steps"></ol>
@@ -34328,6 +34467,25 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       trimBtn.focus();
     });
   }
+  function _openHome(hash) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v2) => {
+        if (done) return;
+        done = true;
+        window.removeEventListener("tracebug-open-home-result", onResult);
+        resolve(v2);
+      };
+      const onResult = (e2) => finish(!!(e2.detail && e2.detail.opened));
+      window.addEventListener("tracebug-open-home-result", onResult);
+      try {
+        window.dispatchEvent(new CustomEvent("tracebug-open-home", { detail: hash }));
+      } catch (e2) {
+        finish(false);
+      }
+      setTimeout(() => finish(false), 800);
+    });
+  }
   async function _saveTicketViaStore(session, mayDropShots) {
     var _a2;
     let res = await saveTicketToStore(session);
@@ -34349,7 +34507,8 @@ ${issueFooterMarkdown(report.session.sessionId)}`;
       return { ok: true, withoutShots: false, inStore: true };
     }
     if (res.code === "transport" || res.code === "unavailable") {
-      return { ok: markSessionSaved(session.sessionId), withoutShots: false };
+      if (markSessionSaved(session.sessionId)) return { ok: true, withoutShots: false };
+      return { ok: false, withoutShots: false, message: "\u26A0 Could not save \u2014 TraceBug didn't answer. Try again in a moment." };
     }
     return { ok: false, withoutShots: false, message: "\u26A0 Could not save \u2014 " + res.error };
   }
@@ -35244,17 +35403,16 @@ ${description}` : ""}`;
           setInnerHTML(saveTicketBtn, label);
           videoNote = vres.ok ? " with its video" : " (its video couldn't be saved: " + (vres.error || "unknown error") + ")";
         }
-        if (savedInStore && data.currentSession) {
-          try {
-            window.dispatchEvent(new CustomEvent("tracebug-open-home", {
-              // A string, not an object: Firefox content scripts can't read a
-              // page object's fields through its Xray wrapper.
-              detail: "#capture/" + encodeURIComponent(data.currentSession.sessionId)
-            }));
-          } catch (e2) {
-          }
+        const homeHash = data.currentSession ? "#capture/" + encodeURIComponent(data.currentSession.sessionId) : "";
+        const homeOpened = savedInStore && data.currentSession ? await _openHome(homeHash) : false;
+        const savedText = withoutShots ? "\u2713 Ticket saved without screenshots (storage full)" : "\u2713 Ticket saved" + videoNote;
+        if (savedInStore && !homeOpened) {
+          showActionToast(savedText, "Open in Home", () => {
+            void _openHome(homeHash);
+          }, root, { autoDismissMs: 1e4 });
+        } else {
+          showToast(savedText + (savedInStore ? " \u2014 opened in Home" : " \u2014 find it under Saved tickets on the toolbar"), root);
         }
-        showToast(withoutShots ? savedInStore ? "\u2713 Ticket saved without screenshots (storage full) \u2014 opened in Home" : "\u2713 Ticket saved without screenshots (storage full) \u2014 find it under Saved tickets on the toolbar" : savedInStore ? "\u2713 Ticket saved" + videoNote + " \u2014 opened in Home" : "\u2713 Ticket saved \u2014 find it under Saved tickets on the toolbar", root);
         let milestoneTries = 0;
         const tryMilestoneAsk = () => {
           if (_isOpen && milestoneTries++ < 8) {
@@ -35444,7 +35602,7 @@ ${report.steps}` : userDesc : void 0,
       const foot = modal.querySelector("[data-tb-test-footer]");
       if (foot) {
         foot.dataset.testId = id;
-        foot.title = "Open the test saved from this capture in TraceBug Home (Replay it there)";
+        foot.title = "Open the test saved from this capture in TraceBug Home";
         setInnerHTML(foot, `${_ic("replay")} Open test in Home`);
       }
       const more = modal.querySelector("[data-tb-test-more]");
@@ -39998,7 +40156,7 @@ Response: ${match.response.slice(0, 160)}` : "";
   // src/audit/run.ts
   function bound(s2, max) {
     if (s2 == null) return void 0;
-    const clean3 = sanitizeTokenShapes(redactUrlsInText(String(s2)));
+    const clean3 = maskEmails(sanitizeTokenShapes(redactUrlsInText(String(s2))));
     return clean3.length > max ? clean3.slice(0, max - 1) + "\u2026" : clean3;
   }
   function boundEvidence(e2) {
@@ -40134,6 +40292,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       "use strict";
       init_url_hygiene();
       init_cloud_upload();
+      init_pii();
       init_fingerprint2();
       init_score();
       init_wcag();
@@ -75492,7 +75651,6 @@ Response: ${match.response.slice(0, 160)}` : "";
     closeAuditPanel: () => closeAuditPanel,
     formatCategoryMetrics: () => formatCategoryMetrics,
     groupFindings: () => groupFindings,
-    isAuditPanelOpen: () => isAuditPanelOpen,
     showAuditPanel: () => showAuditPanel,
     toggleAuditPanel: () => toggleAuditPanel
   });
@@ -75555,9 +75713,6 @@ Response: ${match.response.slice(0, 160)}` : "";
     <div class="tb-au-muted">A free TraceBug account keeps Site Audit going \u2014 just your email and a 6-digit code, no password.
     Bug capture, exports and everything else stay free without one.</div>
     <button type="button" class="tb-au-btn tb-au-btn-solid tb-au-btn-sm" data-tb-au="signin">Sign in free</button></div></div>`;
-  }
-  function isAuditPanelOpen() {
-    return _open2;
   }
   function getDock() {
     let v2 = "";
@@ -77704,9 +77859,10 @@ Response: ${match.response.slice(0, 160)}` : "";
               return;
             }
           }
-          if (getAllSessions().some((s2) => s2.sessionId === c2.id)) deleteSession(c2.id);
+          const localKept = getAllSessions().some((s2) => s2.sessionId === c2.id) && !deleteSession(c2.id);
           closePop();
           _showOfflineTicketList(root);
+          if (localKept) showToast("Couldn't delete this ticket \u2014 storage write failed", root);
         });
         actions.appendChild(openBtn);
         actions.appendChild(exportBtn);
@@ -78408,7 +78564,11 @@ Response: ${match.response.slice(0, 160)}` : "";
   function renderSessionDetail(panel, session) {
     var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
     const content = panel.querySelector("#bt-content");
-    const s2 = session;
+    const s2 = {
+      ...session,
+      events: session.events.map(scrubEventUrls),
+      reproSteps: session.reproSteps ? session.reproSteps.split("\n").map(redactPathTokens).join("\n") : session.reproSteps
+    };
     const problems = [];
     const apiEvents = s2.events.filter((e2) => e2.type === "api_request");
     const errorEvents = s2.events.filter((e2) => ["error", "unhandled_rejection"].includes(e2.type));
@@ -78892,7 +79052,11 @@ ${s2.errorSummary || ""}`;
     }
     content.querySelector("#bt-delete").addEventListener("click", () => {
       if (confirm("Delete this session?")) {
-        deleteSession(session.sessionId);
+        if (!deleteSession(session.sessionId)) {
+          const root = document.getElementById("tracebug-root");
+          if (root) showToast2("Couldn't delete this session \u2014 storage write failed", root);
+          return;
+        }
         renderPanel(panel);
       }
     });
@@ -79725,6 +79889,7 @@ ${"-".repeat(40)}
   }
   function showToast2(message, root) {
     const existing = root.querySelector(".bt-toast");
+    if (existing == null ? void 0 : existing.classList.contains("bt-toast-action")) return;
     if (existing) existing.remove();
     const toast = document.createElement("div");
     toast.className = "bt-toast";
@@ -79780,6 +79945,7 @@ ${"-".repeat(40)}
       init_screenshot();
       init_collectors();
       init_report_builder();
+      init_url_hygiene();
       init_github_issue();
       init_jira_issue();
       init_pdf_generator();
@@ -80105,7 +80271,6 @@ First element: \`${exampleSnippet}\``,
   var live_bug_card_exports = {};
   __export(live_bug_card_exports, {
     hideLiveBugCard: () => hideLiveBugCard,
-    isLiveBugCardVisible: () => isLiveBugCardVisible,
     showLiveBugCard: () => showLiveBugCard
   });
   function showLiveBugCard(root, options) {
@@ -80198,9 +80363,6 @@ First element: \`${exampleSnippet}\``,
     _currentRoot.dispatchEvent(ev);
     _currentRoot.remove();
     _currentRoot = null;
-  }
-  function isLiveBugCardVisible() {
-    return _currentRoot !== null;
   }
   function parseTopFrame(stack) {
     if (!stack) return null;
@@ -80636,7 +80798,7 @@ First element: \`${exampleSnippet}\``,
           <span style="font-size:13px;color:var(--tb-text-primary, #e0e0e0);font-weight:500">${escapeHtml(issue.title)}</span>
         </div>
         <div style="font-size:11px;color:var(--tb-text-muted, #888);line-height:1.5;white-space:pre-wrap">${escapeHtml(desc)}</div>
-        ${issue.helpUrl ? `<a href="${issue.helpUrl}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--tb-accent, #FF5C6C);margin-top:4px;display:inline-block">Learn more \u2192</a>` : ""}
+        ${issue.helpUrl && /^https:\/\//.test(issue.helpUrl) ? `<a href="${escapeHtml(issue.helpUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--tb-accent, #FF5C6C);margin-top:4px;display:inline-block">Learn more \u2192</a>` : ""}
         ${samplesHtml}
       </div>
       <div class="tb-issue-actions">
@@ -81841,6 +82003,11 @@ First element: \`${exampleSnippet}\``,
       this._captureNoticeShown = false;
       /** Memo for the HUD tally, invalidated by the session's event count. */
       this._countsCache = null;
+      // Per-session repro throttle. An app that throws every frame used to pay a
+      // storage snapshot plus a repro pass over every event per error; now errors
+      // that arrive while a repro is pending, or within 1 s of the last one, only
+      // update the message it will use (the newest error still wins).
+      this._errorRepro = /* @__PURE__ */ new Map();
     }
     /**
      * Initialize TraceBug. Call once on app startup.
@@ -82013,7 +82180,7 @@ First element: \`${exampleSnippet}\``,
       this.cleanups.push(onNetworkFailure((f2) => {
         if (this.sessionId) attachResponseSnippet(this.sessionId, f2);
       }));
-      this.cleanups.push(collectPerformanceNetwork(emit));
+      this.cleanups.push(collectPerformanceNetwork(emit, () => this.recording && !!this.sessionId));
       this.cleanups.push(collectErrors(emit));
     }
     /** Mount the in-browser dashboard toolbar and wire its session handlers. */
@@ -82163,11 +82330,10 @@ First element: \`${exampleSnippet}\``,
         const storedUser = localStorage.getItem("tracebug_user");
         if (storedUser) {
           const user = JSON.parse(storedUser);
-          const sessions = getAllSessions();
-          const session = sessions.find((s2) => s2.sessionId === id);
+          const session = getCachedSessions().find((s2) => s2.sessionId === id);
           if (session) {
             session.user = user;
-            localStorage.setItem("tracebug_sessions", JSON.stringify(sessions));
+            scheduleFlush();
           }
         }
       } catch (e2) {
@@ -82346,7 +82512,8 @@ First element: \`${exampleSnippet}\``,
     /**
      * Open the ticket for a capture still kept on this page (a recorded test's
      * capture, from Home's "Save as ticket"). Resolves false when this page no
-     * longer has that capture or the ticket is already open.
+     * longer has that capture. A ticket already open here counts as opened: the
+     * caller brings the tab forward, rather than saying the tab is gone (A-20).
      */
     async openTicketForCapture(sessionId) {
       const root = document.getElementById("tracebug-root");
@@ -82354,7 +82521,7 @@ First element: \`${exampleSnippet}\``,
       const { getCachedSessions: getCachedSessions2 } = await Promise.resolve().then(() => (init_storage(), storage_exports));
       if (!getCachedSessions2().some((s2) => s2.sessionId === sessionId)) return false;
       const m = await Promise.resolve().then(() => (init_quick_bug(), quick_bug_exports));
-      if (m.isQuickBugOpen()) return false;
+      if (m.isQuickBugOpen()) return true;
       await m.showQuickBugCapture(root, { sessionId });
       return true;
     }
@@ -82924,6 +83091,7 @@ First element: \`${exampleSnippet}\``,
      */
     async signIn() {
       var _a2;
+      if (isExtensionContext2()) throw new Error("cloud_unavailable_in_extension");
       const ep = resolveCloudEndpoint((_a2 = this.config) == null ? void 0 : _a2.cloudEndpoint);
       return getBridge(ep).signIn();
     }
@@ -82955,6 +83123,7 @@ First element: \`${exampleSnippet}\``,
      */
     async shareReport(options) {
       var _a2;
+      if (isExtensionContext2()) throw new Error("cloud_unavailable_in_extension");
       const ep = resolveCloudEndpoint((options == null ? void 0 : options.cloudEndpoint) || ((_a2 = this.config) == null ? void 0 : _a2.cloudEndpoint));
       const bridge = getBridge(ep);
       const auth = await bridge.checkAuth();
@@ -83089,15 +83258,10 @@ First element: \`${exampleSnippet}\``,
     /** Flag the current session as a bug */
     markAsBug() {
       if (!this.sessionId) return;
-      const sessions = getAllSessions();
-      const session = sessions.find((s2) => s2.sessionId === this.sessionId);
+      const session = getCachedSessions().find((s2) => s2.sessionId === this.sessionId);
       if (session) {
         session.isBug = true;
-        try {
-          const key = "tracebug_sessions";
-          localStorage.setItem(key, JSON.stringify(sessions));
-        } catch (e2) {
-        }
+        scheduleFlush();
       }
     }
     /**
@@ -83204,11 +83368,10 @@ First element: \`${exampleSnippet}\``,
       }
       if (this.sessionId) {
         try {
-          const sessions = getAllSessions();
-          const session = sessions.find((s2) => s2.sessionId === this.sessionId);
+          const session = getCachedSessions().find((s2) => s2.sessionId === this.sessionId);
           if (session) {
             session.user = user;
-            localStorage.setItem("tracebug_sessions", JSON.stringify(sessions));
+            scheduleFlush();
           }
         } catch (e2) {
         }
@@ -83441,28 +83604,44 @@ First element: \`${exampleSnippet}\``,
       }
     }
     processError(sessionId, errorMessage, errorStack) {
+      var _a2;
       if (!errorMessage) return;
-      this._snapshotStorage(sessionId);
-      setTimeout(() => {
-        const sessions = getAllSessions();
-        const session = sessions.find((s2) => s2.sessionId === sessionId);
+      if (!((_a2 = getCachedSessions().find((s2) => s2.sessionId === sessionId)) == null ? void 0 : _a2.storageSnapshot)) {
+        this._snapshotStorage(sessionId);
+      }
+      let st = this._errorRepro.get(sessionId);
+      if (!st) {
+        if (this._errorRepro.size > 20) {
+          for (const [k, v2] of this._errorRepro) if (!v2.timer) this._errorRepro.delete(k);
+        }
+        st = { timer: null, msg: "", lastAt: 0 };
+        this._errorRepro.set(sessionId, st);
+      }
+      st.msg = errorMessage;
+      st.stack = errorStack;
+      if (st.timer) return;
+      const state = st;
+      state.timer = setTimeout(() => {
+        state.timer = null;
+        state.lastAt = Date.now();
+        const session = getCachedSessions().find((s2) => s2.sessionId === sessionId);
         if (!session) return;
         const result = generateReproSteps(
           session.events,
-          errorMessage,
-          errorStack
+          state.msg,
+          state.stack
         );
         updateSessionError(
           sessionId,
-          errorMessage,
-          errorStack,
+          state.msg,
+          state.stack,
           result.reproSteps,
           result.errorSummary
         );
         console.info(
           "[TraceBug] Bug report generated. Click the bug button to view reproduction steps."
         );
-      }, 100);
+      }, Math.max(100, state.lastAt + 1e3 - Date.now()));
     }
     /**
      * Tear down the SDK — removes all listeners and the dashboard.

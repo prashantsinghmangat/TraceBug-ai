@@ -183,7 +183,7 @@ function buildPdfHtml(report: BugReport): string {
       <tbody>\n`;
     for (const req of report.networkErrors) {
       const status = req.status === 0 ? "Network Error" : String(req.status);
-      html += `<tr class="error"><td>${req.method}</td><td style="word-break:break-all">${escapeHtml(req.url.slice(0, 80))}</td><td>${status}</td><td>${req.duration}ms</td></tr>\n`;
+      html += `<tr class="error"><td>${escapeHtml(String(req.method))}</td><td style="word-break:break-all">${escapeHtml(req.url.slice(0, 80))}</td><td>${status}</td><td>${req.duration}ms</td></tr>\n`;
     }
     html += `</tbody></table>\n`;
 

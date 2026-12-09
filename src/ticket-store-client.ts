@@ -171,10 +171,6 @@ export async function saveTicketVideo(
   return last.ok && last.done ? { ok: true, meta: last.meta } : { ok: false, code: "unverified", error: "The video could not be saved." };
 }
 
-export async function storedTicketUsage(): Promise<StoreResult<{ count: number; bytes: number }>> {
-  return call<{ count: number; bytes: number }>("tb:tickets:usage");
-}
-
 /** The last list seen, or null before the first one. Synchronous, for badges. */
 export function cachedStoredTickets(): TicketMeta[] | null {
   return _cache;

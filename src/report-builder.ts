@@ -12,6 +12,7 @@ import {
   NetworkErrorEntry,
   ClickedElementSummary,
   RootCauseHint,
+  ContextData,
 } from "./types";
 import { captureEnvironment } from "./environment";
 import { captureStorageSnapshot } from "./storage-capture";
@@ -26,8 +27,9 @@ import { generateReproSteps } from "./repro-generator";
 import { dedupeNetworkRows } from "./network-dedupe";
 import { isFailedRequest } from "./request-status";
 import { summarizeEvidence } from "./evidence-summary";
-import { getNetworkFailures } from "./collectors";
+import { getNetworkFailures, isSensitiveField } from "./collectors";
 import { sanitizeLogText } from "./sanitize/cloud-upload";
+import { sanitizeTokenShapes } from "./sanitize/log-text";
 import { buildActionChips } from "./action-chips";
 import { isNoiseRequest, isBrowserFavicon, shortDisplayPath, redactPathTokens, redactUrl } from "./url-hygiene";
 import { getElementAnnotations } from "./annotation-store";
@@ -142,7 +144,7 @@ export function extractConsoleMessage(data: TraceBugEvent["data"] | undefined, f
   return str(err) || str(d.message) || fallback;
 }
 
-function scrubEventUrls(e: TraceBugEvent): TraceBugEvent {
+export function scrubEventUrls(e: TraceBugEvent): TraceBugEvent {
   const page = typeof e.page === "string" ? redactPathTokens(e.page) : e.page;
   const d = e.data as Record<string, any> | undefined;
   let data = e.data;
@@ -150,14 +152,26 @@ function scrubEventUrls(e: TraceBugEvent): TraceBugEvent {
     data = { ...d, from: typeof d.from === "string" ? redactUrl(d.from) : d.from, to: typeof d.to === "string" ? redactUrl(d.to) : d.to };
   } else if (d?.request && typeof d.request.url === "string") {
     data = { ...d, request: { ...d.request, url: redactUrl(d.request.url) } };
-  } else if (d?.element && (typeof d.element.formAction === "string" || typeof d.element.href === "string")) {
+  } else if (d?.element && typeof d.element === "object") {
     // A clicked/typed element's form action (defaults to the page URL) and link.
     const el = { ...d.element };
     if (typeof el.formAction === "string") el.formAction = redactUrl(el.formAction);
     if (typeof el.href === "string") el.href = redactUrl(el.href);
+    // Sessions captured before A-29 kept token shapes in what was clicked.
+    for (const k of ["text", "ariaLabel", "label"]) if (typeof el[k] === "string") el[k] = sanitizeTokenShapes(el[k]);
     data = { ...d, element: el };
   }
   return page === e.page && data === e.data ? e : { ...e, page, data };
+}
+
+/** TraceBug.context() values can be set by the host page: a value under a
+ *  sensitive key is masked, the rest scrubbed like log text, in every exit (A-30). */
+function scrubContext(ctx: ContextData): ContextData {
+  const out: ContextData = {};
+  for (const [k, v] of Object.entries(ctx || {})) {
+    out[k] = typeof v !== "string" ? v : isSensitiveField(k) ? "[REDACTED]" : sanitizeLogText(v);
+  }
+  return out;
 }
 
 export function buildReport(
@@ -407,7 +421,7 @@ export function buildReport(
     timeline,
     voiceTranscripts,
     video,
-    context: getCurrentContext(),
+    context: scrubContext(getCurrentContext()),
     // Store the trimmed-events session so the HTML export's timeline/duration
     // match the live ticket (both anchored to the capture, no stale span).
     session: { ...session, events },

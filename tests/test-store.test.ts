@@ -92,6 +92,13 @@ describe("test store", () => {
     expect((await store.saveTest(A, test("e", { steps: many }))).code).toBe("too_large");
   });
 
+  it("refuses a step aimed at an embedded frame (audit A-13)", async () => {
+    for (const tag of ["iframe", "IFRAME", "frame", "object", "embed"]) {
+      const r = await store.saveTest(A, test("f_" + tag, { steps: [{ kind: "click", label: "c", target: { tag, name: "victim" } }] }));
+      expect(r.code).toBe("bad_step");
+    }
+  });
+
   it("keeps createdAt and the last run when a test is edited", async () => {
     const first = (await store.saveTest(A, test())).test;
     await store.addRun("tst_1", { result: "failed", failedStep: 2, startedAt: 5 }, A);

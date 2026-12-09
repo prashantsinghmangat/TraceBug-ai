@@ -202,7 +202,7 @@ Screen recording lives in an **offscreen document** so it survives host-page rel
 
 **Why route the dataUrl through storage instead of IPC?** `chrome.runtime.sendMessage` silently truncates responses larger than ~10 MB. A 30-second recording's base64 dataUrl is several MB. Routing it through `chrome.storage.local` (which has no message-size limit with `unlimitedStorage`) bypasses IPC entirely; `CustomEvent` between the content-script and the page is in-process and has no size limit.
 
-**Auto-stop path:** When the user clicks Chrome's native "Stop sharing", the video track's `ended` event fires. `offscreen.js` finalizes the recording, persists it the same way, and broadcasts `tb:rec:auto-stopped`. Background fans the broadcast out to all tabs; the recording tab's content-script forwards it to the SDK, which opens the ticket modal.
+**Auto-stop path:** When the user clicks Chrome's native "Stop sharing", the video track's `ended` event fires. `offscreen.js` finalizes the recording, persists it the same way, and broadcasts `tb:rec:auto-stopped`. Background sends it to the recording tab only (with no known tab, it broadcasts without the recording, and the recording page pulls it through the owner-checked `tb:rec:last-recording`); that tab's content-script forwards it to the SDK, which opens the ticket modal.
 
 **Defensive guards:**
 

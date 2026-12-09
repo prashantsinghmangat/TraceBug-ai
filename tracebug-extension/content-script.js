@@ -342,11 +342,13 @@ window.addEventListener("tracebug-open-mic-settings", () => safeRun(() => {
 // The Saved Tickets popover's "See all in Home". Pages can't open extension
 // pages, so the worker opens it.
 window.addEventListener("tracebug-open-home", (e) => safeRun(() => {
-  if (!userActedRecently()) return; // EXT-7
+  // The page hears whether Home opened, so a toast never claims it did (A-17).
+  if (!userActedRecently()) { dispatchToPage("tracebug-open-home-result", { opened: false }); return; } // EXT-7
   // Optional: the saved ticket to open ("#capture/<id>"), a string from the
   // page. The worker checks its shape; anything else opens Home's list.
   const hash = e && typeof e.detail === "string" ? e.detail.slice(0, 500) : "";
   safeSendMessage({ type: "TB_OPEN_HOME", hash }, function () {});
+  dispatchToPage("tracebug-open-home-result", { opened: true });
 }));
 
 // ── Listen for SDK requesting a screenshot (toolbar camera button) ──────────
@@ -1343,8 +1345,8 @@ if (isExtAlive()) {
 
 // ── Auto-stop fan-out ──────────────────────────────────────────────────────
 // When the user clicks the browser's native "Stop sharing" button, the
-// offscreen document broadcasts `tb:rec:auto-stopped` via background to every
-// tab. We forward to the page so the SDK can dismiss the HUD + open the
+// offscreen document broadcasts `tb:rec:auto-stopped`; background passes it to
+// the recording tab only (EXT-1). We forward to the page so the SDK can dismiss the HUD + open the
 // ticket modal with the finalized recording.
 if (isExtAlive()) {
   try {

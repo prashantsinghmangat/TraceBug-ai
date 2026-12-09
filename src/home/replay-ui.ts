@@ -158,7 +158,20 @@ export function replayControls(test: SavedTest, isDirty: () => boolean, isCurren
     });
   }
 
+  // A worker that restarts mid-run never sends "done": ask now and then, and
+  // redraw once no run of this test is left (A-22).
+  let watch: ReturnType<typeof setInterval> | null = null;
+  const stopWatch = () => { if (watch) { clearInterval(watch); watch = null; } };
+  const watchRun = () => {
+    if (watch) return;
+    watch = setInterval(async () => {
+      if (!isCurrent() || !panel.isConnected) { stopWatch(); return; }
+      const s = await send<{ running: ReplayProgress | null }>("tb:replay:status", {});
+      if (s.ok && (!s.running || s.running.testId !== test.id)) { stopWatch(); onFinished(); }
+    }, 5000);
+  };
   const showRunning = (p: ReplayProgress) => {
+    watchRun();
     panel.textContent = "";
     const stop = h("button", { type: "button", class: "secondary small", "data-action": "replay-stop", text: "Stop" });
     stop.addEventListener("click", () => { void send("tb:replay:stop", { id: test.id }); stop.disabled = true; stop.textContent = "Stopping…"; });
@@ -172,7 +185,7 @@ export function replayControls(test: SavedTest, isDirty: () => boolean, isCurren
   onProgress = (p, done) => {
     if (!isCurrent()) return;
     if (p && p.testId === test.id) showRunning(p);
-    if (done && done.testId === test.id) onFinished();
+    if (done && done.testId === test.id) { stopWatch(); onFinished(); }
   };
 
   const start = async (values: Record<number, string>) => {

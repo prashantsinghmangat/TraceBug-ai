@@ -13,7 +13,7 @@ import { playwrightFromTest, savedTestFilename, pickPrimaryFailure } from "../ex
 import { send, h, announce, section, sectionHead, twoClick, safeHttpUrl, iconButton } from "./dom";
 import { icon } from "./icons";
 import { formatWhen, hostOf, testHash, captureHash } from "./model";
-import { replayControls, runsSection, forgetAskedValues } from "./replay-ui";
+import { replayControls, runsSection, forgetAskedValues, canReplay } from "./replay-ui";
 
 declare const chrome: {
   permissions?: { request(p: { origins: string[] }): Promise<boolean> };
@@ -169,7 +169,7 @@ function loading(content: HTMLElement, head: HTMLElement): void {
 
 // ── The list ────────────────────────────────────────────────────────────────
 export async function renderTests(content: HTMLElement, isCurrent: () => boolean): Promise<void> {
-  const head = sectionHead("Tests", "Recordings you saved as tests. Replay one after a fix to see that it still works. Tests stay in this browser.");
+  const head = sectionHead("Tests", canReplay() ? "Recordings you saved as tests. Replay one after a fix to see that it still works. Tests stay in this browser." : "Recordings you saved as tests. Export one as a Playwright test to run it after a fix. Tests stay in this browser.");
   const rec = recordPanel();
   head.appendChild(h("div", { class: "actions test-actions" }, rec.button));
   head.appendChild(rec.panel);
@@ -343,9 +343,9 @@ export async function renderTest(content: HTMLElement, id: string, isCurrent: ()
 
   content.appendChild(section("Name", nameInput));
   content.appendChild(section("Start page", startInput,
-    h("p", { class: "muted", text: `Replay opens this page first. It must be on ${saved.origin}.` })));
+    h("p", { class: "muted", text: `${canReplay() ? "Replay" : "The test"} opens this page first. It must be on ${saved.origin}.` })));
   content.appendChild(section("Steps",
-    h("p", { class: "muted", text: "Replay runs these in order, in its own tab on the start page. Values marked “asked at each run” (passwords and other hidden fields always are) are never stored: Replay asks for them." }),
+    h("p", { class: "muted", text: canReplay() ? "Replay runs these in order, in its own tab on the start page. Values marked “asked at each run” (passwords and other hidden fields always are) are never stored: Replay asks for them." : "The steps run in this order. Values marked “asked at each run” (passwords and other hidden fields always are) are never stored: the exported test marks where to fill one in." }),
     ol, addStepPanel(saved.origin, () => draft.steps, (st, after) => {
       draft = { ...draft, steps: insertStep(draft.steps, st, after) };
       renderSteps();

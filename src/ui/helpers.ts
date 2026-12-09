@@ -173,11 +173,6 @@ export function smallBtnStyle(color: string): string {
   return `background:${color}22;color:${color};border:1px solid ${color}44;border-radius:var(--tb-radius-sm, 4px);padding:4px 10px;cursor:pointer;font-size:11px;font-family:var(--tb-font-family, inherit);`;
 }
 
-export function tabBtnStyle(active: boolean): string {
-  return active
-    ? `background:transparent;border:none;border-bottom:2px solid var(--tb-accent, #FF5C6C);color:var(--tb-text-primary, #fff);padding:8px 14px;font-size:12px;font-weight:600;cursor:pointer;font-family:var(--tb-font-family, system-ui,sans-serif);white-space:nowrap;`
-    : `background:transparent;border:none;border-bottom:2px solid transparent;color:var(--tb-text-muted, #666);padding:8px 14px;font-size:12px;font-weight:500;cursor:pointer;font-family:var(--tb-font-family, system-ui,sans-serif);white-space:nowrap;`;
-}
 
 // ── Trusted Types ─────────────────────────────────────────────────────────
 // A host page can enforce `require-trusted-types-for 'script'` CSP (several

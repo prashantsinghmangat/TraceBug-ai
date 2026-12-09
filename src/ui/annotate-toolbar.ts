@@ -144,10 +144,6 @@ export function isAnnotateToolbarOpen(): boolean {
   return _s !== null;
 }
 
-export function getAnnotateTool(): AnnotTool | null {
-  return _s ? _s.tool : null;
-}
-
 /** Open the toolbar. `below` is an element (the recording HUD) the toolbar
  *  should sit under instead of covering it. */
 export function openAnnotateToolbar(

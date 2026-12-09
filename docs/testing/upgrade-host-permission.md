@@ -63,7 +63,7 @@ reasoning, not this test.
 5. **Upgrade in place, same folder.**
    ```sh
    rm -rf D:/tmp/tb-upgrade-ext/*
-   cp -r D:/Project/TraceBug-ai/tracebug-extension/dist/chrome/. D:/tmp/tb-upgrade-ext/
+   cp -r <repo>/tracebug-extension/dist/chrome/. D:/tmp/tb-upgrade-ext/
    ```
    Then press **Reload** on the TraceBug card. **The ID on the card must be unchanged** — if it changed, this
    is a fresh install wearing a costume and proves nothing. (Copying a `key` field from the 1.10.1 manifest

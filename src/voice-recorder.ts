@@ -1,6 +1,8 @@
 // ── Voice recorder ────────────────────────────────────────────────────────
 // Uses Web Speech API (SpeechRecognition) for free, browser-native speech-to-text.
-// No external services, no API keys, no audio stored — only text transcripts.
+// No API keys, no audio stored by TraceBug — only text transcripts. Chrome's
+// speech recognition sends the audio to Google to transcribe it
+// (docs/bug-reporting.md says so).
 // Works in Chrome, Edge, Brave, Opera (Chromium-based browsers).
 // Transcripts go through the same token-shape + custom-redaction scrub as
 // console and network text: a spoken API key is still an API key.

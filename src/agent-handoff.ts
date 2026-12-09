@@ -95,7 +95,8 @@ export async function copyText(text: string): Promise<boolean> {
     const ta = document.createElement("textarea");
     ta.value = text;
     ta.dataset.tracebug = "clipboard";
-    ta.setAttribute("style", "position:fixed;left:-9999px;top:0;opacity:0");
+    // CSSOM, not a style attribute: a strict style-src blocks the attribute (A-32).
+    ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
     document.body.appendChild(ta);
     ta.select();
     const ok = document.execCommand("copy");

@@ -382,6 +382,30 @@ describe("ticket store: recordings saved with tickets (owner, 2026-12-01)", () =
     await store.remove("v1", null);
     expect((await store.getVideo("v1", 0, null)).ok).toBe(false);
   });
+
+  it("an upload that stops half way keeps the saved video (audit A-15)", async () => {
+    await put(A, { i: 0, total: 2, data: piece("abc") });
+    await put(A, { i: 1, total: 2, data: piece("def") });
+    // Save again: piece 0 of 3 arrives, then the tab closes.
+    expect(await put(A, { i: 0, total: 3, data: piece("xyz") })).toMatchObject({ ok: true, done: false });
+    expect((await store.list(null)).tickets[0].video).toMatchObject({ pieces: 2 });
+    expect((await store.getVideo("v1", 0, null)).data).toBe(piece("abc"));
+    expect((await store.getVideo("v1", 1, null)).data).toBe(piece("def"));
+    // A later full upload replaces it, fewer pieces than before included.
+    expect(await put(A, { i: 0, total: 1, data: piece("one") })).toMatchObject({ ok: true, done: true });
+    expect((await store.getVideo("v1", 0, null)).data).toBe(piece("one"));
+    expect((await store.getVideo("v1", 1, null)).ok).toBe(false);
+  });
+
+  it("drops pieces that belong to no video when the ticket is saved (audit A-23)", async () => {
+    const backend = M.memoryBackend();
+    const s = M.createTicketStore(backend, () => 1000);
+    await s.save(A, ticket("v2"));
+    await backend.putVideoPiece({ k: "v2#0", id: "v2", i: 0, data: piece("orphan") });
+    expect(await backend.countVideo("v2")).toBe(1);
+    await s.save(A, ticket("v2", { updatedAt: 9 }));
+    expect(await backend.countVideo("v2")).toBe(0);
+  });
 });
 
 describe("card picture (owner, 2026-12-01)", () => {

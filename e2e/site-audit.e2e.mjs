@@ -25,8 +25,8 @@ import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
+import { ROOT } from "./paths.mjs";
 
-const ROOT = "D:/Project/TraceBug-ai";
 const SDK = join(ROOT, "website/public/tracebug-sdk.js");
 if (!existsSync(SDK)) { console.error("Missing website/public/tracebug-sdk.js — run `npm run build` first."); process.exit(1); }
 const PORT = 4219;

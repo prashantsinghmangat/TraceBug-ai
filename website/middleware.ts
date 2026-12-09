@@ -24,14 +24,14 @@ const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 function allowedSameSiteOrigins(): string[] {
   // We accept the custom domain, the netlify default (kept — it 301s to the
   // custom domain, but old clients may still send it as Origin), the
-  // NEXT_PUBLIC_SITE_URL env, and localhost for dev.
+  // NEXT_PUBLIC_SITE_URL env, and localhost in dev only (not production).
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "";
   const out = new Set<string>([
     "https://tracebug.dev",
     "https://www.tracebug.dev",
     "https://tracebug.netlify.app",
-    "http://localhost:3001",
   ]);
+  if (process.env.NODE_ENV !== "production") out.add("http://localhost:3001");
   if (siteUrl) {
     try { out.add(new URL(siteUrl).origin); } catch {}
   }

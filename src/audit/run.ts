@@ -14,6 +14,7 @@ import type { AuditCategory, AuditEvidence, AuditRun, Issue, IssueSeverity } fro
 import type { AuditReviewItem, AuditScan } from "./types";
 import { redactUrl, redactUrlsInText } from "../url-hygiene";
 import { sanitizeTokenShapes } from "../sanitize/cloud-upload";
+import { maskEmails } from "../sanitize/pii";
 import { auditFallbackFingerprint, auditFingerprint } from "./fingerprint";
 import { scoreAudit } from "./score";
 import { cleanWcag } from "./wcag";
@@ -31,7 +32,8 @@ const SEVERITY_RANK: Record<IssueSeverity, number> = { critical: 0, serious: 1, 
 /** Redact, then cut to `max` characters, marking the cut with "…". */
 function bound(s: string | undefined, max: number): string | undefined {
   if (s == null) return undefined;
-  const clean = sanitizeTokenShapes(redactUrlsInText(String(s)));
+  // Emails too: a server-rendered value="…" in a snippet is somebody's address (A-47).
+  const clean = maskEmails(sanitizeTokenShapes(redactUrlsInText(String(s))));
   return clean.length > max ? clean.slice(0, max - 1) + "…" : clean;
 }
 

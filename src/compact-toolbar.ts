@@ -1219,10 +1219,12 @@ function _showOfflineTicketList(root: HTMLElement, opts?: { storeLoaded?: boolea
         }
         // Also drop any copy on this page (a working copy, or a ticket saved
         // here before 2.0) so it can't reappear in the list.
-        if (getAllSessions().some((s) => s.sessionId === c.id)) deleteSession(c.id);
+        const localKept = getAllSessions().some((s) => s.sessionId === c.id) && !deleteSession(c.id);
         // Re-render in place so the user sees the list update, not a close.
         closePop();
         _showOfflineTicketList(root);
+        // A refused local write keeps that copy in the list — say why.
+        if (localKept) toast("Couldn't delete this ticket — storage write failed", root);
       });
       actions.appendChild(openBtn);
       actions.appendChild(exportBtn);

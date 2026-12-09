@@ -9,7 +9,7 @@
 // requests and mixed content seen in the current capture).
 
 import type { AuditCategory, AuditRun, Issue } from "../types";
-import { auditPageKey, clearSavedAuditRuns, loadAuditRun, saveAuditRun } from "./last-run";
+import { auditPageKey, loadAuditRun, saveAuditRun } from "./last-run";
 import { getAllSessions } from "../storage";
 import { detectConsoleErrors, detectFailedRequests } from "../scanner/detectors/session-data";
 import { detectMixedContent } from "../scanner/detectors/mixed-content";
@@ -25,8 +25,6 @@ import { detectPerfFindings } from "./detectors/performance";
 import { detectKeyboardFindings } from "./detectors/keyboard";
 import { detectFrustration } from "../scanner/detectors/frustration";
 import { AUDIT_SCANS, type AuditReviewItem, type AuditScan } from "./types";
-
-export const ALL_AUDIT_CATEGORIES: AuditCategory[] = ["accessibility", "ui", "mobile", "performance", "seo", "runtime"];
 
 export const CATEGORY_LIMITATIONS: Partial<Record<AuditCategory, string>> = {
   ui: "Checked at the current window size only. No design judgement.",
@@ -246,11 +244,6 @@ export async function runAudit(options: RunAuditOptions = {}): Promise<AuditRun>
   } finally {
     _inFlight = null;
   }
-}
-
-export function clearAuditRun(): void {
-  _lastRun = null;
-  clearSavedAuditRuns();
 }
 
 /** Extension: a one-line summary of the run for Home's Site Audits log

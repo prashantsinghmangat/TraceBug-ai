@@ -18,7 +18,7 @@
 // recording in the extension's player frame; the trim bar then drives that
 // frame (TrimMedia) and the cut runs inside it (player.js, same method).
 
-import { setInnerHTML } from "./helpers";
+import { setInnerHTML, setInlineStyle } from "./helpers";
 import type { VideoComment } from "../video-recorder";
 
 /** Shortest clip we let the user keep. */
@@ -82,7 +82,8 @@ export async function cutVideo(blob: Blob, mimeType: string, startS: number, end
   v.playsInline = true;
   v.preload = "auto";
   // In the page but invisible: some engines throttle detached media.
-  v.setAttribute("style", "position:fixed!important;left:0!important;top:0!important;width:2px!important;height:2px!important;opacity:0!important;pointer-events:none!important;z-index:-1!important");
+  // CSSOM, not a style attribute: a strict style-src blocks the attribute (A-32).
+  setInlineStyle(v, "position:fixed!important;left:0!important;top:0!important;width:2px!important;height:2px!important;opacity:0!important;pointer-events:none!important;z-index:-1!important");
   document.body.appendChild(v);
   let raf = 0;
   const cleanup = () => {

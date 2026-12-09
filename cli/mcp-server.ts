@@ -32,7 +32,7 @@ import { endReasonText, isEndReason } from "../src/recording-end";
 // Second pass over page-logged text for reports exported before the capture
 // scrub existed (audit PRIV-4): the agent never sees a raw logged secret.
 import { sanitizeLogText } from "../src/sanitize/log-text";
-import { redactUrl } from "../src/url-hygiene";
+import { redactUrl, redactPathTokens } from "../src/url-hygiene";
 import { confineSearchDir, isInsideRoots, realPath, sourceRoots } from "./path-scope";
 import type { AuditRun } from "./audit-tools";
 import { auditListing, toolCompareAudits, toolGetAudit, toolGetFinding, UNTRUSTED_NOTE } from "./audit-tools";
@@ -139,21 +139,22 @@ export function safeTestRun(t: TestRunBlock): TestRunBlock {
   const stepNo = (v: unknown): number | null => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : null);
   return {
     testId: typeof t.testId === "string" && /^[\w.-]{1,128}$/.test(t.testId) ? t.testId : "",
-    name: text(t.name),
+    // Exports made before A-27 kept tokens in paths: the name, URL and labels.
+    name: text(redactPathTokens(typeof t.name === "string" ? t.name : "")),
     site: text(t.site),
-    startUrl: text(t.startUrl),
+    startUrl: text(redactUrl(typeof t.startUrl === "string" ? t.startUrl : "")),
     result: RUN_RESULTS.has(t.result) ? t.result : "error",
     ranAt: isoTime(t.ranAt) ?? "",
     durationMs: count(t.durationMs),
     failedStepNumber: stepNo(t.failedStepNumber),
-    failedStepLabel: textOrNull(t.failedStepLabel),
+    failedStepLabel: typeof t.failedStepLabel === "string" ? textOrNull(redactPathTokens(t.failedStepLabel)) : null,
     message: textOrNull(t.message),
     expected: textOrNull(t.expected),
     actual: textOrNull(t.actual),
     recordedBug: textOrNull(t.recordedBug),
     steps: t.steps.slice(0, MAX_PAGE).map((s, i) => ({
       n: stepNo(s && s.n) ?? i + 1,
-      label: text(s && s.label),
+      label: text(s && typeof s.label === "string" ? redactPathTokens(s.label) : ""),
       kind: s && STEP_KINDS.has(s.kind) ? s.kind : "other",
       status: s && STEP_STATUSES.has(s.status) ? s.status : "not run",
     })),
@@ -239,14 +240,16 @@ export function parseReportFile(filePath: string): ReportPayload | null {
   if (!checked) return null;
   const raw = readFileStable(filePath, checked);
   if (raw === null) return null;
+  // Case as safeLocalStat checks it: "REPORT.HTML" is an export too (A-26).
+  const lowerPath = filePath.toLowerCase();
   try {
-    if (filePath.endsWith(".html")) {
+    if (lowerPath.endsWith(".html")) {
       const m = TB_DATA_RE.exec(raw);
       if (!m) return null;
       const payload = JSON.parse(m[1].replace(/<\\\/script>/gi, "</script>"));
       return isReportPayload(payload) ? normalisePayload(payload) : null;
     }
-    if (filePath.endsWith(".json")) {
+    if (lowerPath.endsWith(".json")) {
       const payload = JSON.parse(raw);
       return isReportPayload(payload) ? normalisePayload(payload) : null;
     }
@@ -380,6 +383,11 @@ function displayReportName(baseDir: string, file: string): string {
 // accept "a UUID or a jam.dev URL" for the same reason — agents paste
 // whatever identifier they have.
 function requireReport(baseDir: string, file: string): { payload: ReportPayload; resolved: string } {
+  // Before ANY fs call (MCP-5): on Windows even existsSync on \\host\share opens
+  // an SMB/WebDAV connection and sends the user's NTLM hash.
+  if (typeof file !== "string" || file.includes("\0") || /^[\\/]{2}/.test(file)) {
+    throw new Error("Network and device paths are not read. Pass a report inside --dir, the working directory, Downloads or Desktop.");
+  }
   // Direct path: absolute as-is, else relative to baseDir OR the cwd the agent
   // runs in (an agent often has the report's absolute path already).
   const directCandidates = path.isAbsolute(file)
@@ -416,7 +424,21 @@ function requireReport(baseDir: string, file: string): { payload: ReportPayload;
       return p !== null && p.meta.title.toLowerCase().includes(query);
     });
   }
-  if (match) return { payload: parseReportFile(match)!, resolved: match };
+  const matched = match ? parseReportFile(match) : null;
+  if (match && matched) return { payload: matched, resolved: match };
+
+  // A real export over the read cap is "too large", not "not an export" (A-26).
+  for (const direct of directCandidates) {
+    if (!isInsideRoots(direct, roots)) continue;
+    let size = 0;
+    try { size = fs.statSync(realPath(direct)).size; } catch { continue; }
+    if (size > MAX_READ_BYTES) {
+      throw new Error(
+        `That report is too large to read (${Math.round(size / 1048576)} MB; the limit is ${Math.round(MAX_READ_BYTES / 1048576)} MB). ` +
+          "Export it again without the video (Home → Export, or untick the recording in the ticket).",
+      );
+    }
+  }
 
   // Report file names are whatever the file's maker chose, so an error (which
   // can't carry untrustedFields) gives a count and points at list_bug_reports,
@@ -702,10 +724,13 @@ export function toolListBugReports(baseDir: string, args: { dir?: string }) {
   const files = args.dir
     ? scanReportFiles(scanDir)
     : AUTO_DISCOVER ? collectReports(baseDir) : scanReportFiles(baseDir);
-  const reports = files.map((file) => {
-    const p = parseReportFile(file)!;
+  // A file deleted or rewritten since the scan (a download still landing) is
+  // skipped, not a TypeError that fails the whole listing.
+  const reports = files.flatMap((file) => {
+    const p = parseReportFile(file);
+    if (!p) return [];
     const audit = auditListing(p.audit);
-    return {
+    return [{
       file: displayReportName(baseDir, file),
       kind: audit ? "audit" : isTestRun(p.testRun) ? "test-run" : "bug",
       ...(audit ? { audit } : {}),
@@ -724,7 +749,7 @@ export function toolListBugReports(baseDir: string, args: { dir?: string }) {
         screenshots: p.screenshots?.length ?? 0,
         hasVideo: Boolean(p.video),
       },
-    };
+    }];
   });
   // Newest first: "debug the latest report" (and the debug prompt's default)
   // means reports[0]; scan order is filesystem order, which says nothing.

@@ -143,11 +143,6 @@ export function hideLiveBugCard(): void {
   _currentRoot = null;
 }
 
-/** True if a card is currently visible. */
-export function isLiveBugCardVisible(): boolean {
-  return _currentRoot !== null;
-}
-
 // ── Stack frame parser ──────────────────────────────────────────────────
 // Handles V8 ("at func (file:line:col)") and SpiderMonkey ("func@file:line:col")
 // stack frame formats. Returns null if no parseable frame is found.

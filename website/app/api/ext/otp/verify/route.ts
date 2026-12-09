@@ -1,6 +1,7 @@
 import { createSupabaseAdminClient } from "@/lib/supabase-server";
 import {
-  anonClient, clearCodeFailures, codeLockSeconds, configured, ipLimited, json, normEmail, originAllowed, preflight, recordCodeFailure,
+  anonClient, claimCodeAttempt, clearCodeFailures, configured, ipLimited, json, normEmail, originAllowed, preflight, recordCodeFailure,
+  releaseCodeAttempt,
 } from "@/lib/ext-auth";
 
 export const dynamic = "force-dynamic";
@@ -27,8 +28,10 @@ export async function POST(req: Request) {
   if (!configured()) return json(req, { error: "unavailable" }, 503);
   if (ipLimited(req, 12, 15 * 60 * 1000, "otp-verify")) return json(req, { error: "rate_limited" }, 429);
   // Per address, in the DB (migration 0010): 5 wrong codes an hour, then wait.
-  const locked = await codeLockSeconds(email);
-  if (locked) return json(req, { error: "locked", retryAfter: locked }, 429);
+  // The attempt is recorded before the code is checked, so parallel requests
+  // can't all get under the limit (audit A-31).
+  const attempt = await claimCodeAttempt(email);
+  if (attempt.retryAfter) return json(req, { error: "locked", retryAfter: attempt.retryAfter }, 429);
 
   let userId: string;
   let accessToken: string | null;
@@ -38,16 +41,18 @@ export async function POST(req: Request) {
       // 4xx from Supabase = wrong or expired code; anything else = the service.
       const st = error?.status ?? 0;
       if (st >= 400 && st < 500 && st !== 429) {
-        await recordCodeFailure(email);
+        await recordCodeFailure(email, attempt.id);
         return json(req, { error: "invalid_code" }, 400);
       }
       console.error("[ext/otp/verify]", st, error?.code, error?.message);
+      await releaseCodeAttempt(attempt.id);
       return json(req, { error: "unavailable" }, 503);
     }
     userId = data.user.id;
     accessToken = data.session?.access_token ?? null;
   } catch (e) {
     console.error("[ext/otp/verify]", e instanceof Error ? e.message : e);
+    await releaseCodeAttempt(attempt.id);
     return json(req, { error: "unavailable" }, 503);
   }
 

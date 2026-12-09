@@ -35,6 +35,7 @@ let _recordFn: RecordFn | null | undefined;
 let _loadPromise: Promise<RecordFn | null> | null = null;
 
 let _events: RrwebEvent[] = [];
+let _lastFull = -1; // index of the newest full snapshot in _events
 let _stopFn: (() => void) | null = null;
 let _recording = false;
 
@@ -80,6 +81,40 @@ export function trimEventBuffer(
   // hardMax (replay may skip early frames, but memory stays bounded).
   if (events.length > hardMax) { events.splice(0, events.length - hardMax); trimmed = true; }
   return trimmed;
+}
+
+// How far past hardMax the live buffer may run before one batched trim.
+const HARD_SLACK = 1_000;
+
+/**
+ * The live-path form of trimEventBuffer, run once per emitted event. Same
+ * retention, minus its per-event cost: once past softMax with the newest full
+ * snapshot at index 0, every event re-scanned the whole buffer backwards and
+ * shifted it by one. `lastFull` is the index of the newest full snapshot in
+ * `events` (-1 = none), tracked here on push; the pre-snapshot segment still
+ * goes as soon as it can (once per checkpoint), and the hard ceiling is
+ * enforced in one splice once `slack` events over it. Returns the new
+ * `lastFull`. Exported for tests.
+ */
+export function pushBoundedEvent(
+  events: RrwebEvent[],
+  event: RrwebEvent,
+  lastFull: number,
+  softMax = SOFT_MAX,
+  hardMax = HARD_MAX,
+  slack = HARD_SLACK
+): number {
+  if (lastFull >= events.length) lastFull = -1; // stale index after a reset
+  if ((event as { type?: number }).type === FULL_SNAPSHOT) lastFull = events.length;
+  events.push(event);
+  if (events.length <= softMax) return lastFull;
+  if (lastFull > 0) { events.splice(0, lastFull); lastFull = 0; }
+  if (events.length > hardMax + slack) {
+    const drop = events.length - hardMax;
+    events.splice(0, drop);
+    lastFull = lastFull >= drop ? lastFull - drop : -1;
+  }
+  return lastFull;
 }
 
 function loadRrweb(): Promise<RecordFn | null> {
@@ -233,6 +268,7 @@ export async function startDomRecording(): Promise<boolean> {
   const record = await loadRrweb();
   if (!record) return false;
   _events = [];
+  _lastFull = -1;
   _hiddenIds = new Set<number>();
   _maskedIds = new Set<number>();
   try {
@@ -243,8 +279,7 @@ export async function startDomRecording(): Promise<boolean> {
         const data = event.data as { href?: unknown } | undefined;
         if (event.type === 4 && data && typeof data.href === "string") data.href = redactUrl(data.href);
         scrubHiddenInputs(event, _hiddenIds, _maskedIds);
-        _events.push(event);
-        trimEventBuffer(_events);
+        _lastFull = pushBoundedEvent(_events, event, _lastFull);
       },
       // Periodic full snapshots keep the buffer trimmable without losing
       // replayability, and also speed up seeking in long recordings.
@@ -314,6 +349,7 @@ export function stopDomRecording(): RrwebEvent[] {
   _recording = false;
   const events = _events;
   _events = [];
+  _lastFull = -1;
   return events;
 }
 

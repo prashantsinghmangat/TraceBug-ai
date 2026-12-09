@@ -75,8 +75,6 @@ export const EDITOR_TOOLS: ReadonlyArray<{ tool: EditorTool; label: string; key:
 
 let _open: (() => void) | null = null;
 
-export function isScreenshotEditorOpen(): boolean { return _open !== null; }
-
 /** Open the editor. Returns a function that closes it without saving. */
 export function openScreenshotEditor(opts: ScreenshotEditorOptions): () => void {
   _open?.();

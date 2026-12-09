@@ -143,6 +143,10 @@
       if (!back || !backBody || back.origin !== origin || back.size !== size || backBody.updatedAt !== body.updatedAt) {
         return fail("unverified", "The ticket could not be saved.");
       }
+      // Pieces with no meta.video belong to no video (an upload cut short
+      // before 2.0.1): space nothing counted (A-23). Staged pieces stay: an
+      // upload may be running.
+      if (!back.video && backend.deleteVideo) { try { await backend.deleteVideo(id); } catch (e) { /* space only */ } }
       return { ok: true, meta: back };
     }
 
@@ -171,7 +175,7 @@
       var meta = await backend.getMeta(id);
       if (!inScope(meta, scope)) return fail("not_found", "Ticket not found.");
       await backend.remove(id);
-      if (backend.deleteVideo) await backend.deleteVideo(id);
+      if (backend.deleteVideo) { await backend.deleteVideo(id); await backend.deleteVideo(id + "$"); }
       return { ok: true };
     }
 
@@ -195,23 +199,20 @@
       var meta = await backend.getMeta(id);
       // Only the ticket's own site, and only a ticket that is already saved.
       if (!meta || meta.origin !== origin) return fail("not_found", "Ticket not found.");
+      // New pieces wait under a staging id no ticket can have ("$" is refused
+      // in ids); the saved video stays until the new one is complete, so a
+      // re-save that fails or a tab closed mid-upload loses nothing (A-15).
+      var stage = id + "$";
       try {
-        if (i === 0) {
-          await backend.deleteVideo(id);
-          if (meta.video) {
-            delete meta.video;
-            var b0 = await backend.getBody(id);
-            if (b0) await backend.put(meta, b0);
-          }
-        }
-        await backend.putVideoPiece({ k: id + "#" + i, id: id, i: i, data: v.data });
+        if (i === 0) await backend.deleteVideo(stage);
+        await backend.putVideoPiece({ k: stage + "#" + i, id: stage, i: i, data: v.data });
       } catch (e) {
         return fail(isQuotaError(e) ? "storage_full" : "write_failed",
           isQuotaError(e) ? "Extension storage is full." : "The video could not be saved.");
       }
       if (i < total - 1) return { ok: true, done: false };
       // Last piece: every piece must read back before the ticket claims a video.
-      var have = await backend.countVideo(id);
+      var have = await backend.countVideo(stage);
       if (have !== total) return fail("unverified", "The video could not be saved.");
       var body = await backend.getBody(id);
       var fresh = await backend.getMeta(id);
@@ -225,9 +226,14 @@
       };
       // Why it stopped by itself (src/recording-end.ts); only a known reason.
       if (END_REASONS.indexOf(v.endReason) !== -1) fresh.video.endReason = v.endReason;
-      try { await backend.put(fresh, body); } catch (e) { return fail("write_failed", "The video could not be saved."); }
+      // One transaction: old pieces out, staged pieces in, meta.video set.
+      try { await backend.promoteVideo(id, stage, fresh); } catch (e) {
+        return fail(isQuotaError(e) ? "storage_full" : "write_failed", "The video could not be saved.");
+      }
       var back = await backend.getMeta(id);
-      if (!back || !back.video || back.video.pieces !== total) return fail("unverified", "The video could not be saved.");
+      if (!back || !back.video || back.video.pieces !== total || (await backend.countVideo(id)) !== total) {
+        return fail("unverified", "The video could not be saved.");
+      }
       return { ok: true, done: true, meta: back };
     }
 
@@ -453,6 +459,21 @@
           tx.objectStore(VIDEO).delete(IDBKeyRange.bound(id + "#", id + "$", false, true));
         });
       },
+      // Staged pieces become the ticket's video, with its meta, all or nothing.
+      promoteVideo: function (id, stage, meta) {
+        return run([VIDEO, META], "readwrite", function (tx) {
+          var vs = tx.objectStore(VIDEO);
+          vs.delete(IDBKeyRange.bound(id + "#", id + "$", false, true));
+          var cur = vs.openCursor(IDBKeyRange.bound(stage + "#", stage + "$", false, true));
+          cur.onsuccess = function () {
+            var c = cur.result;
+            if (!c) { tx.objectStore(META).put(meta); return; }
+            vs.put({ k: id + "#" + c.value.i, id: id, i: c.value.i, data: c.value.data });
+            c.delete();
+            c.continue();
+          };
+        });
+      },
     };
   }
 
@@ -472,6 +493,16 @@
       getVideoPiece: async function (k) { return clone(video.get(k)); },
       countVideo: async function (id) { var n = 0; video.forEach(function (_v, k) { if (k.indexOf(id + "#") === 0) n++; }); return n; },
       deleteVideo: async function (id) { Array.from(video.keys()).forEach(function (k) { if (k.indexOf(id + "#") === 0) video.delete(k); }); },
+      promoteVideo: async function (id, stage, m) {
+        Array.from(video.keys()).forEach(function (k) { if (k.indexOf(id + "#") === 0) video.delete(k); });
+        Array.from(video.keys()).forEach(function (k) {
+          if (k.indexOf(stage + "#") !== 0) return;
+          var row = video.get(k);
+          video.set(id + "#" + row.i, { k: id + "#" + row.i, id: id, i: row.i, data: row.data });
+          video.delete(k);
+        });
+        meta.set(m.id, clone(m));
+      },
     };
   }
 

@@ -51,14 +51,22 @@ function fatal(msg) {
   document.body.appendChild(p);
 }
 
+// Creating the issue and signing in wait on a whole send or on the user; every
+// other call answers in seconds, so a worker that never answers can't leave
+// the panel waiting forever (A-38). null is already every caller's failure.
+const SEND_NO_LIMIT = ["tb:panel:create", "tb:confirm:create", "tb:confirm:decide", "tb:tracker:connect"];
+const SEND_LIMIT_MS = 90000;
+
 function send(type, payload) {
   return new Promise((resolve) => {
+    const timer = SEND_NO_LIMIT.indexOf(type) === -1 ? setTimeout(() => resolve(null), SEND_LIMIT_MS) : null;
     try {
       chrome.runtime.sendMessage(Object.assign({ type }, payload), (res) => {
         void chrome.runtime.lastError;
+        clearTimeout(timer);
         resolve(res || null);
       });
-    } catch { resolve(null); }
+    } catch { clearTimeout(timer); resolve(null); }
   });
 }
 

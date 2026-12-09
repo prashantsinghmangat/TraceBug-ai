@@ -10,7 +10,7 @@
 
 import { BugReport, TraceBugEvent } from "../types";
 import type { SavedTest, TestStep } from "../test-steps";
-import { isNoiseRequest } from "../url-hygiene";
+import { isNoiseRequest, redactPathTokens, redactUrl } from "../url-hygiene";
 import { collapseTyping } from "../repro-generator";
 
 /** Escape a value for a single-quoted TS string literal. */
@@ -308,6 +308,8 @@ function failureAssert(failure: PrimaryFailure): string[] {
   return out;
 }
 
+const TOKEN_NOTE = " // a token in this path was left out — use a fresh one from your test site";
+
 /** Spec lines for one saved-test step (ADR 013): the same locators and
  *  matchers as a capture's spec, so a test runs the same in both places. */
 function stepLines(step: TestStep): string[] {
@@ -331,9 +333,16 @@ function stepLines(step: TestStep): string[] {
     case "navigate": {
       let path = step.url || "/";
       try { const u = new URL(path); path = u.pathname + u.search + u.hash; } catch { /* already a path */ }
-      return [`  await page.goto(BASE_URL + ${q(path)});`];
+      const safe = redactUrl(path);
+      return [`  await page.goto(BASE_URL + ${q(safe)});${safe !== path ? TOKEN_NOTE : ""}`];
     }
-    case "wait_url": return [`  await page.waitForURL((u) => u.pathname === ${q(step.url || "/")});`];
+    case "wait_url": {
+      // A token in the path (/reset/<token>) stays out of the spec: wait for the part before it (A-27).
+      const path = step.url || "/";
+      const safe = redactPathTokens(path);
+      if (safe === path) return [`  await page.waitForURL((u) => u.pathname === ${q(path)});`];
+      return [`  await page.waitForURL((u) => u.pathname.startsWith(${q(safe.split("[REDACTED]")[0])}));${TOKEN_NOTE}`];
+    }
     case "assert": return checkLines({ element: t, check: step.assert }) || [];
   }
   return [];
@@ -358,8 +367,10 @@ export function playwrightFromTest(test: SavedTest): string | null {
   let origin = test.origin;
   let startPath = "/";
   try { const u = new URL(test.startUrl); origin = u.origin; startPath = u.pathname + u.search; } catch { /* keep */ }
+  const rawStart = startPath;
+  startPath = redactUrl(startPath);
   const failure: PrimaryFailure = test.failure ? { ...test.failure } : { kind: "none", needle: "", display: "" };
-  const name = clean(test.name) || "TraceBug saved test";
+  const name = clean(redactPathTokens(test.name || "")) || "TraceBug saved test";
   const lines = [
     `import { test, expect } from '@playwright/test';`,
     ``,
@@ -370,7 +381,7 @@ export function playwrightFromTest(test: SavedTest): string | null {
   if (destructive) lines.push(`// WARNING: this flow clicks ${q(destructive)}. Run it against a test or staging environment, never production.`);
   lines.push(`const BASE_URL = process.env.BASE_URL || ${q(origin)};`, ``, `test(${q(name)}, async ({ page }) => {`);
   lines.push(...failureSetup(failure));
-  lines.push(``, `  await page.goto(BASE_URL + ${q(startPath)});`, ...body, ``);
+  lines.push(``, `  await page.goto(BASE_URL + ${q(startPath)});${startPath !== rawStart ? TOKEN_NOTE : ""}`, ...body, ``);
   lines.push(`  await page.waitForLoadState('networkidle').catch(() => {});`, ``);
   lines.push(...failureAssert(failure));
   lines.push(`});`, ``);

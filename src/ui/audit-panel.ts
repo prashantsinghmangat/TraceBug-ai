@@ -201,10 +201,6 @@ let _highlightTimer: ReturnType<typeof setTimeout> | null = null;
 let _highlightRaf = 0;
 let _clock: ReturnType<typeof setInterval> | null = null;
 
-export function isAuditPanelOpen(): boolean {
-  return _open;
-}
-
 type Dock = { side: "left" | "right" | "free"; x?: number; y?: number };
 
 /** "left", "right", or "free:x,y" after the user dragged the panel somewhere. */

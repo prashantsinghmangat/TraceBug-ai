@@ -545,6 +545,7 @@ var TraceBugReplay = (() => {
   sweep(document.documentElement);
 })();`;
   }
+  var FRAME_TAGS = ["IFRAME", "FRAME", "OBJECT", "EMBED", "PORTAL", "FENCEDFRAME"];
   var STEP_TIMEOUT_MS = 1e4;
   var CHECK_TIMEOUT_MS = 5e3;
   var LOAD_TIMEOUT_MS = 15e3;
@@ -689,8 +690,26 @@ var TraceBugReplay = (() => {
       }
       await checkOrigin();
     };
+    const isolated = async (expression) => {
+      var _a2;
+      let contextId;
+      try {
+        const w = await cdp.send("Page.createIsolatedWorld", { frameId: mainFrame, worldName: "tracebug-replay-guard" });
+        contextId = w == null ? void 0 : w.executionContextId;
+      } catch (e) {
+      }
+      if (contextId === void 0) return evaluate(expression);
+      const r = await cdp.send("Runtime.evaluate", { expression, contextId, returnByValue: true });
+      return (_a2 = r == null ? void 0 : r.result) == null ? void 0 : _a2.value;
+    };
+    const refuseFrame = (tag) => {
+      if (typeof tag === "string" && FRAME_TAGS.includes(tag.toUpperCase())) {
+        throw new StepFailure("The step would act inside an embedded frame (another page in this one); Replay never does.", "an element of the page itself", tag.toLowerCase());
+      }
+    };
     const click = async (x, y) => {
       await guardInput();
+      refuseFrame(await isolated(`(() => { const e = document.elementFromPoint(${Number(x)}, ${Number(y)}); return e ? e.tagName : ""; })()`));
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
       await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
@@ -709,6 +728,12 @@ var TraceBugReplay = (() => {
       if (last.disabled) throw new StepFailure("The element is disabled.", "enabled", "disabled");
       throw new StepFailure(`The element is covered by another element${last.cover ? ` (${last.cover})` : ""}.`, "nothing on top of it", last.cover || "covered");
     };
+    const navigate = async (url) => {
+      const r = await cdp.send("Page.navigate", { url });
+      if ((r == null ? void 0 : r.errorText) && !/ERR_ABORTED/.test(r.errorText)) {
+        throw new StepFailure(`Couldn't open ${redactUrl(url)} (${r.errorText}).`, "the page opens", r.errorText);
+      }
+    };
     const checkOrigin = async () => {
       const at = await evaluate("location.origin");
       if (at && at !== test.origin) throw new StepFailure(`The page left ${test.origin}.`, test.origin, at);
@@ -717,7 +742,7 @@ var TraceBugReplay = (() => {
       var _a2, _b2, _c2, _d2;
       switch (step.kind) {
         case "navigate":
-          await cdp.send("Page.navigate", { url: step.url });
+          await navigate(step.url);
           loading = true;
           await settle();
           return;
@@ -768,12 +793,14 @@ var TraceBugReplay = (() => {
           const f = await evaluate(pageCall(focusField, step.target));
           if (!(f == null ? void 0 : f.ok)) throw new StepFailure("The field wasn't found on the page.", "the field is on the page", "not found");
           await guardInput();
+          refuseFrame(await isolated(`(() => { const a = document.activeElement; return a ? a.tagName : ""; })()`));
           if (f.hadText) {
             await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
             await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
           }
           if (value) {
             await guardInput();
+            refuseFrame(await isolated(`(() => { const a = document.activeElement; return a ? a.tagName : ""; })()`));
             await cdp.send("Input.insertText", { text: value });
           }
           await settle();
@@ -809,9 +836,16 @@ var TraceBugReplay = (() => {
       }
     };
     let current = -1;
+    const asked = Object.values(opts.values || {}).filter((v) => typeof v === "string" && v.length >= 3).flatMap((v) => [v, encodeURIComponent(v), ...v.length > 300 ? [v.slice(0, 300)] : []]).sort((a, b) => b.length - a.length);
+    const hide = (s) => asked.reduce((out, v) => out.split(v).join("(asked value)"), s);
     const done = (r) => {
       off();
-      return { ...r, startedAt, durationMs: now() - startedAt, consoleErrors, failedRequests };
+      const out = { ...r, startedAt, durationMs: now() - startedAt, consoleErrors: consoleErrors.map(hide), failedRequests: failedRequests.map(hide) };
+      for (const k of ["message", "expected", "actual"]) {
+        const v = out[k];
+        if (typeof v === "string") out[k] = hide(v);
+      }
+      return out;
     };
     try {
       await cdp.send("Page.enable");
@@ -824,7 +858,7 @@ var TraceBugReplay = (() => {
       } catch (e) {
       }
       (_e = opts.onProgress) == null ? void 0 : _e.call(opts, { index: -1, total: test.steps.length, label: `Opening ${test.startUrl}` });
-      await cdp.send("Page.navigate", { url: test.startUrl });
+      await navigate(test.startUrl);
       loading = true;
       await settle();
       for (let i = 0; i < test.steps.length; i++) {

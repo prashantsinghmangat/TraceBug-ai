@@ -191,6 +191,14 @@ describe("MCP reads only inside --dir, cwd, Downloads, Desktop (MCP-5)", () => {
     expect(() => toolGetConsoleErrors(base, { file: rel })).toThrow();
   });
 
+  it("a network path is refused before any file system call (audit 2026-12-09)", () => {
+    // The early refusal names network paths; the later checks would first have
+    // called existsSync on it, which on Windows opens an SMB connection.
+    for (const file of ["\\\\tb-unreachable.invalid@SSL\\s\\r.html", "//tb-unreachable.invalid/s/r.html"]) {
+      expect(() => toolGetConsoleErrors(base, { file })).toThrow(/Network and device paths/);
+    }
+  });
+
   it("list_bug_reports refuses a dir outside", () => {
     expect(() => toolListBugReports(base, { dir: outside })).toThrow(/outside/);
   });

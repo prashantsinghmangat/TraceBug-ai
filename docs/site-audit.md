@@ -130,6 +130,8 @@ Lighthouse's simulated slow network.
   agent with the evidence, selectors, fix and page HTML.
 - **Open in Claude**: copies the same prompt and opens a new Claude chat with
   it (prefilled when it fits in a link; otherwise paste it from the clipboard).
+  A prefilled prompt is part of the link, so it also lands in your browser
+  history (and history sync, if you use it); Copy for AI does not.
 - **Export report**: a self-contained `.html` file (opens offline, no remote
   loads) that the MCP server reads.
 - **Your last result is kept.** Opening the audit again on the same page (popup

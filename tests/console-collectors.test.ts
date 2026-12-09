@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { collectConsoleErrors, collectConsoleWarnings, collectConsoleInfo, collectConsoleLogs, formatConsoleArgs, capMessage, CONSOLE_MSG_MAX } from '../src/collectors';
+import { collectConsoleErrors, collectConsoleWarnings, collectConsoleInfo, collectConsoleLogs, formatConsoleArgs, capMessage, CONSOLE_MSG_MAX, CONSOLE_ERROR_CAP } from '../src/collectors';
 import type { EventType } from '../src/types';
 
 type Emitted = { type: EventType; data: Record<string, unknown> };
@@ -108,6 +108,36 @@ describe('formatConsoleArgs / capMessage', () => {
     expect(formatConsoleArgs([c])).toBe('[unserializable]');
   });
 
+  it('matches JSON.stringify for ordinary values', () => {
+    const vals: unknown[] = [
+      { a: 1, b: [1, 'two', null, undefined, () => 0], c: { d: undefined, e: NaN, f: -0, g: 1e21 } },
+      [undefined, Symbol('s'), { toJSON: () => 'tj' }],
+      new Date(0),
+      { s: new String('boxed'), n: new Number(3), t: true, q: 'quote " and \\ and \n' },
+      [], {}, 0, false, null,
+      { user: 'qa.tester@example.com', nested: [[{ deep: ['x'] }]] },
+    ];
+    for (const v of vals) expect(formatConsoleArgs([v])).toBe(JSON.stringify(v));
+  });
+
+  it('stops serialising a huge arg just past the cap', () => {
+    // Every element's getter counts reads: a full stringify would read all 100k.
+    let reads = 0;
+    const big = Array.from({ length: 100_000 }, () => ({ get v() { reads++; return 'SYNTHETIC'; } }));
+    const out = formatConsoleArgs(['payload', big]);
+    expect(out.length).toBeLessThanOrEqual(CONSOLE_MSG_MAX + 20);
+    expect(out).toContain('…[truncated]');
+    expect(out.startsWith('payload [{"v":"SYNTHETIC"}')).toBe(true);
+    expect(reads).toBeLessThan(2_000);
+  });
+
+  it('keeps the same capped prefix as a full stringify', () => {
+    const huge = { token: 'SYNTHETIC', rows: Array.from({ length: 5_000 }, (_, i) => ({ i, who: 'qa.tester@example.com' })) };
+    expect(formatConsoleArgs(['rows', huge])).toBe(capMessage('rows ' + JSON.stringify(huge)));
+    const longStr = 'y'.repeat(50_000);
+    expect(formatConsoleArgs([longStr, { longStr }])).toBe(capMessage(longStr + ' ' + JSON.stringify({ longStr })));
+  });
+
   it('formats an Error as name: message instead of "{}"', () => {
     const err = new TypeError("Cannot read properties of undefined (reading 'discount')");
     expect(formatConsoleArgs([err])).toBe("TypeError: Cannot read properties of undefined (reading 'discount')");
@@ -152,6 +182,21 @@ describe('console hook survives the page replacing the method', () => {
     } finally { stop(); console.error = real; }
     expect(emitted).toEqual(['wrapped']);
     expect(pageCalls).toEqual(['page']);
+  });
+
+  it('caps console.error capture at CONSOLE_ERROR_CAP per capture but keeps calling the page', () => {
+    const { real, pageCalls, emitted, stop } = start();
+    try {
+      console.error = (...a: unknown[]) => { pageCalls.push(String(a[0])); };
+      for (let i = 0; i < CONSOLE_ERROR_CAP + 25; i++) console.error(`e${i}`);
+    } finally { stop(); console.error = real; }
+    expect(emitted.length).toBe(CONSOLE_ERROR_CAP);
+    expect(emitted[CONSOLE_ERROR_CAP - 1]).toBe(`e${CONSOLE_ERROR_CAP - 1}`);
+    expect(pageCalls.length).toBe(CONSOLE_ERROR_CAP + 25);
+    // A fresh install (next capture) starts counting again.
+    const again = start();
+    try { console.error('next capture'); } finally { again.stop(); console.error = again.real; }
+    expect(again.emitted).toEqual(['next capture']);
   });
 
   it('records once per call for warn/info/log too', () => {

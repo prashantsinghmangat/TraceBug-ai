@@ -176,7 +176,9 @@ export function buildReplayHtml(
   payload: BundlePayload,
   extras?: { rrwebJs?: string; rrwebCss?: string },
 ): string {
-  const dataJson = JSON.stringify(payload).replace(/<\/script>/gi, "<\\/script>");
+  // Every "<" as <, like the test-run export: page text such as
+  // "</script >" or "<!--" must never end or change the data block.
+  const dataJson = JSON.stringify(payload).replace(/</g, "\\u003c");
   // DOM-replay export: inline rrweb's core Replayer runtime + its CSS, and add
   // the replay stage + a small control bar. Only active when the exporter passed
   // both the events (in payload) and the runtime (in extras).
@@ -225,6 +227,7 @@ export function buildReplayHtml(
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; frame-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>TraceBug Replay — ${escapeHtml(payload.meta.title)}</title>
 <style>${REPLAY_CSS}</style>
@@ -860,7 +863,7 @@ const REPLAY_RUNTIME = `(function(){
   // uploaded) and clipboard markdown that pastes into any tracker.
   if (data.github && data.github.issueUrl) {
     var ghOpen = document.getElementById("gh-open");
-    if (ghOpen) { ghOpen.href = data.github.issueUrl; ghOpen.style.display = ""; }
+    if (ghOpen && String(data.github.issueUrl).indexOf("https://github.com/") === 0) { ghOpen.href = data.github.issueUrl; ghOpen.style.display = ""; }
   }
   if (data.github && data.github.markdown) {
     var ghCopy = document.getElementById("gh-copy");
@@ -973,7 +976,8 @@ const REPLAY_RUNTIME = `(function(){
   }
 
   // ── Tabs: populate counts + content ─────────────────────
-  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  // Quotes too: page text lands inside data-search="…" and title="…".
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
   function setBadge(id, n) {
     var el = document.getElementById(id);
     if (el) el.textContent = n > 0 ? String(n) : "";
@@ -1944,7 +1948,7 @@ const REPLAY_RUNTIME = `(function(){
         if (blob) setTimeout(function(){ try { URL.revokeObjectURL(url); } catch(_e){} }, 30000);
       } catch (err) {
         // Fallback: open the dataUrl in a new tab; user can Save As.
-        try { window.open(data.video.dataUrl, "_blank"); } catch(_e){}
+        try { window.open(data.video.dataUrl, "_blank", "noopener"); } catch(_e){}
       }
     });
   }

@@ -72,12 +72,12 @@ function readArea(area: Storage): { entries: StorageEntry[]; truncated: number }
     let value = "";
     try {
       key = area.key(i);
-      if (key == null) continue;
+      // Skip before reading: tracebug_sessions can be megabytes.
+      if (key == null || INTERNAL_KEY.test(key)) continue;
       value = area.getItem(key) ?? "";
     } catch {
       continue;
     }
-    if (INTERNAL_KEY.test(key)) continue;
     if (entries.length >= MAX_ENTRIES_PER_AREA) {
       truncated++;
       continue;

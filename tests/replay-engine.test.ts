@@ -204,6 +204,43 @@ describe("replay engine", () => {
     expect(JSON.stringify(r)).not.toContain("Atlantis-private");
   });
 
+  it("never reports an asked value that a check or a request echoes back", async () => {
+    const pw = { ...S.pw, target: { tag: "input", name: "email" } } as TestStep;
+    const check = { kind: "assert", label: "email", target: { tag: "input", name: "email" }, assert: { kind: "value", expected: "x" } } as TestStep;
+    const cdp = fakeCdp({
+      onClick: (_el, emit) => emit("Network.responseReceived", { requestId: "1", response: { url: `${ORIGIN}/api?q=${encodeURIComponent("qa.tester@example.com SYNTHETIC")}`, status: 500 } }),
+    });
+    const r = await run(test([pw, S.add, check]), cdp, { values: { 0: "qa.tester@example.com SYNTHETIC" } });
+    expect(r.result).toBe("failed");
+    expect(r.actual).toBe("(asked value)");
+    const all = JSON.stringify(r);
+    expect(all).not.toContain("qa.tester@example.com SYNTHETIC");
+    expect(all).not.toContain(encodeURIComponent("qa.tester@example.com SYNTHETIC"));
+  });
+
+  it("never clicks or types into an embedded frame (audit A-13)", async () => {
+    document.body.insertAdjacentHTML("beforeend", '<iframe name="victim" src="about:blank"></iframe>');
+    const intoFrame = { kind: "click", label: "frame", target: { tag: "iframe", name: "victim" } } as TestStep;
+    const cdp = fakeCdp();
+    const r = await run(test([intoFrame]), cdp);
+    expect(r).toMatchObject({ result: "failed", failedStep: 0, actual: "iframe" });
+    expect(cdp.sent).not.toContain("Input.dispatchMouseEvent");
+    const typeIn = { kind: "type", label: "frame", target: { tag: "iframe", name: "victim" }, value: "SYNTHETIC" } as TestStep;
+    const cdp2 = fakeCdp();
+    const r2 = await run(test([typeIn]), cdp2);
+    expect(r2).toMatchObject({ result: "failed", failedStep: 0, actual: "iframe" });
+    expect(cdp2.sent).not.toContain("Input.insertText");
+  });
+
+  it("says the start page couldn't open when the network fails (audit A-21)", async () => {
+    const cdp = fakeCdp();
+    const send = cdp.send.bind(cdp);
+    cdp.send = async (method: string, params?: any) => method === "Page.navigate" ? { errorText: "net::ERR_NAME_NOT_RESOLVED" } : send(method, params);
+    const r = await run(test([S.add]), cdp);
+    expect(r.result).toBe("failed");
+    expect(r.message).toMatch(/Couldn't open .* \(net::ERR_NAME_NOT_RESOLVED\)/);
+  });
+
   it("Stop ends the run as stopped", async () => {
     let n = 0;
     const r = await run(test([S.email, S.add]), fakeCdp(), { shouldStop: () => ++n > 3 });

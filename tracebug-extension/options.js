@@ -394,7 +394,8 @@ $("aiClear").addEventListener("click", async () => {
     : null;
   try {
     chrome.storage.local.remove(AI_KEY, async () => {
-      void chrome.runtime.lastError;
+      // A refused remove leaves the key stored: never say "Removed." then.
+      if (chrome.runtime.lastError) { say($("aiStatus"), "Couldn't remove the key.", "err"); return; }
       $("aiKey").value = "";
       $("aiModel").value = "";
       await refreshPills();
@@ -408,10 +409,22 @@ $("aiClear").addEventListener("click", async () => {
 
 // ── Trackers ────────────────────────────────────────────────────────────────
 
+/** A read that feeds a write: a failed read must not become {} and then
+ *  overwrite every other tracker's saved config (A-36). */
+function getStrict(keys) {
+  return new Promise((resolve, reject) => {
+    chrome.storage.local.get(keys, (r) => {
+      const err = chrome.runtime.lastError;
+      if (err) reject(new Error(err.message || "storage error"));
+      else resolve(r || {});
+    });
+  });
+}
+
 /** Merge one provider's config into the stored integrations object. */
 async function saveProvider(name, value, statusEl, note) {
   try {
-    const cfg = (await get([INT_KEY]))[INT_KEY] || {};
+    const cfg = (await getStrict([INT_KEY]))[INT_KEY] || {};
     cfg[name] = value;
     await set({ [INT_KEY]: cfg });
     await refreshPills();
@@ -425,7 +438,7 @@ async function saveProvider(name, value, statusEl, note) {
 
 async function clearProvider(name, statusEl, fields) {
   try {
-    const cfg = (await get([INT_KEY]))[INT_KEY] || {};
+    const cfg = (await getStrict([INT_KEY]))[INT_KEY] || {};
     delete cfg[name];
     await set({ [INT_KEY]: cfg });
     (fields || []).forEach((id) => { $(id).value = ""; });
@@ -667,14 +680,18 @@ async function renderLlmSites() {
 // supports it (the worker decides by feature detection), so Firefox keeps
 // exactly the pasted-token cards it had.
 
+// Every verb sent from here answers in seconds (status, token checks): a
+// worker that never answers can't leave Settings waiting forever (A-38).
 function trackerMsg(type, extra) {
   return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), 90000);
     try {
       chrome.runtime.sendMessage(Object.assign({ type }, extra || {}), (res) => {
         void chrome.runtime.lastError;
+        clearTimeout(timer);
         resolve(res || null);
       });
-    } catch { resolve(null); }
+    } catch { clearTimeout(timer); resolve(null); }
   });
 }
 

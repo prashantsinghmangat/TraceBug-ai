@@ -49,6 +49,13 @@ if (flags.has("--firefox")) {
   console.log("which stays open until you close Firefox. Run it directly and look at it.");
   process.exit(2);
 }
+// A gate is an npm script name and nothing else: it goes to a shell below.
+const SCRIPTS = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts || {};
+const unknown = gates.filter((g) => !/^[a-z][a-z0-9:-]*$/.test(g) || !(g in SCRIPTS));
+if (unknown.length) {
+  console.log(`not an npm script: ${unknown.join(", ")}`);
+  process.exit(2);
+}
 const blocked = gates.filter((g) => INTERACTIVE.has(g));
 if (blocked.length) {
   console.log(`not a gate (never exits on its own): ${blocked.join(", ")}`);
@@ -102,7 +109,8 @@ process.on("uncaughtException", (e) => { console.error(e); process.exit(1); });
 /** Run one npm script; the child is tracked so it can be killed with us. */
 function runGate(gate) {
   return new Promise((resolve) => {
-    const child = spawn("npm", ["run", "-s", gate], { shell: true, detached: process.platform !== "win32" });
+    // One command string (checked above): Node deprecates args with shell: true (DEP0190).
+    const child = spawn(`npm run -s ${gate}`, { shell: true, detached: process.platform !== "win32" });
     current = child;
     let out = "";
     child.stdout.on("data", (d) => { out += d; });

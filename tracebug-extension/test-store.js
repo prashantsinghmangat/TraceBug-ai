@@ -61,8 +61,12 @@
     } catch (e) { return null; }
   }
 
+  // Another document inside the page: Replay never acts in one (A-13).
+  var FRAME_TAGS = ["iframe", "frame", "object", "embed", "portal", "fencedframe"];
+
   function cleanLocator(loc) {
     if (!loc || typeof loc !== "object") return null;
+    if (typeof loc.tag === "string" && FRAME_TAGS.indexOf(loc.tag.toLowerCase()) !== -1) return null;
     var out = {};
     var any = false;
     LOCATOR_KEYS.forEach(function (k) {

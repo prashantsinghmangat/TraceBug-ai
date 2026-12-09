@@ -13,6 +13,7 @@
 
 import type { SavedTest } from "../test-steps";
 import { playwrightFromTest, savedTestFilename } from "./playwright-test";
+import { redactPathTokens, redactUrl } from "../url-hygiene";
 
 export interface TestRunRecord {
   id: string;
@@ -64,21 +65,22 @@ export function stepStatuses(test: SavedTest, run: TestRunRecord): StepStatus[] 
 export function testRunBlock(test: SavedTest, run: TestRunRecord): TestRunBlock {
   const st = stepStatuses(test, run);
   const n = typeof run.failedStep === "number" ? run.failedStep : null;
+  // Replay needs the raw paths; an export doesn't: tokens in paths (/reset/<token>) stay out (A-27).
   return {
     testId: test.id,
-    name: test.name,
+    name: redactPathTokens(test.name || ""),
     site: test.origin,
-    startUrl: test.startUrl,
+    startUrl: redactUrl(test.startUrl),
     result: run.result,
     ranAt: new Date(run.startedAt).toISOString(),
     durationMs: run.durationMs,
     failedStepNumber: n === null ? null : n + 1,
-    failedStepLabel: n === null ? null : test.steps[n]?.label ?? null,
+    failedStepLabel: n === null ? null : (test.steps[n]?.label != null ? redactPathTokens(test.steps[n].label) : null),
     message: run.message ?? null,
     expected: run.expected ?? null,
     actual: run.actual ?? null,
     recordedBug: test.failure?.display ?? null,
-    steps: test.steps.map((s, i) => ({ n: i + 1, label: s.label, kind: s.kind, status: st[i] })),
+    steps: test.steps.map((s, i) => ({ n: i + 1, label: redactPathTokens(s.label || ""), kind: s.kind, status: st[i] })),
     consoleErrors: run.consoleErrors || [],
     failedRequests: run.failedRequests || [],
     checks: test.steps.filter((s) => s.kind === "assert").length,

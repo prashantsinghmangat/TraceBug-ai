@@ -13,13 +13,12 @@ import { mkdirSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, extname } from "node:path";
 import { withGrantedHostAccess } from "./ext-host-access.mjs";
+import { ROOT, PUBLIC_DIR, EXT_DIST_DIR as EXT_DIR, OUT_DIR } from "./paths.mjs";
 
-const OUT = "D:/Project/TraceBug-ai/assets/screenshots/product";
+const OUT = join(ROOT, "assets", "screenshots", "product");
 mkdirSync(OUT, { recursive: true });
 
-const REPORT = "D:/Project/TraceBug-ai/demo-bug-reports/tracebug-replay-93e6615d-2026-07-19T08-07-00.html";
-const PUBLIC_DIR = "D:/Project/TraceBug-ai/website/public";
-const EXT_DIR = "D:/Project/TraceBug-ai/tracebug-extension/dist/chrome";
+const REPORT = join(ROOT, "demo-bug-reports", "tracebug-replay-93e6615d-2026-07-19T08-07-00.html");
 const SANDBOX_URL = "http://localhost:4173/try.html";
 
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".webm": "video/webm", ".svg": "image/svg+xml" };
@@ -483,7 +482,7 @@ if (!existsSync(join(EXT_DIR, "manifest.json"))) {
 const EXT_GRANTED = withGrantedHostAccess(EXT_DIR, "marketing");
 server = await servePublic(4173);
 
-const USER_DATA = "D:/Project/TraceBug-ai/e2e/output/marketing-chrome-profile";
+const USER_DATA = join(OUT_DIR, "marketing-chrome-profile");
 try { rmSync(USER_DATA, { recursive: true, force: true }); } catch {}
 
 extCtx = await chromium.launchPersistentContext(USER_DATA, {

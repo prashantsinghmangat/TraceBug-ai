@@ -438,6 +438,28 @@ function _askTrimBeforeSave(modal: HTMLElement, sizeBytes: number): Promise<"tri
   });
 }
 
+/** Ask the extension to open Home (on a saved ticket); true when it did. The
+ *  content script answers at once; no answer (npm SDK, old content script) = no. */
+function _openHome(hash: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v: boolean) => {
+      if (done) return;
+      done = true;
+      window.removeEventListener("tracebug-open-home-result", onResult);
+      resolve(v);
+    };
+    const onResult = (e: Event) => finish(!!((e as CustomEvent).detail && (e as CustomEvent).detail.opened));
+    window.addEventListener("tracebug-open-home-result", onResult);
+    try {
+      // A string, not an object: Firefox content scripts can't read a page
+      // object's fields through its Xray wrapper.
+      window.dispatchEvent(new CustomEvent("tracebug-open-home", { detail: hash }));
+    } catch { finish(false); }
+    setTimeout(() => finish(false), 800);
+  });
+}
+
 async function _saveTicketViaStore(
   session: StoredSession,
   mayDropShots: boolean,
@@ -461,7 +483,10 @@ async function _saveTicketViaStore(
     return { ok: true, withoutShots: false, inStore: true };
   }
   if (res.code === "transport" || res.code === "unavailable") {
-    return { ok: markSessionSaved(session.sessionId), withoutShots: false };
+    if (markSessionSaved(session.sessionId)) return { ok: true, withoutShots: false };
+    // Not "storage is full": the store didn't answer (it may still have it) and
+    // this page's copy failed too (A-25).
+    return { ok: false, withoutShots: false, message: "⚠ Could not save — TraceBug didn't answer. Try again in a moment." };
   }
   return { ok: false, withoutShots: false, message: "\u26a0 Could not save \u2014 " + res.error };
 }
@@ -1577,22 +1602,19 @@ function _openModal(
       // Extension (owner, 2026-12-01): a ticket that reached TraceBug's store
       // opens in Home, in a new tab, so the user sees where it lives. A
       // fallback save on this page stays here (Home can't list it yet).
-      if (savedInStore && data.currentSession) {
-        try {
-          window.dispatchEvent(new CustomEvent("tracebug-open-home", {
-            // A string, not an object: Firefox content scripts can't read a
-            // page object's fields through its Xray wrapper.
-            detail: "#capture/" + encodeURIComponent(data.currentSession.sessionId),
-          }));
-        } catch { /* the toast still says where it is */ }
+      // Home opens only right after a real click (EXT-7): a long video upload
+      // can outlast that, so the toast says what happened and offers the
+      // button instead of claiming Home opened (A-17).
+      const homeHash = data.currentSession ? "#capture/" + encodeURIComponent(data.currentSession.sessionId) : "";
+      const homeOpened = savedInStore && data.currentSession ? await _openHome(homeHash) : false;
+      const savedText = withoutShots ? "\u2713 Ticket saved without screenshots (storage full)" : "\u2713 Ticket saved" + videoNote;
+      if (savedInStore && !homeOpened) {
+        showActionToast(savedText, "Open in Home", () => { void _openHome(homeHash); }, root, { autoDismissMs: 10000 });
+      } else {
+        showToast(savedText + (savedInStore
+          ? " \u2014 opened in Home"
+          : " \u2014 find it under Saved tickets on the toolbar"), root);
       }
-      showToast(withoutShots
-        ? (savedInStore
-          ? "\u2713 Ticket saved without screenshots (storage full) \u2014 opened in Home"
-          : "\u2713 Ticket saved without screenshots (storage full) \u2014 find it under Saved tickets on the toolbar")
-        : (savedInStore
-          ? "\u2713 Ticket saved" + videoNote + " \u2014 opened in Home"
-          : "\u2713 Ticket saved \u2014 find it under Saved tickets on the toolbar"), root);
       // One-time OPTIONAL email ask at the 5th saved ticket \u2014 an ask, never a
       // wall (see milestone-ask.ts guardrails). Delayed so the toast lands
       // first; the card sits bottom-right, away from the toast. Both the card
@@ -1809,7 +1831,7 @@ ${report.steps}` : userDesc)
     const foot = modal.querySelector<HTMLButtonElement>("[data-tb-test-footer]");
     if (foot) {
       foot.dataset.testId = id;
-      foot.title = "Open the test saved from this capture in TraceBug Home (Replay it there)";
+      foot.title = "Open the test saved from this capture in TraceBug Home";
       setInnerHTML(foot, `${_ic("replay")} Open test in Home`);
     }
     const more = modal.querySelector<HTMLButtonElement>("[data-tb-test-more]");
@@ -2065,9 +2087,10 @@ ${report.steps}` : userDesc)
       setBtnState("Uploading\u2026");
       showToast("Uploading to cloud\u2026", root);
       const result = await shareSessionAsLink(data.currentSession, report, { cloudEndpoint: _cloudEndpoint });
-      try { await navigator.clipboard.writeText(result.shareUrl); } catch {}
+      let copied = false;
+      try { await navigator.clipboard.writeText(result.shareUrl); copied = true; } catch {}
       const sizeMb = (result.sizeBytes / (1024 * 1024)).toFixed(1);
-      showToast(`\u2713 Link copied \u00b7 ${sizeMb} MB \u00b7 Opening\u2026`, root);
+      showToast(`\u2713 ${copied ? "Link copied" : "Link ready"} \u00b7 ${sizeMb} MB \u00b7 Opening\u2026`, root);
       resetBtn();
       try { window.open(result.shareUrl, "_blank", "noopener,noreferrer"); } catch {}
       return;

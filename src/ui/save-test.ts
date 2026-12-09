@@ -50,7 +50,7 @@ export function openSaveTestDialog(modal: HTMLElement, root: HTMLElement, initia
   setInnerHTML(box, `
     <div class="tb-qb-confirm-card tb-qb-test-card" role="dialog" aria-modal="true" aria-labelledby="tb-qb-st-title">
       <h3 id="tb-qb-st-title">Save as test</h3>
-      <p>Replay runs these steps again after a fix and tells you if the checks pass. Change a value, or remove any step you don't want replayed.</p>
+      <p>Replay (Chrome, Edge) runs these steps again after a fix and tells you if the checks pass; in Firefox, export them as a Playwright test. Change a value, or remove any step you don't want replayed.</p>
       <label class="tb-qb-test-name">Name <input type="text" data-st="name" maxlength="120"></label>
       <label class="tb-qb-test-name">Start page <input type="text" data-st="start" maxlength="2000" spellcheck="false"></label>
       <ol class="tb-qb-test-steps" data-st="steps"></ol>

@@ -85,6 +85,9 @@ export interface RunResult {
   failedRequests: string[];
 }
 
+/** Elements that hold another document: trusted input never goes into one. */
+const FRAME_TAGS = ["IFRAME", "FRAME", "OBJECT", "EMBED", "PORTAL", "FENCEDFRAME"];
+
 export const STEP_TIMEOUT_MS = 10000;
 export const CHECK_TIMEOUT_MS = 5000;
 const LOAD_TIMEOUT_MS = 15000;
@@ -227,8 +230,30 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
     }
     await checkOrigin();
   };
+  /** Run an expression where the page's own scripts can't reach: an isolated
+   *  world of the main frame (a page can redefine elementFromPoint or
+   *  activeElement in its own world). Falls back to the page world when CDP
+   *  has no isolated world to give. */
+  const isolated = async <T>(expression: string): Promise<T> => {
+    let contextId: number | undefined;
+    try {
+      const w = await cdp.send<{ executionContextId?: number }>("Page.createIsolatedWorld", { frameId: mainFrame, worldName: "tracebug-replay-guard" });
+      contextId = w?.executionContextId;
+    } catch { /* no frame id yet: the page world */ }
+    if (contextId === undefined) return evaluate<T>(expression);
+    const r = await cdp.send<{ result?: { value?: T } }>("Runtime.evaluate", { expression, contextId, returnByValue: true });
+    return r?.result?.value as T;
+  };
+  /** Trusted input never goes into an embedded frame: a page can't use the
+   *  user's cookies on a site it framed (audit 2026-12-09, A-13). */
+  const refuseFrame = (tag: unknown) => {
+    if (typeof tag === "string" && FRAME_TAGS.includes(tag.toUpperCase())) {
+      throw new StepFailure("The step would act inside an embedded frame (another page in this one); Replay never does.", "an element of the page itself", tag.toLowerCase());
+    }
+  };
   const click = async (x: number, y: number) => {
     await guardInput();
+    refuseFrame(await isolated<string>(`(() => { const e = document.elementFromPoint(${Number(x)}, ${Number(y)}); return e ? e.tagName : ""; })()`));
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
     await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
@@ -248,6 +273,14 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
     if (last.disabled) throw new StepFailure("The element is disabled.", "enabled", "disabled");
     throw new StepFailure(`The element is covered by another element${last.cover ? ` (${last.cover})` : ""}.`, "nothing on top of it", last.cover || "covered");
   };
+  /** Open a page; a network error (offline, DNS) says so instead of looking like the page left the site. */
+  const navigate = async (url: string) => {
+    const r = await cdp.send<{ errorText?: string }>("Page.navigate", { url });
+    // ERR_ABORTED: the load was replaced (a download, a 204, an instant redirect) — not a failure to reach the site.
+    if (r?.errorText && !/ERR_ABORTED/.test(r.errorText)) {
+      throw new StepFailure(`Couldn't open ${redactUrl(url)} (${r.errorText}).`, "the page opens", r.errorText);
+    }
+  };
   const checkOrigin = async () => {
     const at = await evaluate<string>("location.origin");
     if (at && at !== test.origin) throw new StepFailure(`The page left ${test.origin}.`, test.origin, at);
@@ -256,7 +289,7 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
   const runStep = async (step: TestStep, i: number) => {
     switch (step.kind) {
       case "navigate":
-        await cdp.send("Page.navigate", { url: step.url });
+        await navigate(step.url!);
         loading = true;
         await settle();
         return;
@@ -307,11 +340,16 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
         const f = await evaluate<{ ok: boolean; hadText: boolean }>(pageCall(focusField, step.target));
         if (!f?.ok) throw new StepFailure("The field wasn't found on the page.", "the field is on the page", "not found");
         await guardInput();
+        refuseFrame(await isolated<string>(`(() => { const a = document.activeElement; return a ? a.tagName : ""; })()`));
         if (f.hadText) {
           await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
           await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 });
         }
-        if (value) { await guardInput(); await cdp.send("Input.insertText", { text: value }); }
+        if (value) {
+          await guardInput();
+          refuseFrame(await isolated<string>(`(() => { const a = document.activeElement; return a ? a.tagName : ""; })()`));
+          await cdp.send("Input.insertText", { text: value });
+        }
         await settle();
         const got = await evaluate<string | null>(pageCall(fieldValue, step.target));
         // Masked or formatted fields (phone, card) may show it differently: only an empty field is a failure.
@@ -348,9 +386,23 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
   };
 
   let current = -1;
+  // Values asked at run are never stored, but a check on the field they were typed into, a console line or a
+  // request URL can echo one back: every copy in the result becomes "(asked value)". Under 3 characters is left,
+  // or every message would be shredded.
+  const asked = Object.values(opts.values || {})
+    .filter((v): v is string => typeof v === "string" && v.length >= 3)
+    // A check's "actual" is cut at 300 characters (page-fns `shown`): hide that cut too.
+    .flatMap((v) => [v, encodeURIComponent(v), ...(v.length > 300 ? [v.slice(0, 300)] : [])])
+    .sort((a, b) => b.length - a.length);
+  const hide = (s: string): string => asked.reduce((out, v) => out.split(v).join("(asked value)"), s);
   const done = (r: Omit<RunResult, "startedAt" | "durationMs" | "consoleErrors" | "failedRequests">): RunResult => {
     off();
-    return { ...r, startedAt, durationMs: now() - startedAt, consoleErrors, failedRequests };
+    const out: RunResult = { ...r, startedAt, durationMs: now() - startedAt, consoleErrors: consoleErrors.map(hide), failedRequests: failedRequests.map(hide) };
+    for (const k of ["message", "expected", "actual"] as const) {
+      const v = out[k];
+      if (typeof v === "string") out[k] = hide(v);
+    }
+    return out;
   };
   try {
     await cdp.send("Page.enable");
@@ -362,7 +414,7 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
       mainFrame = tree?.frameTree?.frame?.id || "";
     } catch { /* events will tell */ }
     opts.onProgress?.({ index: -1, total: test.steps.length, label: `Opening ${test.startUrl}` });
-    await cdp.send("Page.navigate", { url: test.startUrl });
+    await navigate(test.startUrl);
     loading = true;
     await settle();
     for (let i = 0; i < test.steps.length; i++) {

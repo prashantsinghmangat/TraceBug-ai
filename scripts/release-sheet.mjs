@@ -244,7 +244,7 @@ p("## 4. MCP registry", "",
   "**Description on the registry** (from `server.json`, must be ≤ 100 chars):",
   fence("text", `${server.description} (${server.description.length} chars)`),
   "PowerShell (`mcp-publisher` is not on PATH, so call it with `&` and the full path). Run both from `packages\\tracebug`, where `server.json` lives. Let the login finish (\"Successfully logged in\") before publishing; an interrupted login leaves an expired token and publish fails with 401 — just log in again.",
-  fence("powershell", "cd D:\\Project\\TraceBug-ai\\packages\\tracebug"),
+  fence("powershell", `cd ${join(ROOT, "packages", "tracebug")}`), // this checkout, wherever it is
   fence("powershell", "& C:\\tools\\mcp-publisher.exe login github"),
   fence("powershell", "& C:\\tools\\mcp-publisher.exe publish"),
   fence("powershell", "cd ..\\.."),

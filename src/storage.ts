@@ -286,9 +286,9 @@ function saveSessions(sessions: StoredSession[]): boolean {
   // Mutate `sessions` in place as we trim so the caller's array (and the shared
   // _cachedSessions, which is passed straight in on flush) stays in sync with
   // what actually persisted.
-  const commit = (next: StoredSession[]): boolean => {
+  const commit = (next: StoredSession[], json?: string): boolean => {
     try {
-      localStorage.setItem(SESSIONS_KEY, JSON.stringify(next));
+      localStorage.setItem(SESSIONS_KEY, json ?? JSON.stringify(next));
       sessions.length = 0;
       sessions.push(...next);
       return true;
@@ -297,29 +297,52 @@ function saveSessions(sessions: StoredSession[]): boolean {
     }
   };
 
-  // 1) Drop oldest UNSAVED sessions one at a time. Sessions the user
+  // 1) Drop the fewest oldest UNSAVED sessions that fit. Sessions the user
   //    explicitly saved (saved === true) are never evicted — only their own
   //    Delete / Clear All removes them. The MOST-RECENTLY-UPDATED session is
   //    also protected: it's the one whose write triggered this flush. (The
   //    array is creation-ordered, so the tail is not necessarily it — e.g.
   //    the user may be annotating an older session opened from a list.)
-  const working = sessions.slice();
+  let working = sessions.slice();
   let active: StoredSession | undefined;
   for (const s of working) {
     if (!active || (s.updatedAt || 0) >= (active.updatedAt || 0)) active = s;
   }
-  let dropped = 0;
-  let idx: number;
-  while ((idx = working.findIndex((s) => !s.saved && s !== active)) !== -1) {
-    working.splice(idx, 1);
-    dropped++;
-    if (commit(working)) {
+  const evictable: number[] = [];
+  working.forEach((s, i) => { if (!s.saved && s !== active) evictable.push(i); });
+  if (evictable.length) {
+    // Each session is serialised once; a trial only re-joins those pieces.
+    // The drop count gallops (1, 2, 4…) then binary-searches down — fewer
+    // sessions never take more room — so a full store costs O(log n) trial
+    // writes, not one full re-serialisation per dropped session. Each success
+    // lowers the count, so the last successful write is the smallest drop.
+    let pieces: string[] | null = null;
+    try { pieces = working.map((s) => JSON.stringify(s)); } catch {}
+    const tryDrop = (k: number): boolean => {
+      const gone = new Set(evictable.slice(0, k));
+      const keep = (_: unknown, i: number) => !gone.has(i);
+      return commit(working.filter(keep), pieces ? `[${pieces.filter(keep).join(",")}]` : undefined);
+    };
+    const n = evictable.length;
+    let fails = 0; // largest count known not to fit (0 = the full write above)
+    let fits = 0;  // smallest count known to fit (0 = none yet)
+    for (let k = 1; ; k = Math.min(k * 2, n)) {
+      if (tryDrop(k)) { fits = k; break; }
+      fails = k;
+      if (k === n) break;
+    }
+    if (fits) {
+      while (fits - fails > 1) {
+        const mid = (fails + fits) >> 1;
+        if (tryDrop(mid)) fits = mid; else fails = mid;
+      }
       emitStorageWarning({
         code: "unsaved_evicted",
-        message: `Browser storage full — removed ${dropped} old unsaved session${dropped === 1 ? "" : "s"} to make room. Saved tickets were kept.`,
+        message: `Browser storage full — removed ${fits} old unsaved session${fits === 1 ? "" : "s"} to make room. Saved tickets were kept.`,
       });
       return true;
     }
+    working = working.filter((s) => s.saved || s === active);
   }
 
   // 2) Only saved tickets + the active session remain — trial-halve the
@@ -516,18 +539,22 @@ export function updateSessionError(
 
 // ── Delete a single session ───────────────────────────────────────────────
 
-export function deleteSession(sessionId: string): void {
+/** Returns false when the write was refused: the session is then still
+ *  stored, and the cache (with any unflushed edits) is left as it was. */
+export function deleteSession(sessionId: string): boolean {
   // Best-effort flush of pending mutations — this can be REFUSED when storage
   // is full, which is exactly when users delete tickets to free space. So the
   // survivor list is built from the CACHE, not from disk: the cache holds any
   // un-flushed mutations that a stale disk read would silently drop.
   flushPendingEvents();
   const remaining = getCachedSessions().filter((s) => s.sessionId !== sessionId);
-  // Invalidate before writing so a stale pending flush can't resurrect the
-  // deleted session or overwrite the new state.
+  if (!saveSessions(remaining)) return false;
+  // Invalidate only after the write landed (flushPendingEvents above already
+  // cancelled any pending flush, and nothing runs in between), so the next
+  // read re-hydrates the new state and a failure keeps the cache intact.
   invalidateCache();
-  saveSessions(remaining);
   emitTicketsChanged();
+  return true;
 }
 
 // ── Add annotation to session ────────────────────────────────────────────

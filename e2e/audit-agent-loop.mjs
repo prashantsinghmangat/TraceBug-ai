@@ -20,8 +20,8 @@ import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { mcpCall } from "./mcp-call.mjs";
+import { ROOT } from "./paths.mjs";
 
-const ROOT = "D:/Project/TraceBug-ai";
 const SDK = join(ROOT, "website/public/tracebug-sdk.js");
 const PORT = 4223;
 const ORIGIN = `http://127.0.0.1:${PORT}`;

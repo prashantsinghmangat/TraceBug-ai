@@ -7,14 +7,17 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 (function (root) {
+  // Sign-in waits on the user; the rest answer in seconds (A-38).
   function msg(type, extra) {
     return new Promise((resolve) => {
+      const timer = type === "tb:tracker:connect" ? null : setTimeout(() => resolve(null), 90000);
       try {
         chrome.runtime.sendMessage(Object.assign({ type }, extra || {}), (res) => {
           void chrome.runtime.lastError;
+          clearTimeout(timer);
           resolve(res || null);
         });
-      } catch { resolve(null); }
+      } catch { clearTimeout(timer); resolve(null); }
     });
   }
 

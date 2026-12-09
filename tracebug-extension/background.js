@@ -1891,7 +1891,18 @@ async function forwardAutoStopToTabs(message) {
       try { await injectSDK(recordingTab); } catch {}
     }
 
-    const tabs = await chrome.tabs.query({});
+    // EXT-1: the finished recording goes only to the tab that made it — the
+    // content script reads the video from storage and hands it to the page,
+    // so a broadcast gave every TraceBug-enabled site the user's recording.
+    // No known tab: broadcast without the recording; the recording page pulls
+    // it through tb:rec:last-recording, which checks the owner origin.
+    let target = recordingTab;
+    if (target == null) {
+      const owner = await recordingOwner();
+      if (owner && owner.tabId != null) target = owner.tabId;
+    }
+    const tabs = target != null ? [{ id: target }] : await chrome.tabs.query({});
+    const outgoing = target != null ? message : { ...message, recording: null };
     for (const tab of tabs) {
       if (!tab.id) continue;
       // sendMessage may set lastError when the page is in bfcache or no
@@ -1900,7 +1911,7 @@ async function forwardAutoStopToTabs(message) {
       // Chrome doesn't print the "Unchecked runtime.lastError" warning.
       await new Promise((resolve) => {
         try {
-          chrome.tabs.sendMessage(tab.id, message, () => {
+          chrome.tabs.sendMessage(tab.id, outgoing, { frameId: 0 }, () => {
             void chrome.runtime.lastError; // touched intentionally
             resolve();
           });
@@ -1998,6 +2009,20 @@ function sessionSet(obj) {
   return new Promise((resolve) => {
     try { chrome.storage.session.set(obj, () => { void chrome.runtime.lastError; resolve(); }); }
     catch { resolve(); }
+  });
+}
+
+/** For a read that feeds a write of the same key: rejects instead of
+ *  answering a fallback that the write would then store over everything (A-36). */
+function localGetStrict(keys) {
+  return new Promise((resolve, reject) => {
+    try {
+      chrome.storage.local.get(keys, (r) => {
+        const err = chrome.runtime.lastError;
+        if (err) reject(new Error(err.message || "storage error"));
+        else resolve(r || {});
+      });
+    } catch (e) { reject(e); }
   });
 }
 
@@ -2796,7 +2821,7 @@ const TRACKER_DEFAULT_KEY = "tb_tracker_default_v1";
 const DEVICE_FLOW_KEY = "tb_device_flow_v1";
 
 const trackerAuthStore = {
-  read: async () => (await localGet([TRACKER_AUTH_KEY], {}))[TRACKER_AUTH_KEY] || {},
+  read: async () => (await localGetStrict([TRACKER_AUTH_KEY]))[TRACKER_AUTH_KEY] || {},
   write: (map) => localSet({ [TRACKER_AUTH_KEY]: map }),
 };
 
@@ -2894,7 +2919,8 @@ function siteOrigin(origin) {
 async function rememberForSite(req, tracker, account, container, fields) {
   const origin = siteOrigin(req && req.origin);
   if (!origin || req.incognito) return;
-  const all = (await localGet([SITES_KEY], {}))[SITES_KEY] || {};
+  let all;
+  try { all = (await localGetStrict([SITES_KEY]))[SITES_KEY] || {}; } catch { return; } // a convenience: skip, never wipe
   const site = all[origin] || { picks: {} };
   site.at = Date.now();
   site.picks = site.picks || {};
@@ -2917,7 +2943,8 @@ async function siteChoice(origin, tracker, account) {
 }
 
 async function forgetSitesFor(tracker) {
-  const all = (await localGet([SITES_KEY], {}))[SITES_KEY] || {};
+  let all;
+  try { all = (await localGetStrict([SITES_KEY]))[SITES_KEY] || {}; } catch { return; }
   for (const o of Object.keys(all)) {
     const picks = (all[o] && all[o].picks) || {};
     for (const k of Object.keys(picks)) if (k.indexOf(tracker + "|") === 0) delete picks[k];
@@ -3109,7 +3136,8 @@ async function finishConnect(api, adapter, tokens) {
 // the token that still works). Checked on every tracker UI call.
 
 async function dropGitHubToken() {
-  const all = (await localGet([INT_KEY], {}))[INT_KEY] || {};
+  let all;
+  try { all = (await localGetStrict([INT_KEY]))[INT_KEY] || {}; } catch { return; }
   if (!all.github || !all.github.token) return;
   delete all.github.token;
   await localSet({ [INT_KEY]: all });
@@ -3442,7 +3470,8 @@ async function saveTrackerToken(api, adapter, message) {
   // both stored for a moment, any status call in between (enforceOneGitHub)
   // would keep the sign-in and drop the new token, leaving neither.
   if (adapter.id === "github") await api.forgetOAuth(trackerAuthStore, "github");
-  const all = (await localGet([INT_KEY], {}))[INT_KEY] || {};
+  let all;
+  try { all = (await localGetStrict([INT_KEY]))[INT_KEY] || {}; } catch { return { error: "TraceBug couldn't read its settings. Try again." }; }
   all[adapter.id] = Object.assign({}, all[adapter.id] || {}, { [field]: secret });
   await localSet({ [INT_KEY]: all });
   const back = (((await localGet([INT_KEY], {}))[INT_KEY] || {})[adapter.id] || {})[field];
@@ -3467,7 +3496,8 @@ async function saveJiraToken(api, message) {
   const container = typeof message.container === "string" ? message.container.trim().slice(0, 300) : "";
   const r = await api.checkTrackerSecret("jira", secret, container, undefined, { site, email });
   if (!r.ok) return { error: r.error, code: r.code };
-  const all = (await localGet([INT_KEY], {}))[INT_KEY] || {};
+  let all;
+  try { all = (await localGetStrict([INT_KEY]))[INT_KEY] || {}; } catch { return { error: "TraceBug couldn't read its settings. Try again." }; }
   const prev = all.jira || {};
   const sameSite = api.normalizeJiraSite(prev.site || "") === r.site;
   all.jira = { site: r.site, token: secret };
@@ -3770,6 +3800,14 @@ const TEST_EXT_VERBS = ["tb:tests:list", "tb:tests:get", "tb:tests:save", "tb:te
 // The tab a page saved each test from (a recorded test's capture lives in that
 // page), so Home's "Save as ticket" can open the ticket there. Session storage:
 // tab ids mean nothing after the browser restarts.
+// Saved tests and Replay are Home's alone. player.html is web-accessible, so
+// any site can open it as a top-level page (A-41).
+function isHomeSender(sender) {
+  let base = "";
+  try { base = chrome.runtime.getURL(""); } catch {}
+  const b = typeof TraceBugProviderBridge !== "undefined" ? TraceBugProviderBridge : null;
+  return !!(b && base && b.validateExtensionPageSender(sender, chrome.runtime.id, base, ["home.html"]));
+}
 const TEST_TABS_KEY = "tb_test_tabs";
 async function rememberTestTab(testId, tabId) {
   if (typeof testId !== "string" || typeof tabId !== "number") return;
@@ -3779,6 +3817,15 @@ async function rememberTestTab(testId, tabId) {
     const keys = Object.keys(next);
     for (const k of keys.slice(0, Math.max(0, keys.length - 50))) delete next[k];
     await chrome.storage.session.set({ [TEST_TABS_KEY]: next });
+  } catch { /* best effort */ }
+}
+
+async function forgetTestTab(testId) {
+  try {
+    const cur = (await chrome.storage.session.get(TEST_TABS_KEY))[TEST_TABS_KEY] || {};
+    if (!(testId in cur)) return;
+    delete cur[testId];
+    await chrome.storage.session.set({ [TEST_TABS_KEY]: cur });
   } catch { /* best effort */ }
 }
 
@@ -3794,7 +3841,7 @@ async function openTestTicket(store, id) {
   const gone = { ok: false, code: "no_tab", error: "The tab it was recorded in is closed or has moved on. Open the site, then TraceBug's Saved captures, to save the ticket." };
   if (typeof tabId !== "number") return gone;
   let res = null;
-  try { res = await chrome.tabs.sendMessage(tabId, { type: "TB_OPEN_TICKET", origin: t.origin, sessionId: t.fromSessionId }); } catch { res = null; }
+  try { res = await chrome.tabs.sendMessage(tabId, { type: "TB_OPEN_TICKET", origin: t.origin, sessionId: t.fromSessionId }, { frameId: 0 }); } catch { res = null; }
   if (!res || res.ok !== true) return gone;
   try {
     const tab = await chrome.tabs.update(tabId, { active: true });
@@ -3816,7 +3863,7 @@ async function handleTestMessage(message, sender) {
   const store = testStore();
   if (!store) return { ok: false, code: "unavailable", error: "The test store is unavailable." };
   const caller = ticketCaller(sender);
-  if (!caller) return { ok: false, code: "rejected", error: "Rejected." };
+  if (!caller || (caller.ext && !isHomeSender(sender))) return { ok: false, code: "rejected", error: "Rejected." };
   const verbs = caller.ext ? TEST_EXT_VERBS : TEST_PAGE_VERBS;
   if (verbs.indexOf(message.type) === -1) return { ok: false, code: "rejected", error: "Unsupported request type." };
   const data = message.data && typeof message.data === "object" ? message.data : {};
@@ -3828,7 +3875,11 @@ async function handleTestMessage(message, sender) {
   switch (message.type) {
     case "tb:tests:list": return store.listTests(scope);
     case "tb:tests:get": return store.getTest(data.id, scope);
-    case "tb:tests:delete": return store.removeTest(data.id, scope);
+    case "tb:tests:delete": {
+      const removed = await store.removeTest(data.id, scope);
+      if (removed && removed.ok) await forgetTestTab(data.id);
+      return removed;
+    }
     case "tb:tests:runs": return store.listRuns(data.id, scope);
     case "tb:tests:record": return startTestRecording(data.url);
     case "tb:tests:open-ticket": return openTestTicket(store, data.id);
@@ -3940,7 +3991,7 @@ function broadcastReplay(type, extra) {
 
 async function handleReplayMessage(message, sender) {
   const caller = ticketCaller(sender);
-  if (!caller || !caller.ext) return { ok: false, code: "rejected", error: "Rejected." };
+  if (!caller || !caller.ext || !isHomeSender(sender)) return { ok: false, code: "rejected", error: "Rejected." };
   const data = message.data && typeof message.data === "object" ? message.data : {};
   switch (message.type) {
     case "tb:replay:status": return { ok: true, available: replayAvailable(), running: replayState() };
@@ -3970,6 +4021,17 @@ async function releaseOrphanReplayTab() {
   try { await debuggerApi().detach({ tabId: id }); } catch { /* not attached: nothing to do */ }
 }
 setTimeout(() => { releaseOrphanReplayTab(); }, 0);
+
+// A failed run's tab that the user then browses in is theirs now: the next
+// run opens a new tab instead of sending that page to about:blank (A-19).
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  if (_replay || !info || info.status !== "loading") return;
+  let id = _replayTabId;
+  if (id == null) { try { id = (await chrome.storage.session.get(REPLAY_TAB_KEY))[REPLAY_TAB_KEY]; } catch {} }
+  if (tabId !== id || _replay) return;
+  _replayTabId = null;
+  try { await chrome.storage.session.remove(REPLAY_TAB_KEY); } catch {}
+});
 
 async function reusableReplayTab() {
   let id = _replayTabId;
@@ -4030,6 +4092,7 @@ function replayStopMessage(why) {
     case "closed": return "The replay tab was closed.";
     case "extension-frame": return "Another extension kept putting its own frame into the page, and Chrome won't let TraceBug control a tab that shows another extension's frame. Turn that extension off for this site (or replay in a profile without it), then press Replay again.";
     case "taken": return "Another tool (DevTools or an extension) took over the replay tab's debugger.";
+    case "hung": return "The page stopped responding (a script kept it busy), so Replay let go of it.";
   }
   return "Stopped before the end.";
 }
@@ -4041,6 +4104,8 @@ function replayStopMessage(why) {
 // the gap is retried once.
 const REPLAY_REATTACH_MAX = 6;
 const REPLAY_REATTACH_TRIES = 8;
+/** A debugger command with no answer this long means the page is stuck (A-18). */
+const REPLAY_CMD_TIMEOUT_MS = 30000;
 
 async function runReplay(test, tabId, values, homeTabId) {
   const target = { tabId };
@@ -4091,11 +4156,26 @@ async function runReplay(test, tabId, values, homeTabId) {
   };
   dbg.onEvent.addListener(onEvent);
   dbg.onDetach.addListener(onDetach);
+  // A page that never yields (while(true){}) never answers a command: Stop was
+  // only seen between commands. Stop, or no answer in time, detaches, which
+  // ends the command (A-18).
+  const bounded = (method, params) => new Promise((resolve, reject) => {
+    let done = false;
+    const end = (fn, v) => { if (done) return; done = true; clearInterval(poll); clearTimeout(cap); fn(v); };
+    const cut = (why) => {
+      giveUp(why);
+      try { dbg.detach(target).catch(() => {}); } catch {}
+      end(reject, new Error("The debugger was detached."));
+    };
+    const poll = setInterval(() => { if (!_replay || _replay.stop) cut("user"); }, 250);
+    const cap = setTimeout(() => cut("hung"), method === "Page.navigate" ? 45000 : REPLAY_CMD_TIMEOUT_MS);
+    dbg.sendCommand(target, method, params).then((v) => end(resolve, v), (e) => end(reject, e));
+  });
   const cdp = {
     send: async (method, params) => {
       for (let k = 0; ; k++) {
         if (reattaching && !(await reattaching)) throw new Error("The debugger was detached.");
-        try { return await dbg.sendCommand(target, method, params || {}); } catch (e) {
+        try { return await bounded(method, params || {}); } catch (e) {
           const msg = String((e && e.message) || e);
           // Attached, but Chrome refuses the tab while another extension's frame is in it.
           if (/chrome-extension:\/\//.test(msg)) {
@@ -4128,7 +4208,20 @@ async function runReplay(test, tabId, values, homeTabId) {
     if (reattaching) await reattaching;
     if (detached && result.result === "error") result = Object.assign({}, result, { result: "stopped" });
     if (result.result === "stopped") result.message = replayStopMessage(_replay && _replay.why);
+    // A page that left the test's site (an SSO hop, another signed-in site)
+    // is not the user's to keep in a run that can be exported or sent to AI.
+    let shotOrigin = "";
     if (result.result === "failed" && !detached) {
+      try {
+        const o = await cdp.send("Runtime.evaluate", { expression: "location.origin", returnByValue: true });
+        shotOrigin = o && o.result ? String(o.result.value || "") : "";
+      } catch {}
+    }
+    // An asked-at-run value (an OTP, an email) typed into anything but a
+    // password box is still readable on screen: no picture then (A-39).
+    const askedRan = test.steps.some((s, i) => s.askAtRun && (typeof result.failedStep !== "number" || i <= result.failedStep) &&
+      !(s.target && String(s.target.type || "").toLowerCase() === "password"));
+    if (result.result === "failed" && !detached && shotOrigin === test.origin && !askedRan) {
       // The page's masked regions (tb-mask / tb-block) are painted as solid
       // boxes first (src/mask-regions.ts); if that fails, the run keeps no
       // screenshot rather than one that shows them.

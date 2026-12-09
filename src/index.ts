@@ -123,7 +123,7 @@ import { showRecordingHUD, hideRecordingHUD, flashRecordingHUD } from "./ui/reco
 import { startDomRecording, stopDomRecording, stashDomReplay, clearStashedDomReplay } from "./rrweb-recorder";
 import { showCaptureBlockedNotice, showActionToast, showToast } from "./ui/toast";
 import { eventsCaptureFidelityWarning, framesCaptureWarning } from "./replay-fidelity";
-import { isVideoOffered, takeLastEndReason } from "./video-recorder";
+import { isVideoOffered, takeLastEndReason, isExtensionContext } from "./video-recorder";
 import { endReasonText, MASKED_VIDEO_TEXT } from "./recording-end";
 import { hasMaskedRegions } from "./mask-regions";
 import {
@@ -527,7 +527,7 @@ class TraceBugSDK {
     // installed, plus anything that bypassed them (axios with cached XHR
     // reference, service workers, polyfills). Reads from the browser's
     // resource timing buffer so we never miss a network call again.
-    this.cleanups.push(collectPerformanceNetwork(emit));
+    this.cleanups.push(collectPerformanceNetwork(emit, () => this.recording && !!this.sessionId));
     // Eager error capture: window.onerror + unhandledrejection only.
     // These don't pollute call stacks of unrelated code, so they stay
     // attached for the full SDK lifetime. The console.* wrappers (which
@@ -786,11 +786,11 @@ class TraceBugSDK {
       const storedUser = localStorage.getItem("tracebug_user");
       if (storedUser) {
         const user = JSON.parse(storedUser);
-        const sessions = getAllSessions();
-        const session = sessions.find(s => s.sessionId === id);
+        // Through the cache: a direct write was overwritten by the next flush.
+        const session = getCachedSessions().find(s => s.sessionId === id);
         if (session) {
           session.user = user;
-          localStorage.setItem("tracebug_sessions", JSON.stringify(sessions));
+          scheduleFlush();
         }
       }
     } catch {}
@@ -1008,7 +1008,8 @@ class TraceBugSDK {
   /**
    * Open the ticket for a capture still kept on this page (a recorded test's
    * capture, from Home's "Save as ticket"). Resolves false when this page no
-   * longer has that capture or the ticket is already open.
+   * longer has that capture. A ticket already open here counts as opened: the
+   * caller brings the tab forward, rather than saying the tab is gone (A-20).
    */
   async openTicketForCapture(sessionId: string): Promise<boolean> {
     const root = document.getElementById("tracebug-root");
@@ -1016,7 +1017,7 @@ class TraceBugSDK {
     const { getCachedSessions } = await import("./storage");
     if (!getCachedSessions().some((s) => s.sessionId === sessionId)) return false;
     const m = await import("./ui/quick-bug");
-    if (m.isQuickBugOpen()) return false;
+    if (m.isQuickBugOpen()) return true;
     await m.showQuickBugCapture(root, { sessionId });
     return true;
   }
@@ -1658,6 +1659,9 @@ class TraceBugSDK {
    * Free, no plan gate.
    */
   async signIn() {
+    // The extension never uploads: its sharing is a secret Gist from Home. A
+    // host page must not reach the retired cloud path through the SDK (A-46).
+    if (isExtensionContext()) throw new Error("cloud_unavailable_in_extension");
     const ep = resolveCloudEndpoint(this.config?.cloudEndpoint);
     return getBridge(ep).signIn();
   }
@@ -1689,6 +1693,7 @@ class TraceBugSDK {
    * by this call — sharing to cloud is purely additive.
    */
   async shareReport(options?: ShareReportOptions): Promise<ShareLinkResult> {
+    if (isExtensionContext()) throw new Error("cloud_unavailable_in_extension");
     const ep = resolveCloudEndpoint(options?.cloudEndpoint || this.config?.cloudEndpoint);
     const bridge = getBridge(ep);
     const auth = await bridge.checkAuth();
@@ -1854,15 +1859,11 @@ class TraceBugSDK {
   /** Flag the current session as a bug */
   markAsBug(): void {
     if (!this.sessionId) return;
-    const sessions = getAllSessions();
-    const session = sessions.find(s => s.sessionId === this.sessionId);
+    // Through the cache: a direct write was overwritten by the next flush.
+    const session = getCachedSessions().find(s => s.sessionId === this.sessionId);
     if (session) {
       session.isBug = true;
-      // Persist by re-saving
-      try {
-        const key = "tracebug_sessions";
-        localStorage.setItem(key, JSON.stringify(sessions));
-      } catch {}
+      scheduleFlush();
     }
   }
 
@@ -1986,11 +1987,10 @@ class TraceBugSDK {
     // Also attach to current session in storage
     if (this.sessionId) {
       try {
-        const sessions = getAllSessions();
-        const session = sessions.find(s => s.sessionId === this.sessionId);
+        const session = getCachedSessions().find(s => s.sessionId === this.sessionId);
         if (session) {
           session.user = user;
-          localStorage.setItem("tracebug_sessions", JSON.stringify(sessions));
+          scheduleFlush();
         }
       } catch {}
     }
@@ -2279,6 +2279,12 @@ class TraceBugSDK {
     try { saveStorageSnapshot(sessionId, captureStorageSnapshot()); } catch {}
   }
 
+  // Per-session repro throttle. An app that throws every frame used to pay a
+  // storage snapshot plus a repro pass over every event per error; now errors
+  // that arrive while a repro is pending, or within 1 s of the last one, only
+  // update the message it will use (the newest error still wins).
+  private _errorRepro = new Map<string, { timer: ReturnType<typeof setTimeout> | null; msg: string; stack?: string; lastAt: number }>();
+
   private processError(
     sessionId: string,
     errorMessage?: string,
@@ -2286,24 +2292,43 @@ class TraceBugSDK {
   ): void {
     if (!errorMessage) return;
     // Storage as the error happened — before the app or the reporter changes it.
-    this._snapshotStorage(sessionId);
+    // Only the first snapshot per session is kept, so skip the capture after it.
+    if (!getCachedSessions().find((s) => s.sessionId === sessionId)?.storageSnapshot) {
+      this._snapshotStorage(sessionId);
+    }
+
+    let st = this._errorRepro.get(sessionId);
+    if (!st) {
+      if (this._errorRepro.size > 20) {
+        for (const [k, v] of this._errorRepro) if (!v.timer) this._errorRepro.delete(k);
+      }
+      st = { timer: null, msg: "", lastAt: 0 };
+      this._errorRepro.set(sessionId, st);
+    }
+    st.msg = errorMessage;
+    st.stack = errorStack;
+    if (st.timer) return;
+    const state = st;
 
     // Small delay so the error event itself is stored first
-    setTimeout(() => {
-      const sessions = getAllSessions();
-      const session = sessions.find((s) => s.sessionId === sessionId);
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      state.lastAt = Date.now();
+      // The live cache, not getAllSessions(): that deep-clones every session
+      // while a flush is pending. Repro generation only reads the events.
+      const session = getCachedSessions().find((s) => s.sessionId === sessionId);
       if (!session) return;
 
       const result = generateReproSteps(
         session.events,
-        errorMessage,
-        errorStack
+        state.msg,
+        state.stack
       );
 
       updateSessionError(
         sessionId,
-        errorMessage,
-        errorStack,
+        state.msg,
+        state.stack,
         result.reproSteps,
         result.errorSummary
       );
@@ -2311,7 +2336,7 @@ class TraceBugSDK {
       console.info(
         "[TraceBug] Bug report generated. Click the bug button to view reproduction steps."
       );
-    }, 100);
+    }, Math.max(100, state.lastAt + 1000 - Date.now()));
   }
 
   /**
