@@ -5,7 +5,7 @@ works on or with TraceBug. It covers what the product does today, including
 the Site Audit (1.12), GitHub issue creation (1.14), and Home, saved tests and Replay (2.0), how it helps remove
 front-end issues, and where everything lives. Details are in the linked docs; this page is the map.
 
-Last updated: 2026-12-04 (version 2.0.0, not published yet; 1.14.0 is live).
+Last updated: 2026-12-09 (version 2.0.0, live).
 
 ---
 
@@ -189,8 +189,8 @@ Full API: [api-reference.md](api-reference.md). Options: [configuration.md](conf
 
 ## 9. Status and what's next
 
-- 1.14.0 (GitHub issues) is live on the Chrome Web Store, AMO, npm and the MCP Registry.
-- 2.0.0 (Home, Jira, saved tests + Replay, Write it for me, Share link, agent fixes) is built and not published yet.
+- 2.0.0 (Home, Jira, saved tests + Replay, Write it for me, Share link, agent fixes) is live on the Chrome Web Store,
+  AMO, npm and the MCP Registry. Replay runs in Chrome and Edge; Firefox saves tests and exports them as Playwright.
 - GitHub sign-in is Chrome-only; Firefox uses a token. Linear sign-in and attachments are off for now.
 - Known limits: automated checks find only part of accessibility problems;
   performance figures come from one local page load, not field data; the

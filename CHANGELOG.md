@@ -4,6 +4,34 @@ All notable changes to TraceBug are documented here.
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-09
+
+**Security and reliability fixes for 2.0.0.** No new features. Update if you use the extension, the SDK or the MCP server.
+
+### Security
+
+- Pressing the browser's **Stop sharing** now sends the finished recording only to the tab that recorded it. Before, every open tab with TraceBug on could receive it.
+- Exported `.html` reports escape captured page text properly. A page could log text that ran as script when the report was opened.
+- The DOM replay inside an exported report no longer loads the captured site's images, fonts or styles from the web when opened (the export now blocks all remote loads).
+- Replay won't type or click into a frame from another site, and a page can't fake which element has focus.
+- Values asked for at run time never end up in a run's results or failure screenshot.
+- Email and phone fields named only by their label are now redacted too.
+- Tokens in URL paths are redacted in saved-test Playwright specs, run exports, repro steps and click text.
+- The MCP server refuses network paths before touching the file.
+
+### Fixed
+
+- Re-saving a ticket can no longer delete its saved video if the upload fails or the tab closes.
+- Replay stops with "The page stopped responding" instead of hanging, says "Couldn't open <url>" when the start page fails, and Home no longer shows a run that already ended.
+- "Opened in Home" and "Removed" only show when that actually happened; failures say what went wrong instead of "storage is full".
+- Settings and connection saves no longer overwrite each other after a failed read.
+- Firefox wording no longer offers Replay (Chrome and Edge only); Firefox exports the Playwright test.
+- Lower memory and storage use while capturing on busy pages.
+- A recorded test now replays going back to a page with the browser's Back button or Escape as a "Go to" step. Before, it waited for that page after the last click and failed every run.
+- When a run fails waiting for a page, the prompt for your AI agent says the test may be missing a step, instead of asking it to fix an app that isn't broken.
+- Recording a test no longer warns about canvas content: a test replays your clicks, not the picture.
+- Short "Saved as test" notices stay on one line, and no longer cover the ticket's own "Open test in Home" button.
+
 ## [2.0.0] - 2026-12-08
 
 **Home: your bugs in one place, never uploaded.** The extension gets a home page with every ticket saved in this browser, from every site, each one opening into Console, Network, Actions and an Agent tab that hands it to Claude Code, Cursor, VS Code, Codex or Windsurf. Saved tickets move out of the website's storage into TraceBug's own. Site Audits, connections, usage, an optional account and a getting-started list live there too. Captures can become **saved tests** that **Replay** in Chrome and Edge after a fix: a pass proves the bug is gone, and a failure goes straight to your AI agent. Inspect also learns React: it names the component and the file and line behind an element. No account is needed for any of it, and nothing leaves your browser unless you send it.

@@ -1252,6 +1252,17 @@ const WHATS_NEW_KEY = "tb_whats_new";
 const WHATS_NEW = {
   // Shown to people updating from 1.13 or 1.14 (1.14.0 shipped without a card,
   // so its headline, GitHub issues, rides along in the last line).
+  // 2.0.1 is a security fix. People updating straight from 1.x land on "2.0.1",
+  // so it repeats the 2.0 lines; people already on 2.0.0 see them once more.
+  "2.0.1": {
+    label: "New in 2.0",
+    lines: [
+      "Home: every ticket you saved, with its recording, from every site (the house icon above)",
+      "Send to GitHub or Jira, and Write it for me fills the ticket with on-device AI",
+      "Save a bug as a test, then Replay it after the fix (Chrome, Edge)",
+      "2.0.1: security and reliability fixes",
+    ],
+  },
   "2.0.0": {
     label: "New in 2.0.0",
     lines: [
