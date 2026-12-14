@@ -14,7 +14,7 @@ import type { TraceBugEvent } from "../types";
 import { testCounts, hasActions, removeStep, destructiveStep, editStepValue, stepsFromEvents, startUrlOnSite } from "../test-steps";
 import { saveTestToStore } from "../test-store-client";
 import { escapeHtml, setInnerHTML } from "./helpers";
-import { showActionToast } from "./toast";
+import { showActionToast, showToast } from "./toast";
 
 const DIALOG_ID = "tb-qb-save-test";
 
@@ -199,6 +199,9 @@ export function openSaveTestDialog(modal: HTMLElement, root: HTMLElement, initia
       }
       close();
       try { opts.onSaved?.(res.test.id); } catch { /* the toast still shows */ }
+      // The ticket window shows its own "Open test in Home" (onSaved): a second
+      // button in the toast would cover it and do the same thing.
+      if (opts.onSaved) { showToast("✓ Saved as test", root); return; }
       const hash = "#test/" + encodeURIComponent(res.test.id);
       showActionToast("✓ Saved as test", "Open in Home", () => {
         try { window.dispatchEvent(new CustomEvent("tracebug-open-home", { detail: hash })); } catch { /* no bridge */ }

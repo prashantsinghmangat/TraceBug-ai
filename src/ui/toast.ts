@@ -48,10 +48,16 @@ function _ensureToastStyles(): void {
       font-family: system-ui, -apple-system, sans-serif !important;
       box-shadow: 0 8px 32px rgba(0,0,0,0.4) !important;
       width: max-content !important; max-width: min(620px, calc(100vw - 32px)) !important; line-height: 1.4 !important;
-      display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px 10px !important; box-sizing: border-box !important;
+      display: flex !important; flex-wrap: nowrap !important; align-items: center !important; gap: 8px 10px !important; box-sizing: border-box !important;
     }
     .bt-toast-dismissing { opacity: 0 !important; transform: translateX(-50%) translateY(8px) !important; transition: all 0.3s ease !important; }
-    .bt-toast-action .bt-toast-msg { flex: 1 1 240px !important; min-width: 0 !important; overflow-wrap: anywhere !important; text-align: left !important; }
+    .bt-toast-action .bt-toast-msg { flex: 1 1 auto !important; min-width: 0 !important; overflow-wrap: anywhere !important; text-align: left !important; }
+    /* One row when it fits. On a phone the text takes its own row and the buttons go under it,
+       instead of the text squeezing into a narrow column beside them. */
+    @media (max-width: 520px) {
+      .bt-toast.bt-toast-action { flex-wrap: wrap !important; }
+      .bt-toast-action .bt-toast-msg { flex-basis: 100% !important; }
+    }
     .bt-toast-action .bt-toast-action-btn {
       background: var(--tb-accent, #FF5C6C); color:var(--tb-on-accent, #0B0D14); border: none; border-radius: 6px;
       padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; white-space: nowrap; flex: 0 0 auto;

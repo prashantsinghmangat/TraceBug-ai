@@ -1971,15 +1971,23 @@ var TraceBugExtensionModule = (() => {
   }
   function collectRouteChanges(emit) {
     let lastPath = window.location.pathname;
-    const check = () => {
+    let lastKey = { key: "", at: -Infinity };
+    const KEY_NAV_MS = 1e3;
+    const check = (via) => {
       const current = window.location.pathname;
       if (current !== lastPath) {
         const from = lastPath;
         lastPath = current;
-        emit("route_change", { from, to: current });
+        const byKey = Date.now() - lastKey.at <= KEY_NAV_MS ? lastKey.key : "";
+        emit("route_change", { from, to: current, ...via ? { via } : byKey ? { via: "key", key: byKey } : {} });
       }
     };
-    window.addEventListener("popstate", check);
+    const onPopState = () => check("popstate");
+    const onKey4 = (e2) => {
+      if (e2.key === "Escape") lastKey = { key: e2.key, at: Date.now() };
+    };
+    window.addEventListener("popstate", onPopState);
+    document.addEventListener("keydown", onKey4, { capture: true });
     const origPush = history.pushState.bind(history);
     const origReplace = history.replaceState.bind(history);
     history.pushState = function(...args) {
@@ -1991,7 +1999,8 @@ var TraceBugExtensionModule = (() => {
       check();
     };
     return () => {
-      window.removeEventListener("popstate", check);
+      window.removeEventListener("popstate", onPopState);
+      document.removeEventListener("keydown", onKey4, { capture: true });
       history.pushState = origPush;
       history.replaceState = origReplace;
     };
@@ -21045,10 +21054,16 @@ var TraceBugExtensionModule = (() => {
       font-family: system-ui, -apple-system, sans-serif !important;
       box-shadow: 0 8px 32px rgba(0,0,0,0.4) !important;
       width: max-content !important; max-width: min(620px, calc(100vw - 32px)) !important; line-height: 1.4 !important;
-      display: flex !important; flex-wrap: wrap !important; align-items: center !important; gap: 8px 10px !important; box-sizing: border-box !important;
+      display: flex !important; flex-wrap: nowrap !important; align-items: center !important; gap: 8px 10px !important; box-sizing: border-box !important;
     }
     .bt-toast-dismissing { opacity: 0 !important; transform: translateX(-50%) translateY(8px) !important; transition: all 0.3s ease !important; }
-    .bt-toast-action .bt-toast-msg { flex: 1 1 240px !important; min-width: 0 !important; overflow-wrap: anywhere !important; text-align: left !important; }
+    .bt-toast-action .bt-toast-msg { flex: 1 1 auto !important; min-width: 0 !important; overflow-wrap: anywhere !important; text-align: left !important; }
+    /* One row when it fits. On a phone the text takes its own row and the buttons go under it,
+       instead of the text squeezing into a narrow column beside them. */
+    @media (max-width: 520px) {
+      .bt-toast.bt-toast-action { flex-wrap: wrap !important; }
+      .bt-toast-action .bt-toast-msg { flex-basis: 100% !important; }
+    }
     .bt-toast-action .bt-toast-action-btn {
       background: var(--tb-accent, #FF5C6C); color:var(--tb-on-accent, #0B0D14); border: none; border-radius: 6px;
       padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; white-space: nowrap; flex: 0 0 auto;
@@ -32056,7 +32071,7 @@ ${issueSignatureSlack()}`;
     return { ...s2, label: stepLabel(s2) };
   }
   function stepsFromEvents(events, origin) {
-    var _a2, _b, _c, _d;
+    var _a2, _b, _c, _d, _e, _f;
     const sorted = [...events].sort((a2, b) => a2.timestamp - b.timestamp);
     const steps = [];
     const typed = /* @__PURE__ */ new Map();
@@ -32084,7 +32099,8 @@ ${issueSignatureSlack()}`;
       const ev = actions[idx];
       if (ev.page && ev.page !== page) {
         const path = ev.page;
-        if (ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
+        const notByClick = ev.type === "route_change" && (((_b = ev.data) == null ? void 0 : _b.via) === "popstate" || ((_c = ev.data) == null ? void 0 : _c.via) === "key");
+        if (!notByClick && ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
           const prev = steps[steps.length - 1];
           if (prev && prev.kind === "wait_url") steps[steps.length - 1] = step({ kind: "wait_url", url: path });
           else steps.push(step({ kind: "wait_url", url: path }));
@@ -32093,12 +32109,16 @@ ${issueSignatureSlack()}`;
         }
         page = path;
       }
-      const el = ((_b = ev.data) == null ? void 0 : _b.element) || void 0;
+      const el = ((_d = ev.data) == null ? void 0 : _d.element) || void 0;
       switch (ev.type) {
         case "click": {
           const target = locatorOf(el);
-          if (!target || togglesBox(idx)) break;
-          for (const f2 of ((_c = ev.data) == null ? void 0 : _c.fields) || []) {
+          if (!target) {
+            lastActionAt = -Infinity;
+            break;
+          }
+          if (togglesBox(idx)) break;
+          for (const f2 of ((_e = ev.data) == null ? void 0 : _e.fields) || []) {
             if (!(f2 == null ? void 0 : f2.name) || typed.get(f2.name) === f2.value) continue;
             const fieldTarget = { name: f2.name, ...f2.selector ? { selector: f2.selector } : {} };
             steps.push(f2.value === REDACTED5 ? step({ kind: "type", target: fieldTarget, askAtRun: true }) : step({ kind: "type", target: fieldTarget, value: f2.value }));
@@ -32138,7 +32158,7 @@ ${issueSignatureSlack()}`;
           break;
         case "assertion": {
           const target = locatorOf(el);
-          const check = ((_d = ev.data) == null ? void 0 : _d.check) || {};
+          const check = ((_f = ev.data) == null ? void 0 : _f.check) || {};
           if (!target || !check.kind) break;
           if (check.kind !== "visible" && !check.expected) break;
           steps.push(step({
@@ -32453,6 +32473,10 @@ ${issueSignatureSlack()}`;
         try {
           (_a3 = opts.onSaved) == null ? void 0 : _a3.call(opts, res.test.id);
         } catch (e3) {
+        }
+        if (opts.onSaved) {
+          showToast("\u2713 Saved as test", root);
+          return;
         }
         const hash = "#test/" + encodeURIComponent(res.test.id);
         showActionToast("\u2713 Saved as test", "Open in Home", () => {
@@ -49677,7 +49701,7 @@ First element: \`${exampleSnippet}\``,
       } catch (e2) {
       }
       try {
-        const warning = eventsCaptureFidelityWarning() || framesCaptureWarning();
+        const warning = ((opts == null ? void 0 : opts.asTest) ? null : eventsCaptureFidelityWarning()) || framesCaptureWarning();
         if (warning) {
           showActionToast(warning.message, "Stop", () => {
             this.stopEventsCapture().catch(() => {

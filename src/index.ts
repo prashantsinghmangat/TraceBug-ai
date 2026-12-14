@@ -1348,7 +1348,9 @@ class TraceBugSDK {
     // The capture is already running, so this never blocks it, and a failure
     // here must not take the capture down with it.
     try {
-      const warning = eventsCaptureFidelityWarning() || framesCaptureWarning();
+      // A test replays clicks, not pixels: the canvas warning (and its "record
+      // video" advice) doesn't apply. Clicks inside a frame still aren't recorded.
+      const warning = (opts?.asTest ? null : eventsCaptureFidelityWarning()) || framesCaptureWarning();
       if (warning) {
         showActionToast(warning.message, "Stop", () => {
           this.stopEventsCapture().catch(() => {});

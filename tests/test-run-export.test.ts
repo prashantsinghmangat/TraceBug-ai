@@ -53,6 +53,16 @@ describe('test-run export', () => {
     expect(b.recordedBug).toBe('POST /api/cart → 500');
   });
 
+  it('a failed wait tells the agent the test may be missing a step', () => {
+    const t = { ...test(), steps: [
+      { kind: 'click', label: 'Click "Info"', target: { tag: 'button', text: 'Info' } },
+      { kind: 'wait_url', label: 'Wait for /list', url: '/list' },
+    ] } as SavedTest;
+    const p = testRunPrompt(t, { ...failedRun(), failedStep: 1 });
+    expect(p).toContain('the test is missing a step and the app is fine');
+    expect(testRunPrompt(test(), failedRun())).not.toContain('missing a step');
+  });
+
   it('the chat prompt names the failing step, the diff and the rules', () => {
     const p = testRunPrompt(test(), failedRun());
     expect(p).toContain('Failed at step 4: Check "Total" says "$10"');

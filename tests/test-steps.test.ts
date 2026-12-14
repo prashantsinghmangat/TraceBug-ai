@@ -82,6 +82,32 @@ describe("stepsFromEvents", () => {
     ]);
   });
 
+  it("goes to a page reached by Back, Escape or an unnamed click instead of waiting for it", () => {
+    const steps = stepsFromEvents([
+      ev("click", 1000, { element: { tag: "div", text: "Bug 42" } }, "/list"),
+      ev("route_change", 1200, { from: "/list", to: "/c/42" }, "/c/42"),
+      ev("click", 2000, { element: { tag: "button", text: "Info" } }, "/c/42"),
+      ev("route_change", 2500, { from: "/c/42", to: "/list", via: "popstate" }, "/list"),
+      ev("click", 4000, { element: { tag: "button", text: "Filter" } }, "/list"),
+      ev("route_change", 4300, { from: "/list", to: "/c/7", via: "key", key: "Escape" }, "/c/7"),
+      ev("click", 5000, { element: { tag: "button", text: "Info" } }, "/c/7"),
+      ev("click", 6000, {}, "/c/7"),
+      ev("route_change", 6200, { from: "/c/7", to: "/list" }, "/list"),
+      ev("click", 7000, { element: { tag: "a", text: "All" } }, "/list"),
+    ], O);
+    expect(steps.map((s) => [s.kind, s.url])).toEqual([
+      ["click", undefined],
+      ["wait_url", "/c/42"],
+      ["click", undefined],
+      ["navigate", O + "/list"],
+      ["click", undefined],
+      ["navigate", O + "/c/7"],
+      ["click", undefined],
+      ["navigate", O + "/list"],
+      ["click", undefined],
+    ]);
+  });
+
   it("records a redirect as one wait for where it lands", () => {
     const steps = stepsFromEvents([
       ev("click", 1000, { element: { tag: "a", text: "Project configuration" } }, "/overview"),

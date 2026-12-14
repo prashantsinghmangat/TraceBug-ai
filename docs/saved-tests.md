@@ -38,6 +38,8 @@ What a test keeps:
   text, then a selector). Ids a page makes up on every load (chart libraries such as Highcharts, React's `:r3:`) are
   left out, a chart part is named after its label or title, and a click remembers the spot you clicked, so Replay
   clicks there and not the middle of a large box.
+- A page change a click caused becomes "wait for a page". One you made with the browser's Back or Forward
+  button, the Escape key, or a click TraceBug couldn't name becomes "go to a page", so Replay goes there itself.
 - The error the capture caught, if any (a failed request or a console error). A run fails if that error
   happens again, so a test recorded on a bug stays red until the bug is fixed.
 - **Never** a masked value. Passwords, tokens and other fields TraceBug masked at capture become steps marked

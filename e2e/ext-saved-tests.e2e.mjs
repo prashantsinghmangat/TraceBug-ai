@@ -5,7 +5,7 @@
 // What must be true:
 //   • the ticket offers "Save as test" (extension mode); its review lists the
 //     steps, a password is "asked at run", a step can be removed
-//   • Save lands in the extension's store (verified) and "Open in Home" opens
+//   • Save lands in the extension's store (verified) and "Open test in Home" opens
 //     that test; the typed password is stored nowhere
 //   • Home → Tests lists it; its page edits a value, marks one asked at run,
 //     removes a step, saves (survives a reload), exports a Playwright spec, deletes
@@ -150,13 +150,12 @@ try {
   const moreAfter = await page.evaluate(() => document.querySelector("[data-tb-test-more]")?.textContent?.trim() || "");
   check("More still offers a new copy", moreAfter === "Save as a new test", moreAfter);
   const nextPage = ctx.waitForEvent("page", { timeout: 8000 }).catch(() => null);
-  await page.evaluate(() => {
-    const t = document.querySelector(".bt-toast");
-    const b = t && [...t.querySelectorAll("button")].find((x) => /Open in Home/.test(x.textContent || ""));
-    b && b.click();
-  });
+  // The toast has no second "Open in Home" here: the ticket's footer button is it.
+  const toastBtns = await page.evaluate(() => [...(document.querySelector(".bt-toast")?.querySelectorAll("button") || [])].map((b) => b.textContent?.trim()));
+  check("the toast doesn't repeat the ticket's Open test in Home", !toastBtns.some((t) => /Open in Home/.test(t || "")), toastBtns.join(","));
+  await page.click("[data-tb-test-footer]");
   const home = await nextPage;
-  check("Open in Home opens a tab", !!home);
+  check("Open test in Home opens a tab", !!home);
   if (!home) throw new Error("no Home tab");
   await home.waitForLoadState("load").catch(() => {});
   await home.waitForSelector('[data-home="test-steps"]', { timeout: 8000 }).catch(() => {});

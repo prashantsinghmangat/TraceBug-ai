@@ -158,7 +158,10 @@ export function stepsFromEvents(events: TraceBugEvent[], origin: string): TestSt
     // A page change: route_change (SPA) or a new page's first event (full load).
     if (ev.page && ev.page !== page) {
       const path = ev.page;
-      if (ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
+      // Back/Forward or a key (Escape) moved the page, not the last click:
+      // replay goes there instead of waiting for a click that never leads there.
+      const notByClick = ev.type === "route_change" && (ev.data?.via === "popstate" || ev.data?.via === "key");
+      if (!notByClick && ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
         // Two page changes from one action is a redirect (/configuration ->
         // /configuration/general): wait for where it lands, not the hop.
         const prev = steps[steps.length - 1];
@@ -173,7 +176,10 @@ export function stepsFromEvents(events: TraceBugEvent[], origin: string): TestSt
     switch (ev.type) {
       case "click": {
         const target = locatorOf(el);
-        if (!target || togglesBox(idx)) break;
+        // A click TraceBug can't name isn't replayed, so a page change after it
+        // must not be pinned on the click before: that becomes a "Go to" step.
+        if (!target) { lastActionAt = -Infinity; break; }
+        if (togglesBox(idx)) break;
         // Fields the clicked button acts on, filled before the capture began.
         for (const f of (ev.data?.fields || []) as Array<{ name: string; value: string; selector?: string }>) {
           if (!f?.name || typed.get(f.name) === f.value) continue;

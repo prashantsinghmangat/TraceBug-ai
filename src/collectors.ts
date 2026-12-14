@@ -668,17 +668,30 @@ export function collectFormSubmits(emit: Emit): () => void {
 
 export function collectRouteChanges(emit: Emit): () => void {
   let lastPath = window.location.pathname;
+  // A page change that follows Back/Forward or a key (Escape closing a dialog
+  // that owns a URL) has no click behind it. Saved tests replay it as a "Go to"
+  // step; a wait after the previous click would never be met.
+  let lastKey = { key: "", at: -Infinity };
+  const KEY_NAV_MS = 1000;
 
-  const check = () => {
+  const check = (via?: "popstate") => {
     const current = window.location.pathname;
     if (current !== lastPath) {
       const from = lastPath;
       lastPath = current;
-      emit("route_change", { from, to: current });
+      const byKey = Date.now() - lastKey.at <= KEY_NAV_MS ? lastKey.key : "";
+      emit("route_change", { from, to: current, ...(via ? { via } : byKey ? { via: "key", key: byKey } : {}) });
     }
   };
+  const onPopState = () => check("popstate");
+  const onKey = (e: KeyboardEvent) => {
+    // Escape only (closes a dialog that owns a URL). Enter in a form is a
+    // submit, which the form collector already marks as the cause.
+    if (e.key === "Escape") lastKey = { key: e.key, at: Date.now() };
+  };
 
-  window.addEventListener("popstate", check);
+  window.addEventListener("popstate", onPopState);
+  document.addEventListener("keydown", onKey, { capture: true });
 
   const origPush = history.pushState.bind(history);
   const origReplace = history.replaceState.bind(history);
@@ -693,7 +706,8 @@ export function collectRouteChanges(emit: Emit): () => void {
   };
 
   return () => {
-    window.removeEventListener("popstate", check);
+    window.removeEventListener("popstate", onPopState);
+    document.removeEventListener("keydown", onKey, { capture: true });
     history.pushState = origPush;
     history.replaceState = origReplace;
   };
