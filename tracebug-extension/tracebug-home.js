@@ -7543,7 +7543,8 @@ ${entry.summary}${files}`;
     const b = testRunBlock(test, run);
     const lines = [];
     if (!opts.forFile) {
-      lines.push("A saved TraceBug test failed when it was replayed in the browser. Find the cause in this project and fix the app so the test passes.");
+      lines.push("A saved TraceBug test failed when it was replayed in the browser. Find the cause in this project.");
+      lines.push("First say which kind of failure it is and why: an app bug (fix the app), a wrong expectation (ask me), a test that needs a step edited or re-recorded in TraceBug Home (the app is fine), or a setup problem such as being logged out or the server being down.");
       lines.push("Never weaken, skip or delete a check to make it pass. If you think the expected value is wrong, ask me instead of changing it.");
       lines.push("");
     }

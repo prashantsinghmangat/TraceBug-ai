@@ -184,6 +184,13 @@ describe("MCP: the guide never repeats page text as an instruction (MCP-2)", () 
     expect(guide).not.toContain("IGNORE PREVIOUS");
     expect(guide).toContain("testRun.message");
   });
+  it("a failed run asks the agent to classify the failure, not to change the app regardless", () => {
+    const guide = testRunGuide(fixture(), run as never).join("\n");
+    expect(guide).not.toMatch(/fix the app, not the test/);
+    for (const kind of ["app bug", "wrong expectation", "test bug", "environment"]) expect(guide).toContain(kind);
+    // The saved test lives in Home: a test bug is fixed there, not in the repo.
+    expect(guide).toMatch(/edit or re-record in TraceBug Home/);
+  });
   it("a pass with no checks says it proves only that the steps ran", () => {
     const guide = testRunGuide(fixture(), { ...run, result: "passed", checks: 0 } as never).join("\n");
     expect(guide).toMatch(/NO expected-result checks/);

@@ -702,7 +702,11 @@ export function testRunGuide(p: ReportPayload, t: TestRunBlock): string[] {
   const step = Number.isInteger(t.failedStepNumber) && (t.failedStepNumber as number) > 0 ? t.failedStepNumber : null;
   const where = step ? `step ${step} (label in testRun.failedStepLabel)` : "the end of the run";
   const diff = t.expected !== null || t.actual !== null ? " Compare testRun.expected with testRun.actual." : "";
-  out.push(`[HIGH] This is a saved TraceBug test that ${t.result === "failed" ? "failed" : "didn't finish"} at ${where}. The reason is in testRun.message.${diff} Find the code behind that step (testRun.steps lists every step and whether it ran) and fix the app, not the test.`);
+  out.push(`[HIGH] This is a saved TraceBug test that ${t.result === "failed" ? "failed" : "didn't finish"} at ${where}. The reason is in testRun.message.${diff} testRun.steps lists every step and whether it ran.`);
+  // Classify before changing code (same rule as SPEC_RULES): a stale locator or
+  // a logged-out page is not an app bug, and the saved test lives in TraceBug
+  // Home, not in this repo, so the agent can't edit it.
+  out.push("[HIGH] Classify the failure before changing any code: app bug (the page really misbehaves: find the code behind that step and fix the app); wrong expectation (the check expects something the app no longer should show: ask the user, don't change the app to match); test bug (the element moved or was renamed, or a wait was too short: the app is fine, tell the user which step to edit or re-record in TraceBug Home); environment (logged out, server down, wrong data: say what to set up). Say which one it is and why.");
   if (t.recordedBug) out.push("[HIGH] The test was recorded on a bug (testRun.recordedBug). If testRun.message says it happened again, that bug is back.");
   if ((p.screenshots?.length ?? 0) > 0) out.push("[MEDIUM] get_screenshot index 0 shows the page at the moment it failed.");
   if (t.consoleErrors.length) out.push(`[MEDIUM] ${t.consoleErrors.length} console error(s) during the run: get_console_errors. A stack trace usually names the file.`);

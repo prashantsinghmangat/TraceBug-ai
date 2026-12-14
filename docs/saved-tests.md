@@ -123,7 +123,8 @@ A failed run (or one that couldn't finish) has two buttons; a stopped run has no
 
 - **Send to AI**: Claude Code, Claude (desktop app or web), ChatGPT, or **Copy prompt** for Cursor and any other
   agent. The prompt names the failing step, expected vs got, every step with ✓/✗, and the errors seen during the
-  run. It asks the agent to fix the app and never to weaken, skip or delete a check.
+  run. It asks the agent to say first whether it's an app bug, a wrong expectation, a step to edit or re-record in
+  Home, or a setup problem, and never to weaken, skip or delete a check.
   For Claude Code, TraceBug also saves the run to Downloads as `tracebug-test-run-<name>-<time>.html`. The
   [MCP server](mcp.md) lists it as `kind: "test-run"`, and `get_bug_report` starts with the failing step;
   `get_screenshot`, `get_console_errors`, `get_network_activity` and `get_playwright_test` work as for a bug report.

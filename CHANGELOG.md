@@ -29,6 +29,7 @@ All notable changes to TraceBug are documented here.
 - Lower memory and storage use while capturing on busy pages.
 - A recorded test now replays going back to a page with the browser's Back button or Escape as a "Go to" step. Before, it waited for that page after the last click and failed every run.
 - When a run fails waiting for a page, the prompt for your AI agent says the test may be missing a step, instead of asking it to fix an app that isn't broken.
+- For any failed saved-test run, Home's Send to AI prompt and the MCP server now ask your AI agent to say first whether it's an app bug, a wrong expectation, a test that needs editing in Home, or a setup problem. Before, it told the agent to fix the app every time.
 - Recording a test no longer warns about canvas content: a test replays your clicks, not the picture.
 - Short "Saved as test" notices stay on one line, and no longer cover the ticket's own "Open test in Home" button.
 
