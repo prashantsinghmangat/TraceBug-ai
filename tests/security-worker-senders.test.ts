@@ -87,6 +87,56 @@ describe("a finished recording goes back only to its own site (EXT-1)", () => {
   });
 });
 
+// Audit 2026-12-09 A-01 (P1): the browser's own "Stop sharing" button ends the
+// recording in the offscreen document, which broadcasts tb:rec:auto-stopped.
+// The worker used to forward it, recording included, to EVERY tab, and each
+// content script handed the video to its page. It must reach only the tab that
+// recorded; with no known tab, every tab gets the stop without the recording.
+describe("browser Stop sharing hands the recording only to its own tab (A-01)", () => {
+  const offscreen = { id: EXT_ID, url: BASE + "offscreen.html" };
+  const recording = { dataUrl: "data:video/webm;base64,U1lOVEhFVElD", mimeType: "video/webm", durationMs: 4000, sizeBytes: 9, comments: [] };
+  const stop = { type: "tb:rec:auto-stopped", recording, reason: "user-stopped" };
+
+  function withTabs(local: Record<string, unknown>) {
+    const mock = createChromeMock({ local });
+    // Three open tabs, each with TraceBug running: 7 recorded, 8 and 9 are other sites.
+    (mock.chrome.tabs as any).query = async () => [{ id: 7, windowId: 1 }, { id: 8, windowId: 1 }, { id: 9, windowId: 2 }];
+    (mock.chrome.tabs as any).get = async (id: number) => ({ id, windowId: 1 });
+    (mock.chrome.tabs as any).update = async () => ({});
+    (mock.chrome as any).windows = { ...(mock.chrome as any).windows, update: async () => ({}) };
+    for (const id of [7, 8, 9]) mock.setTabLive(id, true, true);
+    loadBackground(mock);
+    return mock;
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 150));
+
+  it("only the recording's tab gets the video, in its top frame", async () => {
+    const mock = withTabs({ tb_rec_owner_v1: { origin: SITE, tabId: 7 } });
+    mock.chrome.runtime.onMessage.emit(stop, offscreen, () => {});
+    await settle();
+    const sent = mock.sentOfType("tb:rec:auto-stopped");
+    expect(sent.map((s) => s.tabId)).toEqual([7]);
+    expect((sent[0].message as any).recording).toMatchObject({ dataUrl: recording.dataUrl });
+    expect(sent[0].options).toMatchObject({ frameId: 0 });
+  });
+
+  it("with no known recording tab, every tab hears the stop but none gets the video", async () => {
+    const mock = withTabs({});
+    mock.chrome.runtime.onMessage.emit(stop, offscreen, () => {});
+    await settle();
+    const sent = mock.sentOfType("tb:rec:auto-stopped");
+    expect(sent.map((s) => s.tabId).sort()).toEqual([7, 8, 9]);
+    for (const s of sent) expect((s.message as any).recording).toBeNull();
+  });
+
+  it("the content script still delivers whatever the worker sends (the worker is the gate)", () => {
+    const cs = readFileSync(join(__dirname, "..", "tracebug-extension", "content-script.js"), "utf8");
+    // If this listener ever starts filtering, the worker tests above stop being
+    // the whole story: re-check both together.
+    expect(cs).toMatch(/message\.type === "tb:rec:auto-stopped"[\s\S]{0,200}dispatchToPage\("tracebug-rec-auto-stopped"/);
+  });
+});
+
 describe("only the showing tab gets a screenshot (EXT-2)", () => {
   function withTabs(active: Record<number, boolean>) {
     const mock = createChromeMock();
