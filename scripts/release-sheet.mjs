@@ -119,7 +119,9 @@ const sourceZip = `releases/tracebug-source-v${V}.zip`;
 const shotLine = listings.slice(listings.indexOf("**Screenshots**"), listings.indexOf("**Promo tiles:**"));
 const chromeNames = [...shotLine.matchAll(/`([0-9]+-[a-z-]+)`/g)].map((m) => m[1]);
 if (!chromeNames.length) fail("no Chrome screenshot names after **Screenshots** in docs-internal/release/STORE-LISTINGS.md");
-const chromeShots = chromeNames.map((n) => `assets/chrome-store/${n}.jpg`);
+// The folder is the first `assets/…/` path on that line (2.0.0 moved the set to assets/chrome-store-2.0.0/).
+const shotDir = (shotLine.match(/`(assets\/[^`]+\/)`/) || [])[1] || "assets/chrome-store/";
+const chromeShots = chromeNames.map((n) => `${shotDir}${n}.jpg`);
 const tiles = ["assets/banners/promo-tiles/small-440x280.jpg", "assets/banners/promo-tiles/marquee-1400x560.jpg"];
 
 const fence = (lang, body) => "```" + lang + "\n" + body + "\n```";
