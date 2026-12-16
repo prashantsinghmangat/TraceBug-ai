@@ -4,7 +4,7 @@ All notable changes to TraceBug are documented here.
 
 ## [Unreleased]
 
-## [2.0.1] - 2026-12-09
+## [2.0.1] - 2026-12-16
 
 **Security and reliability fixes for 2.0.0.** No new features. Update if you use the extension, the SDK or the MCP server.
 
