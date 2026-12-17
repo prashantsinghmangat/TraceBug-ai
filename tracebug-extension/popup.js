@@ -1254,6 +1254,16 @@ const WHATS_NEW = {
   // so its headline, GitHub issues, rides along in the last line).
   // 2.0.1 is a security fix. People updating straight from 1.x land on "2.0.1",
   // so it repeats the 2.0 lines; people already on 2.0.0 see them once more.
+  // 2.1.0: people updating from 2.0.x see the two new lines; from 1.x the last
+  // line points at 2.0's headline.
+  "2.1.0": {
+    label: "New in 2.1.0",
+    lines: [
+      "Verify fixes: replay every test linked to the tickets your agent fixed, and see which are really fixed (Chrome, Edge)",
+      "Save as test suggests what to check: the message shown, the page it ends on, the heading",
+      "Since 2.0: Home, Send to GitHub or Jira, and Replay a saved test after the fix",
+    ],
+  },
   "2.0.1": {
     label: "New in 2.0",
     lines: [
