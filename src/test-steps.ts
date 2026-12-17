@@ -109,6 +109,7 @@ export function stepLabel(s: Omit<TestStep, "label">): string {
         case "contains": return `Check "${el}" contains "${e}"`;
         case "text": return `Check "${el}" is "${e}"`;
         case "value": return `Check "${el}" value is "${e}"`;
+        case "url": return `Check the page is ${e}`;
         default: return `Check "${el}" is visible`;
       }
     }
@@ -330,7 +331,7 @@ export function startUrlOnSite(input: string, origin: string): string | null {
 }
 
 // ── A step added by hand in Home ────────────────────────────────────────────
-export type ManualKind = "click" | "type" | "select" | "check" | "uncheck" | "contains" | "visible" | "navigate" | "wait_url";
+export type ManualKind = "click" | "type" | "select" | "check" | "uncheck" | "contains" | "visible" | "url" | "navigate" | "wait_url";
 
 /** Does the tester's "element" text look like a CSS selector rather than the words on the element? */
 export function looksLikeSelector(s: string): boolean {
@@ -347,11 +348,12 @@ export function looksLikeSelector(s: string): boolean {
 export function manualStep(kind: ManualKind, element: string, value: string, origin: string): TestStep | { error: string } {
   const el = element.trim();
   const v = value.trim();
-  if (kind === "navigate" || kind === "wait_url") {
+  if (kind === "navigate" || kind === "wait_url" || kind === "url") {
     if (!v) return { error: "Enter the page, such as /checkout." };
     let u: URL;
     try { u = new URL(v, origin + "/"); } catch { return { error: "That isn't a page address." }; }
     if (u.origin !== origin) return { error: `The page must be on ${origin}.` };
+    if (kind === "url") return step({ kind: "assert", assert: { kind: "url", expected: u.pathname } });
     return kind === "navigate" ? step({ kind: "navigate", url: u.href }) : step({ kind: "wait_url", url: u.pathname });
   }
   if (!el) return { error: "Say which element: a CSS selector such as #save, or the words on it." };

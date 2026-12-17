@@ -14,6 +14,8 @@ import { send, h, announce, section, sectionHead, twoClick, safeHttpUrl, iconBut
 import { icon } from "./icons";
 import { formatWhen, hostOf, testHash, captureHash } from "./model";
 import { replayControls, runsSection, forgetAskedValues, canReplay } from "./replay-ui";
+import { isLinkedTo } from "./verify";
+import { verifyFixesPanel } from "./verify-ui";
 
 declare const chrome: {
   permissions?: { request(p: { origins: string[] }): Promise<boolean> };
@@ -57,7 +59,9 @@ export function linkedTestsSection(ticketId: string, origin: string): HTMLElemen
   const pick = h("select", { "data-home": "link-test-pick", "aria-label": "Saved test to link" }) as HTMLSelectElement;
   const linkBtn = iconButton(icon("plus"), "Link test", { class: "secondary", "data-action": "link-test" });
   const row = h("div", { class: "add-step-row", "data-home": "link-test-row" }, pick, linkBtn);
-  const sec = section("Tests", list, note, row);
+  // Verify fixes for this one ticket: replay its linked tests, one verdict (PLAN-verify-fixes.md).
+  const verifyRow = h("div", { "data-home": "ticket-verify" });
+  const sec = section("Tests", list, note, verifyRow, row);
   sec.setAttribute("data-home", "ticket-tests");
 
   const setLinks = async (testId: string, link: boolean) => {
@@ -73,7 +77,7 @@ export function linkedTestsSection(ticketId: string, origin: string): HTMLElemen
   const load = async () => {
     const res = await send<{ tests: SavedTest[] }>("tb:tests:list", { origin });
     const tests = res.ok ? res.tests || [] : [];
-    const linked = tests.filter((t) => t.fromSessionId === ticketId || (t.ticketIds || []).includes(ticketId));
+    const linked = tests.filter((t) => isLinkedTo(t, ticketId));
     list.textContent = "";
     for (const t of linked) {
       const byLink = (t.ticketIds || []).includes(ticketId);
@@ -86,6 +90,15 @@ export function linkedTestsSection(ticketId: string, origin: string): HTMLElemen
     }
     note.textContent = linked.length ? "" : "No tests yet. Save this capture as a test, or link a test you already have.";
     note.hidden = !!linked.length;
+    if (!verifyRow.querySelector('[data-home="verify-fixes"]')) {
+      verifyRow.textContent = "";
+      if (linked.length && canReplay()) {
+        const v = h("button", { type: "button", class: "secondary small", "data-action": "ticket-verify-fix", title: "Replay this ticket's tests and say whether the fix holds" },
+          `Verify the fix (${linked.length === 1 ? "1 test" : `${linked.length} tests`})`);
+        v.addEventListener("click", () => { verifyRow.textContent = ""; verifyRow.appendChild(verifyFixesPanel([ticketId], { open: true })); });
+        verifyRow.appendChild(v);
+      }
+    }
     const others = tests.filter((t) => !linked.includes(t));
     pick.textContent = "";
     others.forEach((t) => pick.appendChild(h("option", { value: t.id, text: t.name })));
@@ -399,6 +412,7 @@ const ADD_KINDS: { kind: ManualKind; label: string; el: boolean; value: string }
   { kind: "uncheck", label: "Untick a box", el: true, value: "" },
   { kind: "contains", label: "Check: element contains text", el: true, value: "Text it should contain" },
   { kind: "visible", label: "Check: element is visible", el: true, value: "" },
+  { kind: "url", label: "Check: page ends on", el: false, value: "/path the flow should end on" },
   { kind: "navigate", label: "Go to a page", el: false, value: "/path on the site" },
   { kind: "wait_url", label: "Wait for a page", el: false, value: "/path it should reach" },
 ];

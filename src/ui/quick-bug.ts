@@ -37,6 +37,7 @@ import { generatePlaywrightTest, playwrightTestFilename, pickPrimaryFailure } fr
 import { testFromSession } from "../test-steps";
 import { usesTestStore, findTestFromSession } from "../test-store-client";
 import { openSaveTestDialog } from "./save-test";
+import { suggestChecks } from "../suggest-checks";
 import { exportSessionAsHar } from "../exporters/har-export";
 import { MCP_SETUP } from "../exporters/agent-setup";
 // PHASE2-CLOUD: import { shareSessionAsLink, MAX_SCREENSHOTS_PER_SHARE } from "../exporters/share-link";
@@ -1796,8 +1797,11 @@ ${report.steps}` : userDesc)
       if (title) test.name = title.slice(0, 120);
       const sessionId = data.currentSession.sessionId;
       const lastPage = [...data.currentSession.events].reverse().find((e) => e.page)?.page || "";
+      const onCapturedPage = !lastPage || lastPage === window.location.pathname;
       openSaveTestDialog(modal, root, test, {
-        canAddCheck: !lastPage || lastPage === window.location.pathname,
+        canAddCheck: onCapturedPage,
+        // Proposed checks read the live page, so only on the page captured (PLAN-suggested-checks.md).
+        suggest: onCapturedPage ? () => suggestChecks(document, test.steps, { startUrl: test.startUrl }) : undefined,
         // Same picker as the Actions tab's + Add a check: the ticket hides
         // while the tester picks; the check is kept on the capture too.
         onSaved: showOpenTest,
@@ -4587,6 +4591,11 @@ function _injectStyles(): void {
     #${MODAL_ID} .tb-qb-test-step.is-check > span { color:var(--tb-accent,#FF5C6C); }
     #${MODAL_ID} .tb-qb-test-rm { float:right; background:none; border:0; color:var(--tb-text-secondary); cursor:pointer; padding:2px 6px; border-radius:4px; }
     #${MODAL_ID} .tb-qb-test-rm:hover, #${MODAL_ID} .tb-qb-test-rm:focus-visible { color:var(--tb-text-primary); background:var(--tb-bg-secondary); }
+    #${MODAL_ID} .tb-qb-test-suggest { margin:0 0 8px; padding:8px 10px; border:1px solid var(--tb-border-subtle); border-radius:var(--tb-radius-sm); display:flex; flex-direction:column; gap:6px; font-size:12px; flex-shrink:0; }
+    #${MODAL_ID} .tb-qb-test-suggest-head { margin:0; font-size:12px; color:var(--tb-text-secondary); }
+    #${MODAL_ID} .tb-qb-test-suggest-row { display:flex; align-items:center; gap:8px; }
+    #${MODAL_ID} .tb-qb-test-suggest-row > span { white-space:nowrap; }
+    #${MODAL_ID} .tb-qb-test-suggest-row input[type=text] { flex:1; min-width:0; font:inherit; font-size:12px; color:var(--tb-text-primary); background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-sm); padding:4px 7px; }
     #${MODAL_ID} .tb-qb-test-sum { font-size:12px; color:var(--tb-text-secondary); margin-bottom:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
     #${MODAL_ID} .tb-qb-test-edit { display:flex; align-items:center; gap:8px; margin-top:4px; font-size:12px; color:var(--tb-text-secondary); }
     #${MODAL_ID} .tb-qb-test-edit input[type="text"] { flex:1; min-width:0; font:inherit; font-size:12px; color:var(--tb-text-primary); background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-sm); padding:4px 7px; }

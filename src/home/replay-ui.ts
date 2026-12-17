@@ -92,19 +92,51 @@ export function forgetAskedValues(testId: string): void {
   askedValues.delete(testId);
   void writeRemembered(testId, null);
 }
-let onProgress: ((p: ReplayProgress | null, done?: { testId: string }) => void) | null = null;
+/** Values for a test's asked steps already given in this browser session, or null. */
+export async function knownAskedValues(test: SavedTest): Promise<Record<number, string> | null> {
+  const sig = askedSig(test);
+  const a = askedValues.get(test.id);
+  if (a && a.sig === sig) return a.values;
+  const r = (await readRemembered())[test.id];
+  if (r && r.sig === sig) { askedValues.set(test.id, { sig, values: r.values, remember: true }); return r.values; }
+  return null;
+}
+
+/** Keep asked values for this tab (and, if the tester ticked it, until the browser closes). */
+export function keepAskedValues(test: SavedTest, values: Record<number, string>, remember: boolean): void {
+  const sig = askedSig(test);
+  askedValues.set(test.id, { sig, values, remember });
+  void writeRemembered(test.id, remember ? { sig, values } : null);
+}
+
+export function canRememberValues(): boolean { return !!session(); }
+
+type ReplayListener = (p: ReplayProgress | null, done?: { testId: string }) => void;
+let onProgress: ReplayListener | null = null;
+const replayListeners = new Set<ReplayListener>();
 let listening = false;
 
 function listen(): void {
   if (listening) return;
   listening = true;
+  const emit = (p: ReplayProgress | null, done?: { testId: string }) => {
+    onProgress?.(p, done);
+    for (const l of replayListeners) l(p, done);
+  };
   try {
     chrome.runtime.onMessage.addListener((msg) => {
       if (!msg || typeof msg.type !== "string") return;
-      if (msg.type === "tb:replay:progress" && msg.running) onProgress?.(msg.running);
-      if (msg.type === "tb:replay:done") onProgress?.(null, { testId: msg.testId });
+      if (msg.type === "tb:replay:progress" && msg.running) emit(msg.running);
+      if (msg.type === "tb:replay:done") emit(null, { testId: msg.testId });
     });
   } catch { /* not an extension page (unit tests) */ }
+}
+
+/** Hear every Replay progress and done event (Verify fixes runs several tests). Returns unsubscribe. */
+export function onReplayEvent(l: ReplayListener): () => void {
+  listen();
+  replayListeners.add(l);
+  return () => { replayListeners.delete(l); };
 }
 
 /** True in builds that can replay (Chrome / Edge declare the permission; Firefox doesn't). */

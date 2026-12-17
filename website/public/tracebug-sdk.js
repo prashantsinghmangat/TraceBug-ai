@@ -2682,6 +2682,7 @@ var TraceBugModule = (() => {
   }
   function buildCheckEvent(element, kind, expected, sensitive = false) {
     if (!CHECK_KINDS[kind]) return null;
+    if (kind === "url") return null;
     if (sensitive && kind !== "visible") return null;
     const check = { kind };
     if (CHECK_KINDS[kind].needsValue) {
@@ -2724,6 +2725,8 @@ var TraceBugModule = (() => {
         return `${target} value is${v2}`;
       case "visible":
         return `${target} is visible`;
+      case "url":
+        return `page is at${v2}`;
       default:
         return `${target} checked`;
     }
@@ -2739,7 +2742,8 @@ var TraceBugModule = (() => {
         contains: { label: "Text contains", needsValue: true },
         text: { label: "Text is exactly", needsValue: true },
         value: { label: "Field value is", needsValue: true },
-        visible: { label: "Is visible", needsValue: false }
+        visible: { label: "Is visible", needsValue: false },
+        url: { label: "Page address is", needsValue: true }
       };
       CHECK_VALUE_MAX = 200;
       _emit = null;
@@ -32073,6 +32077,8 @@ ${issueSignatureSlack()}`;
             return `Check "${el}" is "${e2}"`;
           case "value":
             return `Check "${el}" value is "${e2}"`;
+          case "url":
+            return `Check the page is ${e2}`;
           default:
             return `Check "${el}" is visible`;
         }
@@ -32311,6 +32317,19 @@ ${issueSignatureSlack()}`;
   });
 
   // src/ui/save-test.ts
+  function suggestionStep(sg, expected, origin) {
+    if (sg.kind === "url") {
+      const path = expected.trim();
+      if (!path.startsWith("/")) return null;
+      const s2 = { kind: "assert", assert: { kind: "url", expected: path.slice(0, 2e3) } };
+      return { ...s2, label: stepLabel(s2) };
+    }
+    if (!sg.element) return null;
+    const data = buildCheckEvent(sg.element, sg.kind, expected);
+    if (!data) return null;
+    const ev = { type: "assertion", timestamp: Date.now(), page: "", data };
+    return stepsFromEvents([ev], origin).find((x) => x.kind === "assert") || null;
+  }
   function summary(test) {
     const c2 = testCounts(test.steps);
     const parts = [`${c2.steps} step${c2.steps === 1 ? "" : "s"}`, `${c2.checks} check${c2.checks === 1 ? "" : "s"}`];
@@ -32332,6 +32351,7 @@ ${issueSignatureSlack()}`;
       <label class="tb-qb-test-name">Name <input type="text" data-st="name" maxlength="120"></label>
       <label class="tb-qb-test-name">Start page <input type="text" data-st="start" maxlength="2000" spellcheck="false"></label>
       <ol class="tb-qb-test-steps" data-st="steps"></ol>
+      <div class="tb-qb-test-suggest" data-st="suggest" hidden></div>
       <div class="tb-qb-test-sum"><span data-st="sum"></span>${addCheckBtn}</div>
       <div class="tb-qb-test-note" data-st="note" hidden></div>
       <div class="tb-qb-test-err" data-st="err" role="alert" hidden></div>
@@ -32346,6 +32366,44 @@ ${issueSignatureSlack()}`;
     const startInput = $("start");
     startInput.value = test.startUrl;
     startInput.title = `A page on ${test.origin}`;
+    let suggestions = [];
+    try {
+      suggestions = opts.suggest ? opts.suggest() : [];
+    } catch (e2) {
+      suggestions = [];
+    }
+    const picked = /* @__PURE__ */ new Set();
+    const pickedSteps = () => suggestions.map((sg, k) => {
+      var _a3;
+      return picked.has(k) ? suggestionStep(sg, ((_a3 = box2.querySelector(`[data-st="sug-value"][data-k="${k}"]`)) == null ? void 0 : _a3.value) || "", test.origin) : null;
+    }).filter((x) => !!x);
+    if (suggestions.length) {
+      const wrap = $("suggest");
+      wrap.hidden = false;
+      const head = document.createElement("p");
+      head.className = "tb-qb-test-suggest-head";
+      head.textContent = "Suggested checks from this page. Tick the ones that should hold after a fix.";
+      wrap.appendChild(head);
+      suggestions.forEach((sg, k) => {
+        const row = document.createElement("label");
+        row.className = "tb-qb-test-suggest-row";
+        const box22 = document.createElement("input");
+        box22.type = "checkbox";
+        box22.dataset.st = "sug-pick";
+        box22.dataset.k = String(k);
+        const what = document.createElement("span");
+        what.textContent = sg.reason === "message" ? "Message shows" : sg.reason === "page" ? "Ends on" : "Heading shows";
+        const val = document.createElement("input");
+        val.type = "text";
+        val.dataset.st = "sug-value";
+        val.dataset.k = String(k);
+        val.maxLength = 200;
+        val.value = sg.expected;
+        val.setAttribute("aria-label", sg.reason === "page" ? "Ends on (the page path)" : `${what.textContent} (text it should contain)`);
+        row.append(box22, what, val);
+        wrap.appendChild(row);
+      });
+    }
     const startOk = () => !!startUrlOnSite(startInput.value, test.origin);
     const syncSave = () => {
       const save = $("save");
@@ -32395,9 +32453,10 @@ ${issueSignatureSlack()}`;
         }
         ol.appendChild(li);
       });
-      $("sum").textContent = summary(test);
+      const extra = picked.size;
+      $("sum").textContent = summary(test) + (extra ? ` \xB7 ${extra} suggested check${extra === 1 ? "" : "s"} ticked` : "");
       const notes = [];
-      if (!testCounts(test.steps).checks) notes.push("No checks yet: Replay can only tell that the steps run and the captured error is gone. Use <b>+ Add a check</b>, or press <b>Check</b> on the recording bar next time, to say what the page should show.");
+      if (!testCounts(test.steps).checks && !extra) notes.push("No checks yet: Replay can only tell that the steps run and the captured error is gone. Use <b>+ Add a check</b>, or press <b>Check</b> on the recording bar next time, to say what the page should show.");
       const risky = destructiveStep(test.steps);
       if (risky) notes.push(`This test includes <b>${escapeHtml(risky)}</b>. Replay asks before running it; use a test site, not production.`);
       if (test.steps.some((s2) => (s2.kind === "type" || s2.kind === "select") && !s2.askAtRun && initial.steps.some((o2) => o2.askAtRun && o2.target === s2.target))) {
@@ -32428,6 +32487,12 @@ ${issueSignatureSlack()}`;
     });
     box2.addEventListener("change", (e2) => {
       const t2 = e2.target;
+      if (t2.dataset.st === "sug-pick") {
+        if (t2.checked) picked.add(Number(t2.dataset.k));
+        else picked.delete(Number(t2.dataset.k));
+        render2();
+        return;
+      }
       if (t2.dataset.st !== "ask") return;
       test = { ...test, steps: editStepValue(test.steps, Number(t2.dataset.i), t2.checked ? { askAtRun: true } : { askAtRun: false, value: "" }) };
       render2();
@@ -32474,7 +32539,7 @@ ${issueSignatureSlack()}`;
         err.hidden = true;
         btn.disabled = true;
         btn.textContent = "Saving\u2026";
-        const res = await saveTestToStore({ ...test, name: nameInput.value.trim() || test.name, startUrl });
+        const res = await saveTestToStore({ ...test, steps: [...test.steps, ...pickedSteps()], name: nameInput.value.trim() || test.name, startUrl });
         if (!res.ok) {
           btn.disabled = false;
           btn.textContent = "Save test";
@@ -32520,9 +32585,157 @@ ${issueSignatureSlack()}`;
       "use strict";
       init_test_steps();
       init_test_store_client();
+      init_checks();
       init_helpers();
       init_toast();
       DIALOG_ID = "tb-qb-save-test";
+    }
+  });
+
+  // src/suggest-checks.ts
+  function endPath(doc, startUrl, steps) {
+    var _a2;
+    let now = "";
+    try {
+      now = ((_a2 = doc.location) == null ? void 0 : _a2.pathname) || "";
+    } catch (e2) {
+      return "";
+    }
+    if (!now || !startUrl) return "";
+    let start = "";
+    try {
+      start = new URL(startUrl).pathname;
+    } catch (e2) {
+      return "";
+    }
+    if (now === start) return "";
+    if (sanitizeTokenShapes(now) !== now || redactPathTokens(now) !== now || now.length > 300) return "";
+    if (steps.some((s2) => {
+      var _a3;
+      return s2.kind === "assert" && ((_a3 = s2.assert) == null ? void 0 : _a3.kind) === "url";
+    })) return "";
+    return now;
+  }
+  function oneLine2(s2) {
+    return (s2 || "").split("\n").map((x) => x.replace(/\s+/g, " ").trim()).find(Boolean) || "";
+  }
+  function defaultVisible(el) {
+    var _a2, _b;
+    const anyEl = el;
+    if (typeof anyEl.checkVisibility === "function") {
+      try {
+        return anyEl.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      } catch (e2) {
+      }
+    }
+    for (let e2 = el; e2; e2 = e2.parentElement) {
+      if (e2.hidden || e2.getAttribute("aria-hidden") === "true") return false;
+      const cs = (_b = (_a2 = e2.ownerDocument) == null ? void 0 : _a2.defaultView) == null ? void 0 : _b.getComputedStyle(e2);
+      if (cs && (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0")) return false;
+    }
+    return true;
+  }
+  function isTraceBugUi(el) {
+    return !!el.closest("#tracebug-root, [data-tracebug], [id^='tb-qb'], [class*='tb-qb']");
+  }
+  function usableText(el) {
+    const line = oneLine2(unmaskedText(el));
+    if (line.length < MIN_TEXT || line.length > MAX_TEXT) return "";
+    if (!/\p{L}/u.test(line)) return "";
+    if (sanitizeTokenShapes(line) !== line) return "";
+    return line;
+  }
+  function isMessage(el) {
+    const role = (el.getAttribute("role") || "").toLowerCase();
+    if (CONTROL.test(el.tagName.toLowerCase()) || CONTROL_ROLE.test(role)) return false;
+    if (role === "alert" || role === "status" || role === "alertdialog") return true;
+    const live = el.getAttribute("aria-live");
+    if (live && live !== "off") return true;
+    const cls = typeof el.className === "string" ? el.className : el.getAttribute("class") || "";
+    return MESSAGE_CLASS.test(cls);
+  }
+  function short(s2, n2 = 40) {
+    return s2.length > n2 ? s2.slice(0, n2 - 1) + "\u2026" : s2;
+  }
+  function alreadyChecked(steps, text) {
+    const t2 = text.toLowerCase();
+    return steps.some((s2) => {
+      var _a2, _b;
+      if (s2.kind !== "assert") return false;
+      const e2 = (((_a2 = s2.assert) == null ? void 0 : _a2.expected) || "").toLowerCase();
+      const target = (((_b = s2.target) == null ? void 0 : _b.text) || "").toLowerCase();
+      return !!e2 && (t2.includes(e2) || e2.includes(t2)) || !!target && target === t2;
+    });
+  }
+  function suggestChecks(doc, steps = [], opts = {}) {
+    var _a2;
+    const visible = opts.isVisible || defaultVisible;
+    const max = (_a2 = opts.max) != null ? _a2 : MAX_SUGGESTIONS;
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    const taken = [];
+    const consider = (el, reason) => {
+      if (out.length >= max) return;
+      if (isTraceBugUi(el) || isInMaskedRegion(el) || isSensitiveCheckTarget(el)) return;
+      if (taken.some((t2) => t2.contains(el) || el.contains(t2))) return;
+      if (!visible(el)) return;
+      const text = usableText(el);
+      if (!text || seen.has(text.toLowerCase()) || alreadyChecked(steps, text)) return;
+      let element;
+      try {
+        element = describeCheckTarget(el);
+      } catch (e2) {
+        return;
+      }
+      if (!element.selector && !element.id && !element.testId && !element.text) return;
+      const expected = text.slice(0, EXPECTED_MAX).trim();
+      seen.add(text.toLowerCase());
+      taken.push(el);
+      out.push({
+        element,
+        kind: "contains",
+        expected,
+        reason,
+        label: `${reason === "message" ? "Message shows" : "Heading shows"} "${short(expected)}"`
+      });
+    };
+    const body = doc.body;
+    if (!body) return out;
+    const candidates = Array.from(body.querySelectorAll("[role], [aria-live], [class]")).slice(0, SCAN_LIMIT);
+    for (const el of candidates) {
+      if (out.length >= max) break;
+      if (isMessage(el)) consider(el, "message");
+    }
+    const path = out.length < max ? endPath(doc, opts.startUrl, steps) : "";
+    if (path) out.push({ kind: "url", expected: path, reason: "page", label: `Ends on ${short(path)}` });
+    const scope = doc.querySelector("main") || body;
+    for (const sel of ["h1", "h2"]) {
+      if (out.length >= max) break;
+      const before = out.length;
+      for (const el of Array.from(scope.querySelectorAll(sel))) {
+        consider(el, "heading");
+        if (out.length > before) break;
+      }
+      if (out.length > before) break;
+    }
+    return out;
+  }
+  var MAX_SUGGESTIONS, MIN_TEXT, MAX_TEXT, EXPECTED_MAX, SCAN_LIMIT, MESSAGE_CLASS, CONTROL, CONTROL_ROLE;
+  var init_suggest_checks = __esm({
+    "src/suggest-checks.ts"() {
+      "use strict";
+      init_url_hygiene();
+      init_checks();
+      init_mask_regions();
+      init_cloud_upload();
+      MAX_SUGGESTIONS = 3;
+      MIN_TEXT = 2;
+      MAX_TEXT = 120;
+      EXPECTED_MAX = 80;
+      SCAN_LIMIT = 3e3;
+      MESSAGE_CLASS = /(^|[\s_-])(toast|alert|notice|notification|flash|snackbar|banner|success|error|message|msg)([\s_-]|$)/i;
+      CONTROL = /^(button|a|input|select|textarea|label|option|summary)$/;
+      CONTROL_ROLE = /^(button|link|menuitem|tab|checkbox|radio|switch|option|textbox|combobox)$/;
     }
   });
 
@@ -35587,8 +35800,11 @@ ${report.steps}` : userDesc : void 0,
         if (title) test.name = title.slice(0, 120);
         const sessionId = data.currentSession.sessionId;
         const lastPage = ((_a3 = [...data.currentSession.events].reverse().find((e2) => e2.page)) == null ? void 0 : _a3.page) || "";
+        const onCapturedPage = !lastPage || lastPage === window.location.pathname;
         openSaveTestDialog(modal, root, test, {
-          canAddCheck: !lastPage || lastPage === window.location.pathname,
+          canAddCheck: onCapturedPage,
+          // Proposed checks read the live page, so only on the page captured (PLAN-suggested-checks.md).
+          suggest: onCapturedPage ? () => suggestChecks(document, test.steps, { startUrl: test.startUrl }) : void 0,
           // Same picker as the Actions tab's + Add a check: the ticket hides
           // while the tester picks; the check is kept on the capture too.
           onSaved: showOpenTest,
@@ -38049,6 +38265,11 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
     #${MODAL_ID} .tb-qb-test-step.is-check > span { color:var(--tb-accent,#FF5C6C); }
     #${MODAL_ID} .tb-qb-test-rm { float:right; background:none; border:0; color:var(--tb-text-secondary); cursor:pointer; padding:2px 6px; border-radius:4px; }
     #${MODAL_ID} .tb-qb-test-rm:hover, #${MODAL_ID} .tb-qb-test-rm:focus-visible { color:var(--tb-text-primary); background:var(--tb-bg-secondary); }
+    #${MODAL_ID} .tb-qb-test-suggest { margin:0 0 8px; padding:8px 10px; border:1px solid var(--tb-border-subtle); border-radius:var(--tb-radius-sm); display:flex; flex-direction:column; gap:6px; font-size:12px; flex-shrink:0; }
+    #${MODAL_ID} .tb-qb-test-suggest-head { margin:0; font-size:12px; color:var(--tb-text-secondary); }
+    #${MODAL_ID} .tb-qb-test-suggest-row { display:flex; align-items:center; gap:8px; }
+    #${MODAL_ID} .tb-qb-test-suggest-row > span { white-space:nowrap; }
+    #${MODAL_ID} .tb-qb-test-suggest-row input[type=text] { flex:1; min-width:0; font:inherit; font-size:12px; color:var(--tb-text-primary); background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-sm); padding:4px 7px; }
     #${MODAL_ID} .tb-qb-test-sum { font-size:12px; color:var(--tb-text-secondary); margin-bottom:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
     #${MODAL_ID} .tb-qb-test-edit { display:flex; align-items:center; gap:8px; margin-top:4px; font-size:12px; color:var(--tb-text-secondary); }
     #${MODAL_ID} .tb-qb-test-edit input[type="text"] { flex:1; min-width:0; font:inherit; font-size:12px; color:var(--tb-text-primary); background:var(--tb-bg-secondary); border:1px solid var(--tb-border); border-radius:var(--tb-radius-sm); padding:4px 7px; }
@@ -38448,6 +38669,7 @@ _Screenshot attached: ${screenshot.filename}_` : ""}`;
       init_test_steps();
       init_test_store_client();
       init_save_test();
+      init_suggest_checks();
       init_har_export();
       init_agent_setup();
       init_ai_prompt();
@@ -40388,7 +40610,7 @@ Response: ${match.response.slice(0, 160)}` : "";
   function styleOf(el) {
     return (el.ownerDocument.defaultView || window).getComputedStyle(el);
   }
-  function isTraceBugUi(el) {
+  function isTraceBugUi2(el) {
     return !!el.closest("#tracebug-root, [id^='tracebug-']");
   }
   function isVisuallyHidden(el, depth = 6) {
@@ -73884,7 +74106,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     const culprits = [];
     for (const el of Array.from(doc.body.querySelectorAll("*"))) {
       if (culprits.length >= MAX_PER_RULE) break;
-      if (isTraceBugUi(el) || culprits.some((c2) => c2.contains(el))) continue;
+      if (isTraceBugUi2(el) || culprits.some((c2) => c2.contains(el))) continue;
       const r2 = el.getBoundingClientRect();
       if (r2.right <= vw + 1 || r2.width === 0) continue;
       if (!isRendered(el) || clippedByAncestor(el) || isVisuallyHidden(el)) continue;
@@ -73911,7 +74133,7 @@ Response: ${match.response.slice(0, 160)}` : "";
   }
   function overlapFindings(doc) {
     const out = [];
-    const controls = Array.from(doc.querySelectorAll(INTERACTIVE)).filter((el) => !isTraceBugUi(el) && isRendered(el) && !isVisuallyHidden(el)).slice(0, 400);
+    const controls = Array.from(doc.querySelectorAll(INTERACTIVE)).filter((el) => !isTraceBugUi2(el) && isRendered(el) && !isVisuallyHidden(el)).slice(0, 400);
     const rects = controls.map((el) => el.getBoundingClientRect());
     const MIN = 8;
     const reported = /* @__PURE__ */ new Set();
@@ -73947,7 +74169,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     const out = [];
     for (const el of Array.from(doc.body.querySelectorAll("*"))) {
       if (out.length >= MAX_PER_RULE) break;
-      if (isTraceBugUi(el)) continue;
+      if (isTraceBugUi2(el)) continue;
       const hasOwnText = Array.from(el.childNodes).some((n2) => n2.nodeType === 3 && (n2.textContent || "").trim().length > 2);
       if (!hasOwnText) continue;
       const cs = styleOf(el);
@@ -74000,7 +74222,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     let noDims = 0, broken = 0;
     let sized;
     for (const img of Array.from(doc.images)) {
-      if (isTraceBugUi(img)) continue;
+      if (isTraceBugUi2(img)) continue;
       const src = img.currentSrc || img.src;
       if (img.complete && img.naturalWidth === 0 && src && broken < MAX_PER_RULE) {
         broken++;
@@ -74092,7 +74314,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     const els = doc.body ? doc.body.getElementsByTagName("*") : [];
     for (let i2 = 0; i2 < els.length && i2 < limit && out.length < 10; i2++) {
       const el = els[i2];
-      if (isTraceBugUi(el)) continue;
+      if (isTraceBugUi2(el)) continue;
       const cs = styleOf(el);
       const sx = (cs.overflowX === "auto" || cs.overflowX === "scroll") && el.scrollWidth > el.clientWidth + 2;
       const sy = (cs.overflowY === "auto" || cs.overflowY === "scroll") && el.scrollHeight > el.clientHeight + 2 && el.clientHeight > 0;
@@ -74671,7 +74893,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     const byUrl = new Map(resources.map((r2) => [r2.name, r2]));
     const samples = [];
     for (const img of Array.from(document.images)) {
-      if (isTraceBugUi(img)) continue;
+      if (isTraceBugUi2(img)) continue;
       const src = img.currentSrc || img.src;
       const entry = src ? byUrl.get(src) : void 0;
       const rect = img.getBoundingClientRect();
@@ -74814,7 +75036,7 @@ Response: ${match.response.slice(0, 160)}` : "";
   }
   function detectKeyboardFindings(doc = document) {
     const findings = [];
-    const els = Array.from(doc.querySelectorAll(TABBABLE)).filter((el) => !isTraceBugUi(el) && inTabOrder(el));
+    const els = Array.from(doc.querySelectorAll(TABBABLE)).filter((el) => !isTraceBugUi2(el) && inTabOrder(el));
     let positive = 0;
     let invisible = 0;
     for (const el of els) {
@@ -74930,7 +75152,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     };
     for (const sheet of Array.from(doc.styleSheets)) {
       const owner = sheet.ownerNode;
-      if (owner && isTraceBugUi(owner)) continue;
+      if (owner && isTraceBugUi2(owner)) continue;
       let list = null;
       try {
         list = sheet.cssRules;
@@ -74992,7 +75214,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     const els = doc.body.getElementsByTagName("*");
     for (let i2 = 0; i2 < els.length && i2 < limit && out.length < 3; i2++) {
       const el = els[i2];
-      if (isTraceBugUi(el)) continue;
+      if (isTraceBugUi2(el)) continue;
       const cs = win.getComputedStyle(el);
       if (cs.position !== "fixed" && cs.position !== "sticky") continue;
       if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0") continue;

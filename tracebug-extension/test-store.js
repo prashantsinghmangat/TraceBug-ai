@@ -86,6 +86,13 @@
       out.url = url;
       return out;
     }
+    // A page-address check (assert kind "url") has no element: just the path the flow ends on.
+    if (s.kind === "assert" && s.assert && s.assert.kind === "url") {
+      var path = str(s.assert.expected, 2000);
+      if (!path || path.charAt(0) !== "/") return null;
+      out.assert = { kind: "url", expected: path };
+      return out;
+    }
     var target = cleanLocator(s.target);
     if (!target) return null;
     out.target = target;

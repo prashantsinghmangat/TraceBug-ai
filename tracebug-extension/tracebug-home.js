@@ -1154,6 +1154,8 @@ var TraceBugHome = (() => {
         return `${target} value is${v}`;
       case "visible":
         return `${target} is visible`;
+      case "url":
+        return `page is at${v}`;
       default:
         return `${target} checked`;
     }
@@ -1830,7 +1832,7 @@ var TraceBugHome = (() => {
   }
   function formatRedactionSummary(s) {
     if (s.total === 0) return null;
-    const part = (n, singular, plural2 = singular + "s") => n > 0 ? `${n} ${n === 1 ? singular : plural2}` : null;
+    const part = (n, singular, plural3 = singular + "s") => n > 0 ? `${n} ${n === 1 ? singular : plural3}` : null;
     const parts = [
       part(s.tokens, "token"),
       part(s.urlParams, "URL param"),
@@ -5515,7 +5517,7 @@ ${(req.response || "").replace(/```/g, "` ` `")}
   }
   var TOKEN_NOTE = " // a token in this path was left out \u2014 use a fresh one from your test site";
   function stepLines(step2) {
-    var _a;
+    var _a, _b;
     const t = step2.target || {};
     const val = step2.askAtRun ? "TODO-asked-at-run" : (_a = step2.value) != null ? _a : "";
     const todo = step2.askAtRun ? " // asked at each run in TraceBug \u2014 fill in a test value" : "";
@@ -5557,8 +5559,17 @@ ${(req.response || "").replace(/```/g, "` ` `")}
         if (safe === path) return [`  await page.waitForURL((u) => u.pathname === ${q(path)});`];
         return [`  await page.waitForURL((u) => u.pathname.startsWith(${q(safe.split("[REDACTED]")[0])}));${TOKEN_NOTE}`];
       }
-      case "assert":
+      case "assert": {
+        if (((_b = step2.assert) == null ? void 0 : _b.kind) === "url") {
+          const path = step2.assert.expected || "/";
+          const safe = redactPathTokens(path);
+          const should = `the page should be ${safe}`;
+          const head = `  // Expected behaviour (checked by the tester): ${should}`;
+          if (safe === path) return [head, `  await expect.poll(() => new URL(page.url()).pathname, ${q(`Check: ${should}`)}).toBe(${q(path)});`];
+          return [head, `  await expect.poll(() => new URL(page.url()).pathname.startsWith(${q(safe.split("[REDACTED]")[0])}), ${q(`Check: ${should}`)}).toBe(true);${TOKEN_NOTE}`];
+        }
         return checkLines({ element: t, check: step2.assert }) || [];
+      }
     }
     return [];
   }
@@ -6867,6 +6878,8 @@ ${entry.summary}${files}`;
             return `Check "${el}" is "${e}"`;
           case "value":
             return `Check "${el}" value is "${e}"`;
+          case "url":
+            return `Check the page is ${e}`;
           default:
             return `Check "${el}" is visible`;
         }
@@ -7057,7 +7070,7 @@ ${entry.summary}${files}`;
   function manualStep(kind, element, value, origin) {
     const el = element.trim();
     const v = value.trim();
-    if (kind === "navigate" || kind === "wait_url") {
+    if (kind === "navigate" || kind === "wait_url" || kind === "url") {
       if (!v) return { error: "Enter the page, such as /checkout." };
       let u;
       try {
@@ -7066,6 +7079,7 @@ ${entry.summary}${files}`;
         return { error: "That isn't a page address." };
       }
       if (u.origin !== origin) return { error: `The page must be on ${origin}.` };
+      if (kind === "url") return step({ kind: "assert", assert: { kind: "url", expected: u.pathname } });
       return kind === "navigate" ? step({ kind: "navigate", url: u.href }) : step({ kind: "wait_url", url: u.pathname });
     }
     if (!el) return { error: "Say which element: a CSS selector such as #save, or the words on it." };
@@ -7657,19 +7671,50 @@ ${shot}
     askedValues.delete(testId);
     void writeRemembered(testId, null);
   }
+  async function knownAskedValues(test) {
+    const sig = askedSig(test);
+    const a = askedValues.get(test.id);
+    if (a && a.sig === sig) return a.values;
+    const r = (await readRemembered())[test.id];
+    if (r && r.sig === sig) {
+      askedValues.set(test.id, { sig, values: r.values, remember: true });
+      return r.values;
+    }
+    return null;
+  }
+  function keepAskedValues(test, values, remember) {
+    const sig = askedSig(test);
+    askedValues.set(test.id, { sig, values, remember });
+    void writeRemembered(test.id, remember ? { sig, values } : null);
+  }
+  function canRememberValues() {
+    return !!session();
+  }
   var onProgress = null;
+  var replayListeners = /* @__PURE__ */ new Set();
   var listening = false;
   function listen() {
     if (listening) return;
     listening = true;
+    const emit = (p, done) => {
+      onProgress == null ? void 0 : onProgress(p, done);
+      for (const l of replayListeners) l(p, done);
+    };
     try {
       chrome.runtime.onMessage.addListener((msg) => {
         if (!msg || typeof msg.type !== "string") return;
-        if (msg.type === "tb:replay:progress" && msg.running) onProgress == null ? void 0 : onProgress(msg.running);
-        if (msg.type === "tb:replay:done") onProgress == null ? void 0 : onProgress(null, { testId: msg.testId });
+        if (msg.type === "tb:replay:progress" && msg.running) emit(msg.running);
+        if (msg.type === "tb:replay:done") emit(null, { testId: msg.testId });
       });
     } catch (e) {
     }
+  }
+  function onReplayEvent(l) {
+    listen();
+    replayListeners.add(l);
+    return () => {
+      replayListeners.delete(l);
+    };
   }
   function canReplay() {
     try {
@@ -7927,6 +7972,364 @@ ${shot}
     return section("Runs", ul);
   }
 
+  // src/home/verify.ts
+  var OUTCOME_ORDER = [
+    "still_failing",
+    "couldnt_run",
+    "steps_ran",
+    "error_gone",
+    "checks_passed",
+    "verified"
+  ];
+  var OUTCOME_TEXT = {
+    verified: "Verified: checks passed and the original error is gone",
+    checks_passed: "Checks passed (no recorded error to look for)",
+    error_gone: "The recorded error is gone, but nothing on the page was checked",
+    steps_ran: "Steps ran \u2014 no checks, so the fix isn't verified",
+    still_failing: "Still failing",
+    couldnt_run: "Couldn't run"
+  };
+  var NO_TEST_TEXT = "No test yet";
+  function isLinkedTo(test, ticketId) {
+    return test.fromSessionId === ticketId || (test.ticketIds || []).includes(ticketId);
+  }
+  function hasChecks(test) {
+    return test.steps.some((s) => s.kind === "assert");
+  }
+  function testsForTickets(tests, ticketIds) {
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const test of tests) {
+      if (!test || seen.has(test.id)) continue;
+      const covers = ticketIds.filter((id) => isLinkedTo(test, id));
+      if (!covers.length) continue;
+      seen.add(test.id);
+      out.push({ test, ticketIds: [...new Set(covers)] });
+    }
+    return out;
+  }
+  function testOutcome(test, run) {
+    if (!run) return "couldnt_run";
+    if (run.result === "failed") return "still_failing";
+    if (run.result !== "passed") return "couldnt_run";
+    const checks = hasChecks(test);
+    const lookedForError = !!test.failure;
+    if (checks && lookedForError) return "verified";
+    if (checks) return "checks_passed";
+    if (lookedForError) return "error_gone";
+    return "steps_ran";
+  }
+  function ticketOutcome(outcomes) {
+    let worst = null;
+    for (const o of outcomes) {
+      if (worst === null || OUTCOME_ORDER.indexOf(o) < OUTCOME_ORDER.indexOf(worst)) worst = o;
+    }
+    return worst;
+  }
+
+  // src/home/verify-ui.ts
+  var STATUS_POLL_MS = 5e3;
+  var CHIP = {
+    verified: "s-good",
+    checks_passed: "s-fair",
+    error_gone: "s-fair",
+    steps_ran: "s-fair",
+    still_failing: "s-poor",
+    couldnt_run: ""
+  };
+  function plural2(n, one, many = `${one}s`) {
+    return `${n} ${n === 1 ? one : many}`;
+  }
+  async function loadTickets(ids) {
+    const res = await send("tb:tickets:list", {});
+    const all = res.ok && Array.isArray(res.tickets) ? res.tickets : [];
+    return new Map(all.filter((m) => ids.includes(m.id)).map((m) => [m.id, m]));
+  }
+  async function loadTests() {
+    const res = await send("tb:tests:list", {});
+    return res.ok && Array.isArray(res.tests) ? res.tests : [];
+  }
+  async function runOne(test, values, onStep, stopped) {
+    const t0 = Date.now();
+    const started = await send("tb:replay:start", { id: test.id, values });
+    if (!started.ok) return { run: null, note: started.error || "Replay couldn't start." };
+    if (started.running) onStep(started.running);
+    await new Promise((resolve) => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        off();
+        clearInterval(poll);
+        resolve();
+      };
+      const off = onReplayEvent((p, done) => {
+        if (p && p.testId === test.id) onStep(p);
+        if (done && done.testId === test.id) finish();
+      });
+      const poll = setInterval(async () => {
+        const s = await send("tb:replay:status", {});
+        if (s.ok && (!s.running || s.running.testId !== test.id)) finish();
+      }, STATUS_POLL_MS);
+    });
+    const runs = await send("tb:tests:runs", { id: test.id });
+    const newest = runs.ok && Array.isArray(runs.runs) ? runs.runs[0] : void 0;
+    if (newest && newest.startedAt >= t0 - 2e3) return { run: newest, note: "" };
+    return { run: null, note: stopped() ? "Stopped before it finished." : "The run ended without a result (the extension may have restarted)." };
+  }
+  function verifyFixesPanel(ticketIds, opts = {}) {
+    const root = h("div", { class: "verify-fixes", "data-home": "verify-fixes" });
+    const ids = [...new Set(ticketIds)];
+    let tickets = /* @__PURE__ */ new Map();
+    let linked = [];
+    let busy = false;
+    const ticketLink = (id) => {
+      const m = tickets.get(id);
+      return h("a", { href: captureHash(id), text: m ? displayTitle(m) : id });
+    };
+    const intro = () => {
+      root.textContent = "";
+      if (!ids.length) return;
+      if (!linked.length) {
+        root.appendChild(h("p", {
+          class: "muted",
+          "data-home": "verify-none",
+          text: `${ids.length === 1 ? "This ticket has" : `None of these ${ids.length} tickets has`} a linked test yet, so there's nothing to replay. Open a ticket and use Save as test, or link a test in its Tests section.`
+        }));
+        return;
+      }
+      const covered = new Set(linked.flatMap((l) => l.ticketIds)).size;
+      const without = ids.length - covered;
+      const line = `${plural2(covered, "fixed ticket")} ${covered === 1 ? "has" : "have"} ${plural2(linked.length, "linked test")}.` + (without ? ` ${plural2(without, "ticket")} without a test.` : "");
+      if (!canReplay()) {
+        const list = h("ul", { class: "linked-list", "data-home": "verify-export-list" });
+        for (const l of linked) list.appendChild(h("li", {}, h("a", { href: testHash(l.test.id), text: l.test.name })));
+        root.appendChild(h(
+          "div",
+          { class: "card verify-card" },
+          h("p", { "data-home": "verify-line", text: line }),
+          h("p", { class: "muted", text: "Replay runs in Chrome and Edge. Here, open each test and use Export Playwright test, then run it with npx playwright test." }),
+          list
+        ));
+        return;
+      }
+      const go = h("button", { type: "button", "data-action": "verify-fixes", text: "Verify fixes" });
+      go.addEventListener("click", () => {
+        void prerun();
+      });
+      root.appendChild(h(
+        "div",
+        { class: "card verify-card verify-intro" },
+        h("p", { "data-home": "verify-line", text: `${line} Replay them to check the fixes.` }),
+        go
+      ));
+    };
+    const prerun = async () => {
+      var _a, _b;
+      if (busy) return;
+      root.textContent = "";
+      const rows = [];
+      const list = h("ul", { class: "verify-tests", "data-home": "verify-tests" });
+      for (const l of linked) {
+        const t = l.test;
+        const risky = destructiveStep(t.steps);
+        const known = await knownAskedValues(t);
+        const box = h("input", { type: "checkbox", "data-home": "verify-pick", "aria-label": `Replay ${t.name}` });
+        box.checked = !risky;
+        const asked = t.steps.map((s, i) => ({ s, i })).filter((x) => x.s.askAtRun);
+        const inputs = asked.map(({ s, i }) => {
+          var _a2, _b2;
+          const input = h("input", { type: ((_a2 = s.target) == null ? void 0 : _a2.type) === "password" ? "password" : "text", class: "test-step-value", "data-home": "verify-value", "aria-label": `${t.name}, value for step ${i + 1}`, autocomplete: "off" });
+          input.value = (_b2 = known == null ? void 0 : known[i]) != null ? _b2 : "";
+          return { i, input, row: h("label", { class: "replay-ask" }, h("span", { text: `Step ${i + 1}: ${s.label}` }), input) };
+        });
+        const checks = t.steps.filter((s) => s.kind === "assert").length;
+        list.appendChild(h(
+          "li",
+          { "data-test-id": t.id },
+          h("label", { class: "verify-pick" }, box, h("strong", { text: t.name })),
+          h("span", { class: "muted", text: ` \xB7 ${l.ticketIds.map((id) => tickets.get(id) ? displayTitle(tickets.get(id)) : id).join(", ")} \xB7 ${plural2(t.steps.length, "step")} \xB7 ${checks ? plural2(checks, "check") : "no checks"}` }),
+          checks ? null : h("p", { class: "muted", "data-home": "verify-no-checks", text: "No checks: a pass can't verify the fix." }),
+          risky ? h("p", { class: "warn-text", "data-home": "verify-risky", text: `Includes ${risky}. Replay really clicks it: tick it only on a test or staging site.` }) : null,
+          ...inputs.map((x) => x.row)
+        ));
+        rows.push({ l, box, inputs: inputs.map(({ i, input }) => ({ i, input })), known });
+      }
+      const anyAsked = rows.some((r) => r.inputs.length);
+      const rememberBox = h("input", { type: "checkbox", "data-home": "verify-remember" });
+      const rememberRow = anyAsked && canRememberValues() ? h("label", { class: "replay-remember" }, rememberBox, " Remember until the browser closes (in this browser only, never saved with the test)") : null;
+      const start = h("button", { type: "button", "data-action": "verify-start", text: "Start" });
+      const cancel = h("button", { type: "button", class: "secondary", "data-action": "verify-cancel", text: "Cancel" });
+      cancel.addEventListener("click", intro);
+      start.addEventListener("click", () => {
+        const picked = rows.filter((r) => r.box.checked);
+        if (!picked.length) {
+          announce("Tick at least one test to replay.");
+          return;
+        }
+        const plan = rows.map((r) => {
+          const values = {};
+          for (const x of r.inputs) values[x.i] = x.input.value;
+          if (r.box.checked && r.inputs.length) keepAskedValues(r.l.test, values, !!rememberRow && rememberBox.checked);
+          return { l: r.l, values, run: r.box.checked };
+        });
+        void runAll(plan);
+      });
+      root.appendChild(h(
+        "div",
+        { class: "card replay-prerun verify-card", "data-home": "verify-prerun" },
+        h("p", { text: `Replay ${plural2(linked.length, "test")} linked to the fixed ${ids.length === 1 ? "ticket" : "tickets"}, one after another in one tab.` }),
+        anyAsked ? h("p", { class: "muted", text: "Values asked at each run stay in this tab and are never saved with the test." }) : null,
+        list,
+        rememberRow,
+        h("div", { class: "test-edit-actions" }, start, cancel)
+      ));
+      (((_b = (_a = rows.find((r) => r.inputs.length)) == null ? void 0 : _a.inputs[0]) == null ? void 0 : _b.input) || start).focus();
+    };
+    const runAll = async (plan) => {
+      busy = true;
+      let stopped = false;
+      let current = null;
+      root.textContent = "";
+      const where = h("span", { class: "replay-where", text: "Starting\u2026" });
+      const stop = h("button", { type: "button", class: "secondary small", "data-action": "verify-stop", text: "Stop" });
+      stop.addEventListener("click", () => {
+        stopped = true;
+        stop.disabled = true;
+        stop.textContent = "Stopping\u2026";
+        if (current) void send("tb:replay:stop", { id: current });
+      });
+      root.appendChild(h(
+        "div",
+        { class: "card replay-running", "data-home": "verify-running", role: "status" },
+        h("span", { class: "replay-dot", "aria-hidden": "true" }),
+        where,
+        stop
+      ));
+      const toRun = plan.filter((p) => p.run);
+      const results = [];
+      let n = 0;
+      for (const p of plan) {
+        if (!p.run) {
+          results.push({ linked: p.l, run: null, note: "Not ticked, so not replayed." });
+          continue;
+        }
+        if (stopped) {
+          results.push({ linked: p.l, run: null, note: "Not run: you stopped the batch." });
+          continue;
+        }
+        n++;
+        current = p.l.test.id;
+        const head = `Test ${n} of ${toRun.length}: ${p.l.test.name}`;
+        where.textContent = head;
+        const r = await runOne(p.l.test, p.values, (pr) => {
+          where.textContent = pr.index < 0 ? `${head} \xB7 ${pr.label}` : `${head} \xB7 Step ${pr.index + 1} of ${pr.total}: ${pr.label}`;
+        }, () => stopped);
+        results.push({ linked: p.l, run: r.run, note: r.note });
+      }
+      current = null;
+      busy = false;
+      summary(results);
+    };
+    const summary = (results) => {
+      root.textContent = "";
+      const byTicket = ids.map((id) => {
+        const mine = results.filter((r) => r.linked.ticketIds.includes(id));
+        const outcomes = mine.map((r) => testOutcome(r.linked.test, r.run));
+        return { id, mine, outcome: ticketOutcome(outcomes) };
+      });
+      const verified = byTicket.filter((t) => t.outcome === "verified");
+      const list = h("ul", { class: "verify-results", "data-home": "verify-results" });
+      for (const t of byTicket) {
+        const li = h(
+          "li",
+          { "data-ticket-id": t.id, "data-outcome": t.outcome || "no_test" },
+          h(
+            "div",
+            { class: "run-head" },
+            h("span", { class: `chip ${t.outcome ? CHIP[t.outcome] : ""}`, "data-home": "verify-outcome", text: t.outcome ? OUTCOME_TEXT[t.outcome] : NO_TEST_TEXT }),
+            ticketLink(t.id)
+          )
+        );
+        const tests = h("ul", { class: "verify-test-results" });
+        for (const r of t.mine) {
+          const o = testOutcome(r.linked.test, r.run);
+          const text = r.run ? runHeadline(r.run, r.linked.test.steps) : r.note;
+          const row = h(
+            "li",
+            { "data-test-id": r.linked.test.id, "data-outcome": o },
+            h("a", { href: testHash(r.linked.test.id), text: r.linked.test.name }),
+            h("span", { class: "muted", text: ` \xB7 ${text}` })
+          );
+          if (r.run && r.run.result !== "passed" && r.run.message) row.appendChild(h("p", { class: "muted", text: r.run.message }));
+          if (r.run && (r.run.expected || r.run.actual)) {
+            row.appendChild(h(
+              "dl",
+              { class: "run-diff" },
+              h("dt", { text: "Expected" }),
+              h("dd", { text: r.run.expected || "\u2014" }),
+              h("dt", { text: "Got" }),
+              h("dd", { text: r.run.actual || "\u2014" })
+            ));
+          }
+          if (r.run && (r.run.result === "failed" || r.run.result === "error")) row.appendChild(runActions(r.linked.test, r.run));
+          if (r.run && r.run.result === "passed" && !hasChecks(r.linked.test)) {
+            row.appendChild(h("p", { class: "muted", text: "Add a check to this test (+ Add a step) so a pass can verify the fix." }));
+          }
+          tests.appendChild(row);
+        }
+        if (!t.mine.length) tests.appendChild(h("li", { class: "muted", text: "Open the ticket and use Save as test to check this fix next time." }));
+        li.appendChild(tests);
+        list.appendChild(li);
+      }
+      const actions = h("div", { class: "test-edit-actions" });
+      const movable = verified.filter((t) => {
+        const m = tickets.get(t.id);
+        return !m || statusOf2(m) === "dev_done";
+      });
+      if (movable.length) {
+        const move = h("button", { type: "button", "data-action": "verify-move", text: `Move ${plural2(movable.length, "verified ticket")} to QA ready` });
+        move.addEventListener("click", async () => {
+          var _a;
+          move.disabled = true;
+          let ok = 0;
+          for (const t of movable) {
+            const r = await send("tb:tickets:set-status", { id: t.id, status: "qa_ready" });
+            if (r.ok) ok++;
+          }
+          const words = ok === movable.length ? `${plural2(ok, "ticket")} moved to QA ready.` : `${ok} of ${movable.length} moved to QA ready; the rest couldn't be saved.`;
+          move.replaceWith(h("p", { class: "muted", role: "status", "data-home": "verify-moved", text: words }));
+          announce(words);
+          (_a = opts.onMoved) == null ? void 0 : _a.call(opts);
+        });
+        actions.appendChild(move);
+      }
+      const again = h("button", { type: "button", class: "secondary", "data-action": "verify-again", text: "Run again" });
+      again.addEventListener("click", () => {
+        void prerun();
+      });
+      actions.appendChild(again);
+      const counts = `${plural2(verified.length, "ticket")} verified, ${plural2(byTicket.filter((t) => t.outcome === "still_failing").length, "still failing", "still failing")}.`;
+      root.appendChild(h(
+        "div",
+        { class: "card verify-card", "data-home": "verify-summary" },
+        h("h3", { text: "Verify fixes" }),
+        h("p", { "data-home": "verify-counts", text: counts }),
+        list,
+        actions
+      ));
+      announce(counts);
+    };
+    void (async () => {
+      const [metas, tests] = await Promise.all([loadTickets(ids), loadTests()]);
+      tickets = metas;
+      linked = testsForTickets(tests, ids);
+      if (opts.open && linked.length && canReplay()) await prerun();
+      else intro();
+    })();
+    return root;
+  }
+
   // src/home/tests.ts
   function saveAsTestButton(ticket, report) {
     const slot = h("span", { class: "save-test-slot", "data-home": "save-test-slot" });
@@ -7975,7 +8378,8 @@ ${shot}
     const pick = h("select", { "data-home": "link-test-pick", "aria-label": "Saved test to link" });
     const linkBtn = iconButton(icon("plus"), "Link test", { class: "secondary", "data-action": "link-test" });
     const row = h("div", { class: "add-step-row", "data-home": "link-test-row" }, pick, linkBtn);
-    const sec = section("Tests", list, note, row);
+    const verifyRow = h("div", { "data-home": "ticket-verify" });
+    const sec = section("Tests", list, note, verifyRow, row);
     sec.setAttribute("data-home", "ticket-tests");
     const setLinks = async (testId, link) => {
       const got = await send("tb:tests:get", { id: testId });
@@ -7992,7 +8396,7 @@ ${shot}
     const load = async () => {
       const res = await send("tb:tests:list", { origin });
       const tests = res.ok ? res.tests || [] : [];
-      const linked = tests.filter((t) => t.fromSessionId === ticketId || (t.ticketIds || []).includes(ticketId));
+      const linked = tests.filter((t) => isLinkedTo(t, ticketId));
       list.textContent = "";
       for (const t of linked) {
         const byLink = (t.ticketIds || []).includes(ticketId);
@@ -8010,6 +8414,21 @@ ${shot}
       }
       note.textContent = linked.length ? "" : "No tests yet. Save this capture as a test, or link a test you already have.";
       note.hidden = !!linked.length;
+      if (!verifyRow.querySelector('[data-home="verify-fixes"]')) {
+        verifyRow.textContent = "";
+        if (linked.length && canReplay()) {
+          const v = h(
+            "button",
+            { type: "button", class: "secondary small", "data-action": "ticket-verify-fix", title: "Replay this ticket's tests and say whether the fix holds" },
+            `Verify the fix (${linked.length === 1 ? "1 test" : `${linked.length} tests`})`
+          );
+          v.addEventListener("click", () => {
+            verifyRow.textContent = "";
+            verifyRow.appendChild(verifyFixesPanel([ticketId], { open: true }));
+          });
+          verifyRow.appendChild(v);
+        }
+      }
       const others = tests.filter((t) => !linked.includes(t));
       pick.textContent = "";
       others.forEach((t) => pick.appendChild(h("option", { value: t.id, text: t.name })));
@@ -8367,6 +8786,7 @@ ${shot}
     { kind: "uncheck", label: "Untick a box", el: true, value: "" },
     { kind: "contains", label: "Check: element contains text", el: true, value: "Text it should contain" },
     { kind: "visible", label: "Check: element is visible", el: true, value: "" },
+    { kind: "url", label: "Check: page ends on", el: false, value: "/path the flow should end on" },
     { kind: "navigate", label: "Go to a page", el: false, value: "/path on the site" },
     { kind: "wait_url", label: "Wait for a page", el: false, value: "/path it should reach" }
   ];
@@ -9544,7 +9964,7 @@ ${link}`)}`;
   var state = { tickets: null, loadError: "", filter: { ...DEFAULT_FILTER }, selected: /* @__PURE__ */ new Set() };
   var content;
   var countEl;
-  async function loadTickets() {
+  async function loadTickets2() {
     const res = await send("tb:tickets:list", {});
     if (res.ok) {
       state.tickets = Array.isArray(res.tickets) ? res.tickets : [];
@@ -9677,6 +10097,7 @@ ${report.steps}`;
     return true;
   }
   var DONE_OR_LATER = ["dev_done", "qa_ready", "uat_ready", "closed"];
+  var verifyBlock = null;
   function fixesControl() {
     const file = h("input", { type: "file", accept: ".json,application/json", hidden: true, "data-home": "fixes-file", "aria-label": "tracebug-fixes.json from your coding agent" });
     const btn = h("button", {
@@ -9692,7 +10113,7 @@ ${report.steps}`;
       file.value = "";
       if (f) void importFixes(f, btn, status);
     });
-    return h("div", { class: "actions" }, btn, file, status);
+    return h("div", { class: "actions fixes-actions" }, btn, file, status, verifyBlock);
   }
   async function importFixes(f, btn, status) {
     btn.disabled = true;
@@ -9703,12 +10124,14 @@ ${report.steps}`;
     }
     const fixes = latestPerTicket(parseFixes(text.length > 2 * 1024 * 1024 ? "" : text));
     let moved = 0, noted = 0, missing = 0, failed = 0;
+    const found = [];
     for (const fix of fixes) {
       const got = await send("tb:tickets:get", { id: fix.id });
       if (!got.ok) {
         missing++;
         continue;
       }
+      found.push(fix.id);
       const next = withFixNote(got.ticket.description || "", fix);
       if (next !== null) {
         const r = await send("tb:tickets:set-description", { id: fix.id, description: next });
@@ -9730,6 +10153,11 @@ ${report.steps}`;
     ].filter(Boolean).join(" \xB7 ") + ".";
     status.textContent = words;
     announce(words);
+    verifyBlock == null ? void 0 : verifyBlock.remove();
+    verifyBlock = found.length ? verifyFixesPanel(found, { onMoved: () => {
+      void refresh();
+    } }) : null;
+    if (verifyBlock) status.after(verifyBlock);
     if (moved || noted) {
       await refresh();
       const s2 = content.querySelector('[data-home="fixes-status"]');
@@ -10559,7 +10987,7 @@ ${report.steps}`;
         if (res.ok || res.code === "not_found") gone++;
       }
       state.selected.clear();
-      await loadTickets();
+      await loadTickets2();
       announce(`Deleted ${gone} ticket${gone === 1 ? "" : "s"}`);
       renderCaptures();
     });
@@ -10958,7 +11386,7 @@ ${report.steps}`;
       else if (r.view === "audits") await renderAudits(content, current("audits"));
       else if (r.view === "connections") renderConnections(content);
       else if (r.view === "usage") await renderUsage(content, current("usage"), () => {
-        void loadTickets();
+        void loadTickets2();
       });
       else if (r.view === "share") renderShare(content);
       else if (r.view === "help") renderHelp(content);
@@ -10972,7 +11400,7 @@ ${report.steps}`;
     void renderChecklist(DEMO_URL, state.tickets ? state.tickets.length : 0);
   }
   async function refresh() {
-    await loadTickets();
+    await loadTickets2();
     const v = parseRoute(location.hash).view;
     if (v === "captures") rerenderGridOnly();
     else if (v === "capture") refreshDetailIssue();
@@ -10983,7 +11411,7 @@ ${report.steps}`;
     if (v === "tests") void renderTests(content, current);
     else if (v === "audits") void renderAudits(content, current);
     else if (v === "usage") void renderUsage(content, current, () => {
-      void loadTickets();
+      void loadTickets2();
     });
     else if (v === "account") void renderAccount(content, current);
   }
@@ -11016,7 +11444,7 @@ ${report.steps}`;
       void refresh();
     });
     renderCaptures();
-    await loadTickets();
+    await loadTickets2();
     await route(false);
   }
 

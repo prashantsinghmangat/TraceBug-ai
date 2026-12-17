@@ -31,6 +31,7 @@ import { renderAudits, renderConnections, renderUsage, renderAccount, renderShar
 import { openIssuePanel, panelCapable } from "./issue-panel";
 import { icon, mark } from "./icons";
 import { renderMarkdownView } from "../ui/md-view";
+import { verifyFixesPanel } from "./verify-ui";
 import { ask, send, h, safeHttpUrl, announce, section, copyRow, dropMenu, iconButton, type Child } from "./dom";
 import {
   DEFAULT_FILTER, SORTS, statusCounts, repeatGroups, errorKey, type CaptureSort, STATUSES, statusOf, statusLabel, type TicketStatus, filterCaptures, siteOptions, statsLine, formatWhen, formatSize, displayTitle,
@@ -190,6 +191,10 @@ async function armedDelete(id: string, btn: HTMLButtonElement): Promise<boolean>
 
 const DONE_OR_LATER: readonly string[] = ["dev_done", "qa_ready", "uat_ready", "closed"];
 
+// The Verify fixes block for the last import (PLAN-verify-fixes.md). Kept as one
+// node so a redraw of Captures (refresh) re-attaches it mid-run instead of losing it.
+let verifyBlock: HTMLElement | null = null;
+
 function fixesControl(): HTMLElement {
   const file = h("input", { type: "file", accept: ".json,application/json", hidden: true, "data-home": "fixes-file", "aria-label": "tracebug-fixes.json from your coding agent" }) as HTMLInputElement;
   const btn = h("button", {
@@ -203,7 +208,7 @@ function fixesControl(): HTMLElement {
     file.value = "";
     if (f) void importFixes(f, btn, status);
   });
-  return h("div", { class: "actions" }, btn, file, status);
+  return h("div", { class: "actions fixes-actions" }, btn, file, status, verifyBlock);
 }
 
 async function importFixes(f: File, btn: HTMLButtonElement, status: HTMLElement): Promise<void> {
@@ -212,9 +217,11 @@ async function importFixes(f: File, btn: HTMLButtonElement, status: HTMLElement)
   try { text = await f.text(); } catch { /* unreadable: no fixes */ }
   const fixes = latestPerTicket(parseFixes(text.length > 2 * 1024 * 1024 ? "" : text));
   let moved = 0, noted = 0, missing = 0, failed = 0;
+  const found: string[] = [];
   for (const fix of fixes) {
     const got = await send<{ meta: TicketMeta; ticket: StoredSession }>("tb:tickets:get", { id: fix.id });
     if (!got.ok) { missing++; continue; }
+    found.push(fix.id);
     const next = withFixNote(got.ticket.description || "", fix);
     if (next !== null) {
       const r = await send("tb:tickets:set-description", { id: fix.id, description: next });
@@ -236,6 +243,9 @@ async function importFixes(f: File, btn: HTMLButtonElement, status: HTMLElement)
     ].filter(Boolean).join(" · ") + ".";
   status.textContent = words;
   announce(words);
+  verifyBlock?.remove();
+  verifyBlock = found.length ? verifyFixesPanel(found, { onMoved: () => { void refresh(); } }) : null;
+  if (verifyBlock) status.after(verifyBlock);
   if (moved || noted) { await refresh(); const s2 = content.querySelector<HTMLElement>('[data-home="fixes-status"]'); if (s2) s2.textContent = words; }
 }
 

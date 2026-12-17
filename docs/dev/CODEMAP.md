@@ -255,6 +255,16 @@ the same step.
   `src/home/replay-ui.ts` (asked values: memory + opt-in `chrome.storage.session` `tb_replay_values`, `askedSig`; failed run: `runActions` → Send to AI / Export run via `src/exporters/test-run-export.ts`;
   MCP reads it as `kind: "test-run"`, `testRunGuide` in `cli/mcp-server.ts`). `debugger` is a required permission in the Chrome build (`chromeManifest()` adds it, `manifest.json` lists it; Chrome refuses it as optional); Firefox never declares it.
   Tests `tests/replay-engine.test.ts`; e2e `e2e/ext-replay.e2e.mjs` (gate `e2e:replay`; harness copy makes `debugger` required).
+  Verify fixes (2.1, in progress): `src/home/verify.ts` (pure: `isLinkedTo` ticket↔test link, `testsForTickets`, `testOutcome`,
+  `ticketOutcome`; only checks + recorded error gone = Verified); tests `tests/verify-fixes.test.ts`. UI `src/home/verify-ui.ts`
+  (`verifyFixesPanel`, from `importFixes` in `app.ts` and the ticket Tests section in `tests.ts`; drives `tb:replay:*` via
+  `onReplayEvent`); e2e `e2e/ext-verify-fixes.e2e.mjs` (gate `e2e:verify-fixes`).
+  Suggested checks (in progress): `src/suggest-checks.ts` (`suggestChecks(doc, steps)`: showing messages, then the heading;
+  max 3; never masked/sensitive/TraceBug UI); tests `tests/suggest-checks.test.ts`. Shown in `src/ui/save-test.ts` (`suggest`
+  option, ticked rows → checks on Save), passed from `quick-bug.ts` only on the captured page; e2e in `e2e:saved-tests`.
+- Page-address check (assert kind `url`, no target; "Ends on /path"): `checks.ts` CheckKind, `test-steps.ts` label +
+  `manualStep("url")`, `test-store.js` (path only), `replay/engine.ts` (polls `location.pathname`), Playwright
+  `expect.poll` in `exporters/playwright-test.ts`; tests `tests/url-check.test.ts`, e2e in `e2e:verify-fixes`.
 - **Home page** (ADR 011, v2.0): `tracebug-extension/home.html` + generated `tracebug-home.js` (tsup entry `src/home/index.ts`;
   never edit the built file). `src/home/model.ts` (filters/search/sort/routes, pure), `src/home/app.ts` (render, `tb:tickets:*`
   from an extension page = every site; `#capture/<id>` detail; export via `buildReport` + `exportSessionAsHtml`). Ways in:

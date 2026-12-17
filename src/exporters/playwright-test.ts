@@ -343,7 +343,18 @@ function stepLines(step: TestStep): string[] {
       if (safe === path) return [`  await page.waitForURL((u) => u.pathname === ${q(path)});`];
       return [`  await page.waitForURL((u) => u.pathname.startsWith(${q(safe.split("[REDACTED]")[0])}));${TOKEN_NOTE}`];
     }
-    case "assert": return checkLines({ element: t, check: step.assert }) || [];
+    case "assert": {
+      if (step.assert?.kind === "url") {
+        // The page the flow ends on. A token in the path stays out of the spec (A-27): check the part before it.
+        const path = step.assert.expected || "/";
+        const safe = redactPathTokens(path);
+        const should = `the page should be ${safe}`;
+        const head = `  // Expected behaviour (checked by the tester): ${should}`;
+        if (safe === path) return [head, `  await expect.poll(() => new URL(page.url()).pathname, ${q(`Check: ${should}`)}).toBe(${q(path)});`];
+        return [head, `  await expect.poll(() => new URL(page.url()).pathname.startsWith(${q(safe.split("[REDACTED]")[0])}), ${q(`Check: ${should}`)}).toBe(true);${TOKEN_NOTE}`];
+      }
+      return checkLines({ element: t, check: step.assert }) || [];
+    }
   }
   return [];
 }

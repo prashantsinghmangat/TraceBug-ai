@@ -38,7 +38,7 @@ const PAGE = `<!DOCTYPE html><html><head><title>Sign in</title></head><body>
   <label><input name="news" id="news" type="checkbox"> Newsletter</label>
   <button id="go" type="button">Continue</button>
 </form>
-<div id="msg"></div>
+<div id="msg" role="status"></div>
 <script>document.getElementById('go').addEventListener('click',function(){document.getElementById('msg').textContent='Welcome';console.error('login broke');});</script>
 </body></html>`;
 const server = createServer((_q, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(PAGE); });
@@ -110,6 +110,17 @@ try {
   check("the review lists the click", before.includes('Click "Continue"'), JSON.stringify(before));
   check("the name is the ticket title", (await page.inputValue(`${DIALOG} [data-st="name"]`)) === "Sign in welcomes the user");
   check("no checks: the review says so", ((await page.textContent(`${DIALOG} [data-st="note"]`)) || "").includes("No checks yet"));
+  // Suggested checks (PLAN-suggested-checks.md): from what the page shows now, none ticked.
+  const sugg = await page.$$eval(`${DIALOG} [data-st="suggest"] .tb-qb-test-suggest-row`, (rows) => rows.map((r) => ({
+    what: r.querySelector("span")?.textContent, value: r.querySelector('[data-st="sug-value"]')?.value, ticked: r.querySelector('[data-st="sug-pick"]')?.checked,
+  })));
+  check("the review suggests the showing message, then the heading", JSON.stringify(sugg.map((x) => [x.what, x.value])) === JSON.stringify([["Message shows", "Welcome"], ["Heading shows", "Sign in"]]), JSON.stringify(sugg));
+  check("…none of them ticked", sugg.length > 0 && sugg.every((x) => x.ticked === false), JSON.stringify(sugg));
+  check("…and none of TraceBug's own text", !sugg.some((x) => /TraceBug|Save as test/i.test(x.value || "")), JSON.stringify(sugg));
+  await page.check(`${DIALOG} [data-st="sug-pick"][data-k="0"]`);
+  await shot(page, "save-test-suggested");
+  check("ticking one counts it and drops the No checks note",
+    /1 suggested check ticked/.test((await page.textContent(`${DIALOG} [data-st="sum"]`)) || "") && !((await page.textContent(`${DIALOG} [data-st="note"]`)) || "").includes("No checks yet"));
   const newsIdx = before.findIndex((l) => /news/.test(l || ""));
   check("the checkbox is one Check step (its click is not a second toggle)", newsIdx >= 0 && before.filter((l) => /news/.test(l || "")).length === 1 && before[newsIdx] === 'Check "news"', JSON.stringify(before));
   if (newsIdx >= 0) await page.click(`${DIALOG} .tb-qb-test-rm[data-i="${newsIdx}"]`);
@@ -170,7 +181,11 @@ try {
   check("the store has it, on the page's site", stored?.ok && stored.test.origin === SITE, JSON.stringify(stored).slice(0, 200));
   check("the password is stored nowhere", !JSON.stringify(stored).includes(PASSWORD));
   check("the captured error is kept as the bug", stored?.test?.failure?.kind === "console" && /login broke/.test(stored.test.failure.needle), JSON.stringify(stored?.test?.failure));
-  check("three steps saved", stored?.test?.steps?.length === 3, String(stored?.test?.steps?.length));
+  const savedSteps = stored?.test?.steps || [];
+  check("three steps and the ticked suggestion saved", savedSteps.length === 4, String(savedSteps.length));
+  const sugStep = savedSteps[savedSteps.length - 1];
+  check("…the suggestion is a check at the end: #msg contains Welcome", sugStep?.kind === "assert" && sugStep.assert?.kind === "contains" && sugStep.assert?.expected === "Welcome" && sugStep.target?.id === "msg", JSON.stringify(sugStep));
+  check("…the unticked heading isn't saved", !JSON.stringify(savedSteps).includes("Sign in\""), JSON.stringify(savedSteps).slice(0, 300));
   check("the edited start page and value are saved", /[?&]e2e=1$/.test(stored?.test?.startUrl || "") && JSON.stringify(stored?.test?.steps || []).includes("edited@example.com"), stored?.test?.startUrl);
   check("Home shows the start page", ((await home.inputValue('[data-home="test-start"]').catch(() => "")) || "").includes("e2e=1"));
   await home.fill('[data-home="test-start"]', "https://elsewhere.test/");

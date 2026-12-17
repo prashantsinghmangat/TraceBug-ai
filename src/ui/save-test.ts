@@ -11,8 +11,10 @@
 
 import type { SavedTest } from "../test-steps";
 import type { TraceBugEvent } from "../types";
-import { testCounts, hasActions, removeStep, destructiveStep, editStepValue, stepsFromEvents, startUrlOnSite } from "../test-steps";
+import { testCounts, hasActions, removeStep, destructiveStep, editStepValue, stepsFromEvents, startUrlOnSite, stepLabel } from "../test-steps";
 import { saveTestToStore } from "../test-store-client";
+import { buildCheckEvent } from "../checks";
+import type { SuggestedCheck } from "../suggest-checks";
 import { escapeHtml, setInnerHTML } from "./helpers";
 import { showActionToast, showToast } from "./toast";
 
@@ -26,6 +28,24 @@ export interface SaveTestOptions {
   canAddCheck?: boolean;
   /** Called with the new test's id once it is saved (verified). */
   onSaved?: (id: string) => void;
+  /** Checks proposed from the live page (PLAN-suggested-checks.md). Each is
+   *  unticked; a ticked one becomes a check at the end of the test on Save. */
+  suggest?: () => SuggestedCheck[];
+}
+
+/** A ticked suggestion as an assert step, through the same rules as a picked check. */
+function suggestionStep(sg: SuggestedCheck, expected: string, origin: string): SavedTest["steps"][number] | null {
+  if (sg.kind === "url") {
+    const path = expected.trim();
+    if (!path.startsWith("/")) return null;
+    const s = { kind: "assert" as const, assert: { kind: "url" as const, expected: path.slice(0, 2000) } };
+    return { ...s, label: stepLabel(s) };
+  }
+  if (!sg.element) return null;
+  const data = buildCheckEvent(sg.element, sg.kind, expected);
+  if (!data) return null;
+  const ev = { type: "assertion", timestamp: Date.now(), page: "", data } as unknown as TraceBugEvent;
+  return stepsFromEvents([ev], origin).find((x) => x.kind === "assert") || null;
 }
 
 function summary(test: SavedTest): string {
@@ -54,6 +74,7 @@ export function openSaveTestDialog(modal: HTMLElement, root: HTMLElement, initia
       <label class="tb-qb-test-name">Name <input type="text" data-st="name" maxlength="120"></label>
       <label class="tb-qb-test-name">Start page <input type="text" data-st="start" maxlength="2000" spellcheck="false"></label>
       <ol class="tb-qb-test-steps" data-st="steps"></ol>
+      <div class="tb-qb-test-suggest" data-st="suggest" hidden></div>
       <div class="tb-qb-test-sum"><span data-st="sum"></span>${addCheckBtn}</div>
       <div class="tb-qb-test-note" data-st="note" hidden></div>
       <div class="tb-qb-test-err" data-st="err" role="alert" hidden></div>
@@ -68,6 +89,41 @@ export function openSaveTestDialog(modal: HTMLElement, root: HTMLElement, initia
   const startInput = $<HTMLInputElement>("start");
   startInput.value = test.startUrl;
   startInput.title = `A page on ${test.origin}`;
+
+  // Suggested checks: computed once, from the page as it is when the review opens.
+  let suggestions: SuggestedCheck[] = [];
+  try { suggestions = opts.suggest ? opts.suggest() : []; } catch { suggestions = []; }
+  const picked = new Set<number>();
+  const pickedSteps = () => suggestions
+    .map((sg, k) => picked.has(k) ? suggestionStep(sg, box.querySelector<HTMLInputElement>(`[data-st="sug-value"][data-k="${k}"]`)?.value || "", test.origin) : null)
+    .filter((x): x is NonNullable<typeof x> => !!x);
+  if (suggestions.length) {
+    const wrap = $("suggest");
+    wrap.hidden = false;
+    const head = document.createElement("p");
+    head.className = "tb-qb-test-suggest-head";
+    head.textContent = "Suggested checks from this page. Tick the ones that should hold after a fix.";
+    wrap.appendChild(head);
+    suggestions.forEach((sg, k) => {
+      const row = document.createElement("label");
+      row.className = "tb-qb-test-suggest-row";
+      const box2 = document.createElement("input");
+      box2.type = "checkbox";
+      box2.dataset.st = "sug-pick";
+      box2.dataset.k = String(k);
+      const what = document.createElement("span");
+      what.textContent = sg.reason === "message" ? "Message shows" : sg.reason === "page" ? "Ends on" : "Heading shows";
+      const val = document.createElement("input");
+      val.type = "text";
+      val.dataset.st = "sug-value";
+      val.dataset.k = String(k);
+      val.maxLength = 200;
+      val.value = sg.expected;
+      val.setAttribute("aria-label", sg.reason === "page" ? "Ends on (the page path)" : `${what.textContent} (text it should contain)`);
+      row.append(box2, what, val);
+      wrap.appendChild(row);
+    });
+  }
 
   const startOk = () => !!startUrlOnSite(startInput.value, test.origin);
   const syncSave = () => {
@@ -119,9 +175,10 @@ export function openSaveTestDialog(modal: HTMLElement, root: HTMLElement, initia
       }
       ol.appendChild(li);
     });
-    $("sum").textContent = summary(test);
+    const extra = picked.size;
+    $("sum").textContent = summary(test) + (extra ? ` · ${extra} suggested check${extra === 1 ? "" : "s"} ticked` : "");
     const notes: string[] = [];
-    if (!testCounts(test.steps).checks) notes.push("No checks yet: Replay can only tell that the steps run and the captured error is gone. Use <b>+ Add a check</b>, or press <b>Check</b> on the recording bar next time, to say what the page should show.");
+    if (!testCounts(test.steps).checks && !extra) notes.push("No checks yet: Replay can only tell that the steps run and the captured error is gone. Use <b>+ Add a check</b>, or press <b>Check</b> on the recording bar next time, to say what the page should show.");
     const risky = destructiveStep(test.steps);
     if (risky) notes.push(`This test includes <b>${escapeHtml(risky)}</b>. Replay asks before running it; use a test site, not production.`);
     if (test.steps.some((s) => (s.kind === "type" || s.kind === "select") && !s.askAtRun && initial.steps.some((o) => o.askAtRun && o.target === s.target))) {
@@ -149,6 +206,11 @@ export function openSaveTestDialog(modal: HTMLElement, root: HTMLElement, initia
   });
   box.addEventListener("change", (e) => {
     const t = e.target as HTMLInputElement;
+    if (t.dataset.st === "sug-pick") {
+      if (t.checked) picked.add(Number(t.dataset.k)); else picked.delete(Number(t.dataset.k));
+      render();
+      return;
+    }
     if (t.dataset.st !== "ask") return;
     test = { ...test, steps: editStepValue(test.steps, Number(t.dataset.i), t.checked ? { askAtRun: true } : { askAtRun: false, value: "" }) };
     render();
@@ -189,7 +251,7 @@ export function openSaveTestDialog(modal: HTMLElement, root: HTMLElement, initia
       err.hidden = true;
       btn.disabled = true;
       btn.textContent = "Saving…";
-      const res = await saveTestToStore({ ...test, name: nameInput.value.trim() || test.name, startUrl });
+      const res = await saveTestToStore({ ...test, steps: [...test.steps, ...pickedSteps()], name: nameInput.value.trim() || test.name, startUrl });
       if (!res.ok) {
         btn.disabled = false;
         btn.textContent = "Save test";

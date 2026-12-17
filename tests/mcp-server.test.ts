@@ -613,6 +613,9 @@ describe('mark_fixed (ADR 012): the agent records its fix next to the report', (
       // Beside the report's REAL path (the temp dir may be given in a short 8.3 form).
       expect(r1.fixesFile).toBe(path.join(fs.realpathSync.native(dir), FIXES_FILE));
       expect(r1.nextStep).toMatch(/Import agent fixes/);
+      // The agent is told a pass with checks is what verifies it, so it doesn't claim "verified" itself.
+      expect(r1.nextStep).toMatch(/Verify fixes/);
+      expect(r1.nextStep).toMatch(/Verified only when its checks pass/);
       toolMarkFixed(dir, { file: report, summary: 'Second pass.' }, () => 2000);
       const fixes = parseFixes(fs.readFileSync(path.join(dir, FIXES_FILE), 'utf8'));
       expect(fixes.map((f) => [f.id, f.summary, f.files, f.at])).toEqual([

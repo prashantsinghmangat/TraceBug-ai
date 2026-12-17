@@ -2,7 +2,15 @@
 
 All notable changes to TraceBug are documented here.
 
-## [Unreleased]
+## [2.1.0]
+
+**Check your coding agent's fixes in one go.** Verify fixes replays every saved test linked to the tickets your agent fixed and tells you which are really fixed; saving a bug as a test now suggests what to check. No permission changes.
+
+### Added
+
+- **Verify fixes** (Chrome and Edge). After **Import agent fixes**, Home offers to replay every saved test linked to the fixed tickets, one after another, and gives each ticket one result: **Verified** only when its checks pass and the error the capture recorded stays away; **Still failing** with the failing step and **Send to AI**; or a plain "Steps ran" when a test checks nothing. Tests that click Pay, Delete or Send start unticked, values asked at run are asked once up front, and **Stop** ends the batch. Nothing moves on its own: one button moves the verified tickets to QA ready. A ticket's Tests section has the same **Verify the fix** button. Firefox lists the linked tests to export instead.
+- **Suggested checks.** When you save a capture as a test, the review proposes up to three checks from the page you're on: the message that is showing, the page the flow ended on and the page heading. None is ticked; tick the ones that should hold after a fix and edit their text. Masked, hidden and token-like text is never suggested.
+- **Ends on a page** check: a test can check the page the flow ends on (its path). Suggested in the review, added in Home with **+ Add a step → Check: page ends on**, run by Replay and exported to Playwright.
 
 ## [2.0.1] - 2026-12-16
 

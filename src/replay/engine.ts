@@ -371,6 +371,17 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
         const kind = step.assert?.kind || "visible";
         const expected = step.assert?.expected || "";
         const t0 = now();
+        if (kind === "url") {
+          // The page the flow should end on: its path, not the query or hash.
+          let path = "";
+          while (now() - t0 < checkTimeout) {
+            stopCheck();
+            path = await evaluate<string>("location.pathname");
+            if (path === expected) return;
+            await sleep(200);
+          }
+          throw new StepFailure("The page isn't at the expected address.", `page is ${expected}`, path || "unknown");
+        }
         let last: AssertResult = { found: false, ok: false, actual: "" };
         while (now() - t0 < checkTimeout) {
           stopCheck();

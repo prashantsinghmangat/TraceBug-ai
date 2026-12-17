@@ -37,3 +37,6 @@ their server. TraceBug has none, and the MCP server can't reach the extension:
   or the report is in Downloads).
 - A later "pick the folder once" (File System Access API, handle kept in IndexedDB) can remove the step on Chrome
   without changing the file.
+- **Since 2.1 (Verify fixes):** after the import, Home offers to replay the saved tests linked to the imported tickets
+  (ADR 013's Replay, the existing ticket↔test links) and gives each ticket one result; Verified tickets move to QA ready
+  only on the tester's click. No new channel, file or permission (`PLAN-verify-fixes.md`, `src/home/verify-ui.ts`).

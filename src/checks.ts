@@ -13,13 +13,15 @@ import { buildSelector, isSensitiveElement, isSensitiveField } from "./collector
 import { sanitizeTokenShapes } from "./sanitize/cloud-upload";
 import { isInMaskedRegion, unmaskedText } from "./mask-regions";
 
-export type CheckKind = "contains" | "text" | "value" | "visible";
+/** `url`: the page the flow ends on (its path). It has no element (PLAN-suggested-checks.md, S1). */
+export type CheckKind = "contains" | "text" | "value" | "visible" | "url";
 
 export const CHECK_KINDS: Record<CheckKind, { label: string; needsValue: boolean }> = {
   contains: { label: "Text contains", needsValue: true },
   text: { label: "Text is exactly", needsValue: true },
   value: { label: "Field value is", needsValue: true },
   visible: { label: "Is visible", needsValue: false },
+  url: { label: "Page address is", needsValue: true },
 };
 
 /** Longest expected value kept. Long enough for a sentence, short enough that
@@ -129,6 +131,8 @@ export function kindsFor(el: HTMLElement): CheckKind[] {
  */
 export function buildCheckEvent(element: CheckElement, kind: CheckKind, expected: string, sensitive = false): TraceBugEvent["data"] | null {
   if (!CHECK_KINDS[kind]) return null;
+  // A page-address check has no element: it is never an element's check event.
+  if (kind === "url") return null;
   if (sensitive && kind !== "visible") return null;
   const check: CheckData = { kind };
   if (CHECK_KINDS[kind].needsValue) {
@@ -170,6 +174,7 @@ export function describeCheck(data: TraceBugEvent["data"] | undefined): string {
     case "text": return `${target} text is${v}`;
     case "value": return `${target} value is${v}`;
     case "visible": return `${target} is visible`;
+    case "url": return `page is at${v}`;
     default: return `${target} checked`;
   }
 }

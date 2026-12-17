@@ -681,7 +681,8 @@ export function toolMarkFixed(
     fixesFile: target,
     nextStep:
       'Tell the user: in TraceBug Home → Captures, click "Import agent fixes" and pick the file named in fixesFile. ' +
-      "The ticket moves to Dev done with your summary. Nothing was sent anywhere.",
+      "The ticket moves to Dev done with your summary; if it has saved tests, Home then offers Verify fixes, which replays them " +
+      "(Chrome/Edge) and marks the ticket Verified only when its checks pass and the recorded error stays away. Nothing was sent anywhere.",
   };
 }
 

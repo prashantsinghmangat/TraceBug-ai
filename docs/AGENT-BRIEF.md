@@ -136,7 +136,7 @@ finds exports in the project, Downloads and Desktop. `npx -y tracebug check` sho
 | `get_audit` | Audit: checks that ran and their limits, scores, findings, `needsReview` |
 | `get_finding` | One finding: evidence, WCAG, fix, codebase search hints |
 | `compare_audits` | Before/after: fixed, still present, new, regressed |
-| `mark_fixed` | After the fix: writes `tracebug-fixes.json` next to the report (the only write); Home → Import agent fixes moves the ticket to Dev done (ADR 012) |
+| `mark_fixed` | After the fix: writes `tracebug-fixes.json` next to the report (the only write); Home → Import agent fixes moves the ticket to Dev done (ADR 012); Verify fixes then replays its saved tests (Verified only with passing checks) |
 
 Prompts: `debug_bug_report` and `fix_site_audit` (`/tracebug:<name>` in Claude Code). The audit panel's
 **Fix with AI** downloads the audit and copies "Fix the latest TraceBug site audit."; the agent then follows

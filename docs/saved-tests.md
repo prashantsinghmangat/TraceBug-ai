@@ -19,6 +19,12 @@ as Playwright specs. Design: [ADR 013](adr/013-replay-in-the-browser.md).
    - remove any step with ✕;
    - **+ Add a check**: the ticket hides, you pick an element and say what it should show, and the check is added
      after the last step (it is kept on the ticket too). This works on the page the bug was captured on.
+   - **Suggested checks**: while the tab is still on the page the bug was captured on, the review proposes up to
+     three checks from what the page shows now: a message that is showing (an alert, status line or toast), the page
+     the flow ended on (**Ends on /checkout/done**, when it moved pages) and the page heading. None is ticked: tick
+     the ones that should hold after a fix, and edit the text if part of it changes (an order number, a date).
+     TraceBug never suggests a masked or hidden element, its own toolbar or a value that looks like a token, and
+     never a check the test already has. Record a test doesn't suggest checks.
 
    The review warns you when the test has no checks (it would only prove the clicks still work), when it clicks
    something like Pay, Delete or Send, and when you type in a value TraceBug had hidden.
@@ -34,7 +40,8 @@ different page. A query value TraceBug masked at capture is dropped, and you can
 What a test keeps:
 
 - The start page and each step: click, type, pick an option, tick or untick a box, go to a page, wait for a page,
-  and your checks. Each element is found the way a person would describe it (test id, id, label, name, role and
+  and your checks (an element's text or value, that it is visible, or the page the flow ends on: its path, not the
+  query). Each element is found the way a person would describe it (test id, id, label, name, role and
   text, then a selector). Ids a page makes up on every load (chart libraries such as Highcharts, React's `:r3:`) are
   left out, a chart part is named after its label or title, and a click remembers the spot you clicked, so Replay
   clicks there and not the middle of a large box.
@@ -69,7 +76,7 @@ Home → **Tests** lists every saved test with its site, step count and last res
 - change the name or the **Start page**, edit a step's value, or mark it **Ask at each run** (**Save changes**
   keeps the edits, **Discard** drops them);
 - remove a step, or **+ Add a step**: a click, typing, picking an option, ticking a box, a check (the element contains
-  some text, or is visible), or a page to go to or wait for. Name the element with a CSS selector (`#save`,
+  some text, or is visible, or the page the flow ends on), or a page to go to or wait for. Name the element with a CSS selector (`#save`,
   `button.primary`) or the words on it, and choose where the step goes;
 - **Export Playwright test**: the same steps as a `.spec.ts` to run in your project (`npx playwright test`);
 - **Open start page**, or go to the **Original capture** it was saved from;
@@ -116,6 +123,34 @@ extension's frame, and some extensions (bug reporters, ad blockers, password man
 the tab Replay opens, TraceBug removes such frames before they load and carries on. If one is out of its reach,
 the run stops with "Another extension kept putting its own frame into the page": turn that extension off for the
 site, or replay in a browser profile without it.
+
+## 3b. Verify fixes: replay every test linked to the fixed tickets (Chrome and Edge)
+
+After your coding agent fixes bugs and you **Import agent fixes…** (Home → Captures), Home says how many of the fixed
+tickets have linked tests: "3 fixed tickets have 4 linked tests". Press **Verify fixes**:
+
+1. A short card lists each linked test with a tick box. A test that clicks Pay, Delete or Send starts **unticked**,
+   with a warning: tick it only on a test or staging site. A test with no checks says a pass can't verify the fix.
+   Values asked at each run (passwords…) are asked here, once, for every test.
+2. **Start** replays the ticked tests one after another in the Replay tab. **Stop** ends the whole batch: the running
+   test stops and the rest don't start.
+3. Each ticket gets one result, the worst of its tests:
+
+| Result | When |
+|---|---|
+| **Verified** | Every test passed, each has at least one check, and the error the capture recorded didn't come back |
+| **Checks passed** | Passed with checks, but the capture had no console or network error to look for |
+| **The recorded error is gone** | Passed and the error stayed away, but nothing on the page was checked |
+| **Steps ran** | Passed with no checks and nothing to look for: the steps ran, the fix isn't verified |
+| **Still failing** | A test failed: the step, expected and got, with **Send to AI** and **Export run** |
+| **Couldn't run** | A test wasn't ticked, was stopped, or couldn't start |
+
+A pass with no checks is never called Verified: add a check to the test (**+ Add a step**) so a pass means something.
+
+Nothing moves on its own. When tickets are Verified, **Move N verified tickets to QA ready** moves them (only tickets
+still in Dev done). **Run again** opens the card again. A ticket's **Tests** section has the same button,
+**Verify the fix**, for that ticket alone. Each run is saved with its test, as a single Replay is; nothing else is
+stored. In Firefox, Home lists the linked tests instead: open each one and export it as a Playwright test.
 
 ## 4. Send a failed run to AI
 

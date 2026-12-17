@@ -822,6 +822,16 @@ var TraceBugReplay = (() => {
           const kind = ((_c2 = step.assert) == null ? void 0 : _c2.kind) || "visible";
           const expected = ((_d2 = step.assert) == null ? void 0 : _d2.expected) || "";
           const t0 = now();
+          if (kind === "url") {
+            let path = "";
+            while (now() - t0 < checkTimeout) {
+              stopCheck();
+              path = await evaluate("location.pathname");
+              if (path === expected) return;
+              await sleep(200);
+            }
+            throw new StepFailure("The page isn't at the expected address.", `page is ${expected}`, path || "unknown");
+          }
           let last = { found: false, ok: false, actual: "" };
           while (now() - t0 < checkTimeout) {
             stopCheck();

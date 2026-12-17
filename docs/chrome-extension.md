@@ -94,7 +94,8 @@ in this browser, from every site, with its recording. Open one for Console, Netw
   shows on the ticket.
 - **Share link** makes a secret GitHub Gist with the ticket's `.html` replay ([integrations.md](integrations.md#share-link-home-from-200)).
 - **Import agent fixes…** (Captures) reads the `tracebug-fixes.json` your coding agent's MCP `mark_fixed` wrote and
-  moves those tickets to **Dev done** with the agent's note ([mcp.md](mcp.md)).
+  moves those tickets to **Dev done** with the agent's note ([mcp.md](mcp.md)); then **Verify fixes** replays the tests
+  linked to them and gives each ticket one result ([saved-tests.md](saved-tests.md#3b-verify-fixes-replay-every-test-linked-to-the-fixed-tickets-chrome-and-edge)).
 - **Report a problem** sends TraceBug feedback as a GitHub issue or an email you send yourself, with scrubbed
   diagnostics shown first.
 - **Record test** (popup) records a flow and saves it as a test on Stop; **Save as test** turns a ticket into one,
