@@ -15,15 +15,15 @@ import { social } from "@/lib/social";
 export const metadata: Metadata = {
   title: "AI Bug Fix — capture a bug, let your AI agent fix it | TraceBug",
   description:
-    "Fix bugs with AI: capture a browser bug into one file your coding agent reads over MCP — Claude Code, Cursor, Windsurf — then reproduces and fixes. Every report ships a failing test to verify the fix. Free, local-first.",
+    "Fix bugs with AI: capture a browser bug into one file your coding agent reads over MCP — Claude Code, Cursor, Windsurf — then reproduces and fixes. Every report ships a Playwright test to check the fix. Free, local-first.",
   alternates: { canonical: "/ai-bug-fix" },
-  ...social("AI Bug Fix — capture a bug, let your AI agent fix it", "Give your AI coding agent everything it needs to fix a browser bug: replay, console, network, repro timeline, and a generated failing test — over a local MCP server.", { url: "https://tracebug.dev/ai-bug-fix" }),
+  ...social("AI Bug Fix — capture a bug, let your AI agent fix it", "Give your AI coding agent everything it needs to fix a browser bug: replay, console, network, repro timeline, and a generated Playwright test — over a local MCP server.", { url: "https://tracebug.dev/ai-bug-fix" }),
 };
 
 const STEPS = [
   { n: "1", label: "Capture", detail: "One shortcut records the session — replay, console errors, network, a repro timeline — into one offline .html file." },
   { n: "2", label: "Hand to your agent", detail: "A local MCP server exposes the report to Claude Code, Cursor, or Windsurf. No upload, no dashboard." },
-  { n: "3", label: "AI fixes it", detail: "The agent reads the evidence, finds the root cause, and patches the code — using the failing test to know when it's done." },
+  { n: "3", label: "AI fixes it", detail: "The agent reads the evidence, finds the root cause, and patches the code, then runs the generated test to check the fix." },
 ];
 
 export default function AiBugFixPage() {
@@ -48,7 +48,7 @@ export default function AiBugFixPage() {
               replay, console errors, the failed request, the exact repro steps — into one
               file your coding agent reads over a local{" "}
               <a href="/docs/mcp" className="text-primary hover:underline">MCP server</a>. It
-              then reproduces and fixes the bug, with a generated failing test to prove it.
+              then reproduces and fixes the bug, and runs a generated test to check the fix.
             </p>
             <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
               <InstallButtons />
@@ -106,8 +106,8 @@ export default function AiBugFixPage() {
           </div>
           <p className="mb-4 text-[15px] leading-[1.75] text-text-muted">
             It gives your agent read-tools over the report (console errors, network activity,
-            repro steps, screenshots) plus a generated failing Playwright test the agent runs
-            to reproduce the bug and verify its fix. Setup guides for{" "}
+            repro steps, screenshots) plus a generated Playwright test the agent runs
+            to reproduce the bug and check its fix. Setup guides for{" "}
             <a href="/docs/mcp/claude-code" className="text-primary hover:underline">Claude Code</a>,{" "}
             <a href="/docs/mcp/cursor" className="text-primary hover:underline">Cursor</a>, and{" "}
             <a href="/docs/mcp/windsurf" className="text-primary hover:underline">Windsurf</a>.
@@ -115,14 +115,14 @@ export default function AiBugFixPage() {
 
           {/* The fix loop */}
           <h2 className="mb-4 mt-12 text-2xl font-semibold text-text-primary">
-            From root cause to a verified fix
+            From root cause to a checked fix
           </h2>
           <p className="mb-4 text-[15px] leading-[1.75] text-text-muted">
-            Diagnosis isn&apos;t a fix. Every TraceBug report embeds a runnable failing test
-            that replays the captured session and asserts the failure is gone — red while the
-            bug exists, green once it&apos;s fixed. The agent runs it, patches, and re-runs
-            until green: the report stops being evidence to read and becomes something to
-            iterate against.
+            Diagnosis isn&apos;t a fix. Every TraceBug report embeds a runnable Playwright
+            test that replays the captured session. When the capture caught an error, the test
+            fails until that error is gone; add checks for what the page should show and it
+            also fails on a wrong result. The agent runs it, patches, and runs it again: the
+            report stops being evidence to read and becomes something to iterate against.
           </p>
           <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] p-4 text-[14px] text-text-primary">
             <CheckCircle2 size={16} className="shrink-0 text-emerald-500" />

@@ -32,7 +32,12 @@
 
 ---
 
-TraceBug is a local-first debugging assistant. Capture a bug → produce a single self-contained `.html` file → hand it to your AI coding agent (Claude Code, Cursor, Windsurf), which reads the evidence over a local MCP server and fixes it — or email/Slack it to a human dev who opens it offline. Every report also embeds a failing test the agent runs to verify the fix.
+TraceBug gives your AI coding agent the browser evidence it needs to fix a bug. Your agent can write the code; it can't see what broke in the browser. TraceBug captures it:
+
+1. **Capture the bug.** Press `Alt+B` (extension) and reproduce it. You get a replay, the console errors, the failed network requests and the exact steps in one self-contained `.html` file.
+2. **Give the evidence to your agent.** Claude Code, Cursor, Windsurf, Codex or any MCP client reads the report over a local MCP server and works the bug in your codebase. Or send the file to a person, who opens it offline.
+3. **Save it as a test.** TraceBug suggests what to check (the message showing, the page the flow ends on, the heading); you tick what matters. Export it as a Playwright spec for CI.
+4. **Replay after the fix.** TraceBug runs the steps again (Chrome and Edge): *Verified* when your checks pass and the recorded error is gone, *Still failing* with the failing step, or *Steps ran* when the test has no checks, which only shows the flow still runs.
 
 Every report opens with:
 
@@ -41,9 +46,13 @@ Every report opens with:
 > TL;DR: TypeError thrown on /checkout when clicking 'Place Order' button
 ```
 
-No account to capture. No SaaS lock-in. Data stays in your browser by default. (Site Audit asks for a free account after 3 audits.)
+Free and open source (MIT). No account to capture, nothing uploaded, no telemetry. (Site Audit asks for a free account after 3 audits.)
 
-**Optional cloud sharing** (built, UI-gated off by default): if you'd rather share a URL than a file, sign in once and get a share link with the same content. The code ships behind a feature flag (`PHASE2-CLOUD`); the Share button stays disabled until the portal is switched on. Local `.html` export is the supported sharing path today.
+**Try it in 2 minutes:**
+
+- **Browser extension** (Chrome, Edge, Firefox): install from the [Chrome Web Store](https://chromewebstore.google.com/detail/fdemmibikigigkfjngclmdheeajhdgaj) or [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/tracebug-bug-reports-for-ai/), open the [sandbox with planted bugs](https://tracebug.dev/try.html), press `Alt+B`.
+- **Connect your agent** (once): `claude mcp add -s user tracebug -- npx -y tracebug mcp` for Claude Code; [Cursor and others](https://tracebug.dev/docs/mcp).
+- **In your own app** (no extension): `npx tracebug init`, below.
 
 **Works with any frontend framework**: React, Angular, Vue, Next.js, Nuxt, Vite, Svelte, SvelteKit, Remix, Astro, or plain HTML.
 

@@ -110,16 +110,17 @@ export function ToolBugReportPage({ data }: { data: ToolBugReportData }) {
 
           {/* Fix loop */}
           <h2 className="mb-4 mt-12 text-2xl font-semibold text-text-primary">
-            From root cause to a verified fix
+            From root cause to a checked fix
           </h2>
           <p className="mb-4 text-[15px] leading-[1.75] text-text-muted">
-            Every report also embeds a generated failing test that replays the session and
-            asserts the failure is gone. {data.tool} runs it (red), patches the code, and
-            re-runs until green — so the fix is verified, not just proposed.
+            Every report also embeds a generated Playwright test that replays the session.
+            When the capture caught an error, the test fails until that error is gone; add
+            checks for what the page should show and it fails on a wrong result too.{" "}
+            {data.tool} can run it, patch the code, and run it again to check the fix.
           </p>
           <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] p-4 text-[14px] text-text-primary">
             <CheckCircle2 size={16} className="shrink-0 text-emerald-500" />
-            Capture → {data.tool} reads the evidence → fix → the test goes green.
+            Capture → {data.tool} reads the evidence → fix → run the test again.
           </div>
 
           {/* Privacy */}

@@ -1,24 +1,29 @@
 import SectionHeading from "@/components/SectionHeading";
 import Shortcut from "@/components/Keycap";
 
-// The product in three steps, set as a ruled row rather than three cards.
+// The product in four steps, set as a ruled row rather than cards. Same four
+// steps, same words, as the Chrome listing and the README opening.
 const STEPS = [
   {
-    label: "Capture",
+    label: "Capture the bug",
     desc: (
       <>
-        Press <Shortcut /> when a bug happens. Replay, console, network and a screenshot are
-        already recorded.
+        Press <Shortcut /> and reproduce it. Replay, console errors, failed requests and the
+        exact steps land in one report.
       </>
     ),
   },
   {
-    label: "Share",
-    desc: "You get one self-contained report. Send it anywhere. No account, no upload, nothing to set up on the other end.",
+    label: "Give it to your agent",
+    desc: "Claude Code, Cursor or any MCP client reads the evidence on your machine and fixes the code. Or send the file to a person.",
   },
   {
-    label: "Fix",
-    desc: "A developer or an AI agent opens it offline, sees the evidence first and knows where to look.",
+    label: "Save it as a test",
+    desc: "TraceBug suggests what to check: the message showing, the page the flow ends on. You tick what matters.",
+  },
+  {
+    label: "Replay after the fix",
+    desc: "Verified when your checks pass and the recorded error is gone; Still failing shows the step. In Firefox, export a Playwright test.",
   },
 ];
 
@@ -29,12 +34,12 @@ export default function HowItWorks() {
         <SectionHeading
           align="left"
           eyebrow="How it works"
-          title="From bug to fix in three steps"
-          subtitle="No forms, no back-and-forth, no “cannot reproduce”. The bug is captured once and handed off."
+          title="From bug to a checked fix"
+          subtitle="Building with Claude Code, Cursor or an AI app builder? Your agent can write the code, but it can’t see the browser. Capture the bug once, hand it over, and replay it after the fix."
           className="mb-12"
         />
 
-        <ol className="grid gap-px overflow-hidden rounded-2xl border border-border bg-border md:grid-cols-3">
+        <ol className="grid gap-px overflow-hidden rounded-2xl border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
           {STEPS.map(({ label, desc }, i) => (
             <li key={label} className="bg-background p-6 lg:p-8">
               <span className="font-mono text-[13px] text-text-subtle">0{i + 1}</span>

@@ -14,7 +14,7 @@ import FinalCTA from "@/components/FinalCTA";
 import Footer from "@/components/Footer";
 
 // Eight sections, one message each: the question (hero) → see it working
-// (demo) → capture, share, fix → one report with all the evidence → hand it
+// (demo) → capture, hand to agent, save as test, replay → one report with all the evidence → hand it
 // to your AI agent (MCP, the dark section) → why not monitoring tools →
 // feedback + FAQ → updates signup (#updates) → install. Demonstrate first, explain second.
 export default function Home() {

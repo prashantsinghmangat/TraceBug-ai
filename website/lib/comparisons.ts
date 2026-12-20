@@ -20,7 +20,7 @@ export const comparisons: Record<string, Comparison> = {
     advantages: [
       "Full context, not a stack trace — DOM replay, repro timeline, console, and network around the failure, in one file",
       "AI-agent ready — the report is machine-readable over a local MCP server; Claude Code or Cursor investigates it directly",
-      "Generated failing Playwright test per report — your agent (or CI) verifies the fix",
+      "Generated Playwright test per report — your agent (or CI) checks the fix",
       "Zero backend, zero DSN, zero event quota — works in 2 minutes with no per-event pricing",
       "Privacy-first — nothing is uploaded anywhere; Sentry ships every error to their cloud",
       "QA-friendly — testers capture with the extension, no code access needed",
@@ -41,7 +41,7 @@ export const comparisons: Record<string, Comparison> = {
       "DOM session replay (rrweb) inside a single offline .html — no per-session cloud pricing, no retention limits",
       "AI-agent ready — Claude Code or Cursor reads the report over a local MCP server and starts fixing; LogRocket's replay is built for human eyes",
       "Nothing leaves the browser — LogRocket streams every session to their servers; TraceBug captures only the bug you choose to export",
-      "Reports with captured actions embed a generated failing Playwright test — red until the bug is fixed",
+      "Reports with captured actions embed a generated Playwright test — red while the captured error is still there",
       "Instant setup — npm install + 2 lines, or just the extension. No account to capture",
       "Free and open source (MIT) — no per-seat, per-session, or retention pricing",
     ],
@@ -59,7 +59,7 @@ export const comparisons: Record<string, Comparison> = {
     tagline: "Bugsnag groups errors in a dashboard. TraceBug hands one reproducible bug to your AI agent.",
     advantages: [
       "Complete evidence per bug — DOM replay, repro steps, console, network, screenshots in one offline .html",
-      "AI-agent ready — machine-readable over a local MCP server, plus a generated failing Playwright test to verify the fix",
+      "AI-agent ready — machine-readable over a local MCP server, plus a generated Playwright test to check the fix",
       "Zero infrastructure and zero event quotas — no API key, no server, no per-event billing",
       "Deliberate capture — you record the bug that matters instead of triaging thousands of grouped events",
       "Privacy-first — nothing goes to TraceBug; you choose what's sent to GitHub, Linear, Slack or your AI provider, and captured secrets are auto-masked",
@@ -79,7 +79,7 @@ export const comparisons: Record<string, Comparison> = {
     tagline: "Jam sends the bug to a dashboard. TraceBug sends it to your AI agent.",
     advantages: [
       "AI-agent ready — a local MCP server hands the report to Claude Code, Cursor, or Windsurf to fix; Jam is built for a human dashboard",
-      "Reports with captured actions embed a generated failing test the agent runs to verify the fix",
+      "Reports with captured actions embed a generated Playwright test the agent runs to check the fix",
       "Local-first, zero backend — the report is one self-contained .html file, nothing is uploaded",
       "Free and open source (MIT) — Jam is a paid cloud product",
       "Works offline — open the report file with no network, no login",
@@ -99,7 +99,7 @@ export const comparisons: Record<string, Comparison> = {
     tagline: "Same evidence capture — but local-first, open source, and built for your AI agent, not a cloud dashboard.",
     advantages: [
       "Local-first — the report is one self-contained offline .html; BetterBugs uploads captures to their cloud workspace",
-      "AI-agent ready — a local MCP server hands the report to Claude Code, Cursor, or Windsurf; plus a generated failing Playwright test",
+      "AI-agent ready — a local MCP server hands the report to Claude Code, Cursor, or Windsurf; plus a generated Playwright test",
       "No account to capture or export — no sign-up; BetterBugs requires an account to share",
       "Free and open source (MIT) — inspect exactly what's captured; no per-seat plans for core capture",
       "Secrets auto-masked at capture (tokens, keys) before they ever enter the file",
@@ -119,7 +119,7 @@ export const comparisons: Record<string, Comparison> = {
     tagline: "Marker.io collects client feedback. TraceBug captures the technical evidence that gets bugs fixed.",
     advantages: [
       "Deep technical capture — DOM replay, console errors, network requests, and a repro timeline, not just an annotated screenshot",
-      "AI-agent ready — the report is machine-readable over a local MCP server; a failing Playwright test verifies the fix",
+      "AI-agent ready — the report is machine-readable over a local MCP server; a failing Playwright test checks the fix",
       "Free and open source — Marker.io is a paid per-seat product",
       "No account and no widget snippet approval process — install the extension and capture on any site",
       "Local-first — evidence stays on your machine until you choose where it goes",
@@ -140,7 +140,7 @@ export const comparisons: Record<string, Comparison> = {
     advantages: [
       "Local-first — recordings and evidence live in one offline .html on your machine; Bird uploads sessions to their cloud",
       "AI-agent ready — Claude Code or Cursor reads the report directly over a local MCP server and starts debugging",
-      "Generated failing Playwright test per report — the fix is verifiable, not just describable",
+      "Generated Playwright test per report — the fix can be checked, not just described",
       "Free and open source (MIT) — no per-seat pricing for capture, replay, or exports",
       "DOM replay alongside video — inspect the actual elements, not just pixels",
       "Secrets auto-masked at capture; blur sensitive page regions before recording",
@@ -159,7 +159,7 @@ export const comparisons: Record<string, Comparison> = {
     tagline: "BugHerd pins feedback on the page. TraceBug captures what actually broke underneath it.",
     advantages: [
       "Technical evidence, not annotations — console errors, failed requests, DOM replay, and repro steps captured automatically",
-      "AI-agent ready — reports are machine-readable over a local MCP server, with a generated failing test",
+      "AI-agent ready — reports are machine-readable over a local MCP server, with a generated Playwright test",
       "Free and open source — BugHerd is a paid per-seat product",
       "Works on any site immediately — no project setup, no embed script, no client invitations",
       "Local-first and private — nothing uploads unless you export it somewhere",
@@ -179,7 +179,7 @@ export const comparisons: Record<string, Comparison> = {
     tagline: "Userback hears what users feel. TraceBug captures what the browser did.",
     advantages: [
       "Full technical capture — DOM replay, console, network, environment, and a repro timeline in one offline .html",
-      "AI-agent ready — a local MCP server + generated failing Playwright test turn the report into a fix workflow",
+      "AI-agent ready — a local MCP server + generated Playwright test turn the report into a fix workflow",
       "Free and open source — Userback is a paid per-seat feedback platform",
       "No account, no widget deployment — the extension captures on any site today",
       "Local-first — bug evidence never touches a third-party cloud",
@@ -200,7 +200,7 @@ export const comparisons: Record<string, Comparison> = {
     advantages: [
       "Instant, everyday capture — one shortcut on any site, no special recording browser required",
       "One portable artifact — a self-contained .html any teammate opens offline; no cloud viewer needed",
-      "AI-agent ready — machine-readable over a local MCP server, with a generated failing Playwright test",
+      "AI-agent ready — machine-readable over a local MCP server, with a generated Playwright test",
       "QA-friendly — testers capture with a normal extension; developers or agents debug from the file",
       "Free and open source, local-first — recordings never leave the machine",
       "Captures the reporting context too — annotated screenshots, voice notes, repro steps, priority",
@@ -240,7 +240,7 @@ export const comparisons: Record<string, Comparison> = {
     advantages: [
       "No account and no upload to capture: the report is one offline .html file; Brie stores captures in its cloud",
       "The MCP server runs locally over stdio and reads files from your disk, so it works offline",
-      "Generated failing Playwright test per report, so the agent can verify its fix",
+      "Generated Playwright test per report, so the agent can check its fix",
       "Site Audit: accessibility (axe-core WCAG), layout, phone width, speed and SEO, with fixes an agent can apply",
       "Free and open source (MIT), no seat limits",
     ],
@@ -260,7 +260,7 @@ export const comparisons: Record<string, Comparison> = {
       "Local-first: reports are offline .html files on your machine, not cloud sessions",
       "Chrome, Edge and Firefox 128+",
       "Your agent can mark a bug fixed (MCP mark_fixed) and the ticket moves to Dev done in TraceBug Home",
-      "Generated failing Playwright test and source-map stack resolution in the MCP server",
+      "Generated Playwright test and source-map stack resolution in the MCP server",
       "Files GitHub, Jira or Linear issues straight from the capture",
     ],
     disadvantages: [

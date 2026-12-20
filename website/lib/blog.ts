@@ -605,7 +605,7 @@ There's no daemon, no port, no account, and — worth saying explicitly — no n
 
 ## The tools the agent gets
 
-Nine read-only tools. \`list_bug_reports\` finds every export and returns titles and summaries. \`get_bug_report\` returns one report's full evidence along with a prioritized investigation guide — which errors to look at first, which requests failed. Then \`get_console_errors\`, \`get_network_activity\`, \`get_repro_steps\`, \`get_screenshot\`, \`resolve_stack\` and \`get_fix_context\` let it drill into each stream, and \`get_playwright_test\` hands it a failing test to verify the fix. Read-only matters: the agent can investigate anything and break nothing.
+Nine read-only tools. \`list_bug_reports\` finds every export and returns titles and summaries. \`get_bug_report\` returns one report's full evidence along with a prioritized investigation guide — which errors to look at first, which requests failed. Then \`get_console_errors\`, \`get_network_activity\`, \`get_repro_steps\`, \`get_screenshot\`, \`resolve_stack\` and \`get_fix_context\` let it drill into each stream, and \`get_playwright_test\` hands it a failing test to check the fix. Read-only matters: the agent can investigate anything and break nothing.
 
 ## What it looks like in practice
 
@@ -683,7 +683,7 @@ Jam.dev earned its popularity honestly. One click, and a bug report with console
 
 Mine, so judge accordingly. TraceBug captures the same evidence class as Jam — DOM replay, console errors, network requests, screenshots, screen recording — but packages it as **one self-contained .html file on your machine** instead of a cloud link. No account, no upload, no telemetry.
 
-The reason it exists: the bug report's most important reader in 2026 often isn't a human. TraceBug ships a local MCP server (\`npx tracebug mcp\`) so Claude Code, Cursor, or Windsurf can read the full report — replay included — and start fixing. Every report also embeds a **generated failing Playwright test** that goes green when the bug is actually fixed.
+The reason it exists: the bug report's most important reader in 2026 often isn't a human. TraceBug ships a local MCP server (\`npx tracebug mcp\`) so Claude Code, Cursor, or Windsurf can read the full report — replay included — and start fixing. Every report also embeds a **generated Playwright test** that fails while the captured error is still there, so you can check the fix.
 
 ![The TraceBug ticket, captured in Firefox — auto-titled with root cause, console, and the failing request](/blog/jam-alternatives/ticket-modal.jpg)
 
@@ -836,7 +836,7 @@ claude mcp add -s user tracebug -- npx -y tracebug mcp
 
 — and after that, Claude Code reads the report *directly*. Not a summary you typed: the actual console errors, the actual failed request with its response body, the repro steps, resolved stack frames when source maps are available. One MCP tool, \`get_fix_context\`, hands the agent a fix-starter in a single call: the failing request, the user action that triggered it, and the first error with its top frames.
 
-There's a verification step too: every report embeds a **generated failing Playwright test**. The agent runs it (red), patches the code, runs it again (green). The fix isn't "looks plausible" — it's proven against the captured failure. ([More on that here](/blog/failing-playwright-test-from-bug-report).)
+There's a verification step too: every report embeds a **generated Playwright test** that replays the session. When the capture caught an error, the test fails until that error is gone, and any checks you added for what the page should show fail on a wrong result. The agent runs it, patches the code, runs it again. The fix isn't just "looks plausible" — it's checked against what was captured. ([More on that here](/blog/failing-playwright-test-from-bug-report).)
 
 If you use chat instead of an agent — claude.ai, ChatGPT — don't upload the replay file; it's built for browsers and MCP, not context windows. TraceBug's **AI report (.html)** export is a few KB of structured plain text made exactly for pasting into a chat.
 
@@ -942,7 +942,7 @@ The most polished version of the capture-to-cloud-link workflow, with a mature e
 
 Mine. Same evidence class — DOM replay, console, network, screenshots, screen recording — but the output is **one self-contained .html file on your machine**, not a cloud link. No account, no upload, free and open source (MIT).
 
-The differentiators are about what happens *after* capture: a local MCP server lets Claude Code or Cursor read the report directly and start fixing, and every report embeds a [generated failing Playwright test](/blog/failing-playwright-test-from-bug-report) that proves the fix. If your bugs end up in front of an agent — or your compliance posture can't accept session data on third-party servers — this is the fit. If you need hosted team links today, it isn't (yet): reports are files you share yourself. ([Full comparison →](/compare/betterbugs-alternative))
+The differentiators are about what happens *after* capture: a local MCP server lets Claude Code or Cursor read the report directly and start fixing, and every report embeds a [generated Playwright test](/blog/failing-playwright-test-from-bug-report) to check the fix against the captured failure. If your bugs end up in front of an agent — or your compliance posture can't accept session data on third-party servers — this is the fit. If you need hosted team links today, it isn't (yet): reports are files you share yourself. ([Full comparison →](/compare/betterbugs-alternative))
 
 **Pick TraceBug when:** AI-agent debugging or local-first privacy is the point.
 
@@ -1035,7 +1035,7 @@ Add to .cursor/mcp.json:
 
 From then on the workflow is: capture the bug → export → paste the generated one-line prompt into Cursor. The agent calls \`get_bug_report\` and \`get_fix_context\` itself and reads the *actual* evidence — not your summary of it. Nothing uploads anywhere; the MCP server reads the file from your own disk.
 
-Two extras that specifically suit Cursor's strengths: the report resolves minified stack frames through your source maps when available, so the agent lands on real files and lines — and it embeds a [generated failing Playwright test](/blog/failing-playwright-test-from-bug-report), so Cursor can prove the fix instead of asserting it.
+Two extras that specifically suit Cursor's strengths: the report resolves minified stack frames through your source maps when available, so the agent lands on real files and lines — and it embeds a [generated Playwright test](/blog/failing-playwright-test-from-bug-report), so Cursor can check the fix instead of just asserting it.
 
 ## Try it on a real bug
 
@@ -1084,7 +1084,7 @@ The state was fine, the data was fine, and the DOM is still wrong: a hydration w
 
 You could gather each of these by hand per bug class — or capture everything, every time. That's the approach [TraceBug](https://tracebug.dev) takes (disclosure: I build it): a browser extension that records the DOM replay, console, network, and action timeline together, packaged as one local \`.html\` file your agent reads over a local MCP server. It works with any framework — React, Next.js, Vue, Svelte, plain HTML — because it captures at the browser level, not through React internals.
 
-The React-specific payoff is that the four bug classes above stop needing different workflows. Undefined prop? The failing request is in the report. Stale state? The action timeline is in the report. Effect storm? The chronological console/network feed is in the report. Wrong render? The DOM replay is in the report. Capture once; the evidence for whichever class it turns out to be is already there — plus a [generated failing Playwright test](/blog/failing-playwright-test-from-bug-report) so the agent can prove the fix.
+The React-specific payoff is that the four bug classes above stop needing different workflows. Undefined prop? The failing request is in the report. Stale state? The action timeline is in the report. Effect storm? The chronological console/network feed is in the report. Wrong render? The DOM replay is in the report. Capture once; the evidence for whichever class it turns out to be is already there — plus a [generated Playwright test](/blog/failing-playwright-test-from-bug-report) so the agent can check the fix.
 
 The [live sandbox](https://tracebug.dev/try.html) has an intentional TypeError of exactly the class-1 variety waiting for you. Capture it, hand it to [Claude Code](/blog/give-claude-code-browser-context) or [Cursor](/blog/report-bugs-to-cursor), and watch the difference evidence makes.
 `.trim(),
@@ -1125,7 +1125,7 @@ Export options map to wherever your team lives — GitHub issue, Jira, Linear, o
 
 **Reports with captured actions embed a failing Playwright test.** Generated from your captured session, it fails while your bug exists and passes when it's fixed. You've not only reported the bug — you've shipped the verification for it. When the fix lands, the test tells everyone it's real. ([How that works →](/blog/failing-playwright-test-from-bug-report))
 
-The result, on teams that run this loop: QA captures at 4:50pm, the developer's agent reads it at 9am, and the fix — proven green against your captured test — is in review before standup. The bounce-back questions ("what browser? can you get the console?") disappear, because the answers were captured before anyone thought to ask.
+The result, on teams that run this loop: QA captures at 4:50pm, the developer's agent reads it at 9am, and the fix — checked against your captured test — is in review before standup. The bounce-back questions ("what browser? can you get the console?") disappear, because the answers were captured before anyone thought to ask.
 
 ## Try the loop without installing anything on your app
 

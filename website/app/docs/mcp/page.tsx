@@ -417,7 +417,7 @@ export default function McpDocsPage() {
                 },
                 {
                   sig: "get_playwright_test",
-                  desc: "The generated failing test — a runnable Playwright spec that replays the captured session and asserts the failure is gone. Red while the bug exists, green after the fix. (Exports from SDK 1.9+.)",
+                  desc: "The generated test — a runnable Playwright spec that replays the captured session and fails while the captured error is still there, plus any expected-result checks the tester added. With neither, it only checks the flow runs without page errors. (Exports from SDK 1.9+.)",
                 },
                 {
                   sig: "resolve_stack",
@@ -425,7 +425,7 @@ export default function McpDocsPage() {
                 },
                 {
                   sig: "get_fix_context",
-                  desc: "One-call fix starter: the failing request (with response snippet), the user action that triggered it, the first error with source-map-resolved top frames, and whether a generated failing test is available.",
+                  desc: "One-call fix starter: the failing request (with response snippet), the user action that triggered it, the first error with source-map-resolved top frames, and whether a generated Playwright test is available.",
                 },
                 {
                   sig: "get_audit",

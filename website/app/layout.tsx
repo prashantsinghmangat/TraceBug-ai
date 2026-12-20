@@ -129,7 +129,7 @@ export default function RootLayout({
               "@type": "SoftwareApplication",
               name: "TraceBug",
               alternateName: ["Trace Bug", "TraceBug AI"],
-              description: "Local-first tool that captures a browser bug into one offline .html file an AI coding agent reads over MCP (Claude Code, Cursor, Windsurf) to reproduce and fix — session replay, console errors, network logs, repro timeline, and a generated failing test.",
+              description: "Local-first tool that captures a browser bug into one offline .html file an AI coding agent reads over MCP (Claude Code, Cursor, Windsurf) to reproduce and fix — session replay, console errors, network logs, repro timeline, and a generated Playwright test.",
               applicationCategory: "DeveloperApplication",
               operatingSystem: "Chrome, Firefox, Edge, Brave",
               applicationSubCategory: "Browser extension",

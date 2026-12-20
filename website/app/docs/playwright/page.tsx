@@ -256,11 +256,12 @@ export { expect } from "@playwright/test";`}
             </div>
             <p className="text-text-muted text-sm mt-4 leading-relaxed">
               The loop also runs the other way: every report exported from the
-              widget embeds a <strong className="text-text-primary">generated failing
-              Playwright spec</strong> that replays the captured session and asserts
-              the failure is gone — the agent fetches it with{" "}
+              widget embeds a <strong className="text-text-primary">generated
+              Playwright spec</strong> that replays the captured session and fails while
+              the captured error is still there (and on any check you added) — the agent fetches it with{" "}
               <code className="text-primary bg-surface px-1 rounded">get_playwright_test</code>,
-              runs it red, fixes, and reruns until green.
+              runs it, fixes, and runs it again. With no captured error and no checks,
+              it only shows the flow runs without page errors.
             </p>
           </section>
 
