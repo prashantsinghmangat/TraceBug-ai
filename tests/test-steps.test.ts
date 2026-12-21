@@ -97,7 +97,8 @@ describe("stepsFromEvents", () => {
     ], O);
     expect(steps.map((s) => [s.kind, s.url])).toEqual([
       ["click", undefined],
-      ["wait_url", "/c/42"],
+      // A record id in the path waits for the route (testbed D9): the next run's row has another id.
+      ["wait_url", "/c/*"],
       ["click", undefined],
       ["navigate", O + "/list"],
       ["click", undefined],

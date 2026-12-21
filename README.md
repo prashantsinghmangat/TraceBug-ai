@@ -161,9 +161,12 @@ Safari build — on Safari, use the npm SDK).
 
 ## Features
 
-### ▶️ Saved Tests + Replay — Prove the Fix in One Click (v2.0, extension)
+### ▶️ Saved Tests + Replay — Check the Fix in One Click (v2.0, extension)
 
-Turn a captured bug into a test, then run it again after the fix. A pass proves the bug is gone.
+Turn a captured bug into a test, then run it again after the fix. What a pass shows depends on the test: with
+checks (expected results you confirmed), a pass means those checks held; with the captured error to look for, it
+means that error didn't come back. Only both together count as **Verified**. A pass with no checks only shows the
+steps still run, and TraceBug says so ("Steps ran — no checks, so the fix isn't verified").
 
 - **Save as test** on a ticket (or on a saved capture in Home) keeps the clicks, typing, choices and the checks you
   made with **Check** on the recording bar. **Record test** in the popup records a new flow and saves it as a test
@@ -257,7 +260,7 @@ One click exports the captured network activity as a standard **HAR 1.2** file t
 
 ### 🧪 Generated Failing Playwright Test (v1.9)
 
-Every export carries a runnable Playwright spec that **replays the captured session** (locators prefer `data-testid` → id → aria-label → role+name → captured CSS selector) and **asserts the captured failure is gone** — the failing endpoint must stop failing, the console errors must stop being thrown. Red while the bug exists, green after the fix. Get it three ways: **Download failing test (.spec.ts)** in the Quick Bug More menu, embedded in the `.html` export, or via the MCP `get_playwright_test` tool — so an agent can run it, patch, and re-run until green.
+Every export carries a runnable Playwright spec that **replays the captured session** (locators prefer `data-testid` → id → aria-label → role+name → captured CSS selector) and **asserts the captured failure is gone** — the failing endpoint must stop failing, the console errors must stop being thrown. Red while the captured failure is there; green means that failure is gone, and the page shows the right thing only if the spec has your checks (`whatGreenProves` says which). Get it three ways: **Download failing test (.spec.ts)** in the Quick Bug More menu, embedded in the `.html` export, or via the MCP `get_playwright_test` tool — so an agent can run it, patch, and re-run until green.
 
 ### 🔎 Inspect Mode — Style Evidence for Design-QA Bugs (v1.9)
 

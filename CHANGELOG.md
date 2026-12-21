@@ -12,6 +12,13 @@ All notable changes to TraceBug are documented here.
 - **Suggested checks.** When you save a capture as a test, the review proposes up to three checks from the page you're on: the message that is showing, the page the flow ended on and the page heading. None is ticked; tick the ones that should hold after a fix and edit their text. Masked, hidden and token-like text is never suggested.
 - **Ends on a page** check: a test can check the page the flow ends on (its path). Suggested in the review, added in Home with **+ Add a step → Check: page ends on**, run by Replay and exported to Playwright.
 
+### Fixed
+
+- A test now looks for the right recorded error. Failed requests that the same address later answered fine (wrong passwords before the right one) no longer count, and an uncaught error outranks a 4xx the app handled. Before, a test could look for the failed logins and call the real crash fixed.
+- A passing run lists any new errors or failed requests it saw, in Verify fixes and in the test's runs, instead of hiding them.
+- A step whose element isn't on the page, with nothing else wrong, says the page probably didn't start as recorded, and Verify calls it **Couldn't run** instead of **Still failing**.
+- A click that opens a record (`/orders/LS-24556`) waits for the route (`/orders/*`), so the test passes when the next run opens a different record. Tests saved earlier are matched the same way.
+
 ## [2.0.1] - 2026-12-16
 
 **Security and reliability fixes for 2.0.0.** No new features. Update if you use the extension, the SDK or the MCP server.

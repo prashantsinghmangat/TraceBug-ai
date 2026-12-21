@@ -7,6 +7,7 @@
 // A pass with no checks, or with nothing recorded to look for, never says Verified.
 
 import type { SavedTest } from "../test-steps";
+import { isNoiseRequest } from "../url-hygiene";
 
 export type RunResult = "passed" | "failed" | "stopped" | "error";
 
@@ -63,10 +64,55 @@ export function testsForTickets(tests: readonly SavedTest[], ticketIds: readonly
   return out;
 }
 
+/** The parts of a run the verdict reads. */
+export interface RunEvidence {
+  result: RunResult;
+  failedStep?: number;
+  actual?: string;
+  consoleErrors?: string[];
+  failedRequests?: string[];
+}
+
+/** Replay writes a failed request as "METHOD url → status" (engine.ts). */
+const REQUEST_LINE = /^\S+ (.+?) → /;
+
+/**
+ * The errors and failed requests a run saw, without beacons and assets. On a pass none of
+ * them is the recorded bug (that would have failed the run), so each one is new: a pass is
+ * never shown without them (fix-receipt review T2).
+ */
+export function runErrors(run: Pick<RunEvidence, "consoleErrors" | "failedRequests"> | null | undefined): string[] {
+  if (!run) return [];
+  const requests = (run.failedRequests || []).filter((r) => {
+    const m = REQUEST_LINE.exec(r);
+    return !(m && isNoiseRequest(m[1]));
+  });
+  return [...(run.consoleErrors || []), ...requests];
+}
+
+/**
+ * The run stopped because an action's element wasn't on the page, and nothing else went wrong:
+ * the page most likely didn't start the way it did when the test was recorded (signed in, items
+ * in a cart, saved data). That run says nothing about the fix (testbed D15). A missing element
+ * WITH an error or failed request stays "Still failing": the page may be broken.
+ */
+export function startStateMismatch(test: Pick<SavedTest, "steps">, run: RunEvidence | null | undefined): boolean {
+  if (!run || run.result !== "failed" || typeof run.failedStep !== "number") return false;
+  const step = test.steps[run.failedStep];
+  if (!step || step.kind === "assert" || step.kind === "wait_url" || step.kind === "navigate") return false;
+  return run.actual === "not found" && runErrors(run).length === 0;
+}
+
+export function startStateText(stepNumber: number): string {
+  return `Step ${stepNumber}'s element wasn't on the page, and nothing else went wrong. The page probably didn't start ` +
+    "the way it did when you recorded (signed in, items in a cart, saved data), so this run doesn't say whether the fix " +
+    "works. Add steps that set that up first, or start the test from a page that already has it.";
+}
+
 /** What one run of one test proves. No run (not ticked, never started) is "couldn't run". */
-export function testOutcome(test: Pick<SavedTest, "steps" | "failure">, run: { result: RunResult } | null | undefined): VerifyOutcome {
+export function testOutcome(test: Pick<SavedTest, "steps" | "failure">, run: RunEvidence | null | undefined): VerifyOutcome {
   if (!run) return "couldnt_run";
-  if (run.result === "failed") return "still_failing";
+  if (run.result === "failed") return startStateMismatch(test, run) ? "couldnt_run" : "still_failing";
   if (run.result !== "passed") return "couldnt_run";
   const checks = hasChecks(test);
   const lookedForError = !!test.failure;

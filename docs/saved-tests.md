@@ -1,8 +1,9 @@
 # Saved tests and Replay
 
 Turn a captured bug into a test you can run again, in the browser, as often as you like. After a fix, press
-**Replay**: a pass confirms the bug is gone. A failure tells you which step broke and can go straight to your AI
-agent.
+**Replay**. A pass means the steps ran and every check you added held; it says the fix is right only when the test
+has checks (the outcomes are in section 3b, Verify fixes). A failure tells you which step broke and can go
+straight to your AI agent.
 
 Extension only (2.0.0 and later). Replay runs in Chrome and Edge; in Firefox you keep the tests and export them
 as Playwright specs. Design: [ADR 013](adr/013-replay-in-the-browser.md).
@@ -143,9 +144,22 @@ tickets have linked tests: "3 fixed tickets have 4 linked tests". Press **Verify
 | **The recorded error is gone** | Passed and the error stayed away, but nothing on the page was checked |
 | **Steps ran** | Passed with no checks and nothing to look for: the steps ran, the fix isn't verified |
 | **Still failing** | A test failed: the step, expected and got, with **Send to AI** and **Export run** |
-| **Couldn't run** | A test wasn't ticked, was stopped, or couldn't start |
+| **Couldn't run** | A test wasn't ticked, was stopped, or couldn't start. Also when a click or typing step's element wasn't on the page and nothing else went wrong: the page most likely didn't start as it did when you recorded (signed in, items in a cart, saved data), so the run says nothing about the fix. Add steps that set that state up first. |
 
 A pass with no checks is never called Verified: add a check to the test (**+ Add a step**) so a pass means something.
+
+A pass never hides other problems: any error or failed request during a passing run is listed under the test as
+**new errors** (none of them is the recorded error, or the run would have failed), and a Verified ticket with new
+errors says so. Look at them before you move it to QA ready.
+
+**Which error a test looks for.** When you save a capture as a test, TraceBug picks the error it recorded: a server
+failure (5xx, no response) first, then an uncaught error (the one the ticket's title names), then a 4xx, then an error
+the app only logged. A request the same address later answered fine (a wrong password before the right one) never
+counts. The test page shows the pick under **Bug it was recorded on**.
+
+**Pages with a record id.** A click that opens a record (`/orders/LS-24556`) is saved as **Wait for /orders/\***: `*`
+stands for any one part of the address, because the next run creates other records. The **Ends on** suggestion does the
+same. An address you type yourself is checked exactly as written; type `*` for a part that changes.
 
 Nothing moves on its own. When tickets are Verified, **Move N verified tickets to QA ready** moves them (only tickets
 still in Dev done). **Run again** opens the card again. A ticket's **Tests** section has the same button,

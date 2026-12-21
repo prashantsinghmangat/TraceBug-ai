@@ -18,7 +18,7 @@ import {
   type RunRow, type ReplayProgress,
 } from "./replay-ui";
 import {
-  testsForTickets, testOutcome, ticketOutcome, hasChecks, OUTCOME_TEXT, NO_TEST_TEXT,
+  testsForTickets, testOutcome, ticketOutcome, hasChecks, OUTCOME_TEXT, NO_TEST_TEXT, runErrors, startStateMismatch, startStateText,
   type LinkedTest, type VerifyOutcome,
 } from "./verify";
 
@@ -239,7 +239,24 @@ export function verifyFixesPanel(ticketIds: readonly string[], opts: { open?: bo
         if (r.run && r.run.result === "passed" && !hasChecks(r.linked.test)) {
           row.appendChild(h("p", { class: "muted", text: "Add a check to this test (+ Add a step) so a pass can verify the fix." }));
         }
+        if (r.run && startStateMismatch(r.linked.test, r.run)) {
+          row.appendChild(h("p", { class: "muted", "data-home": "verify-start-state", text: startStateText((r.run.failedStep ?? 0) + 1) }));
+        }
+        // A pass never hides what else went wrong during it (review T2): none of these is the recorded bug.
+        const errs = r.run && r.run.result === "passed" ? runErrors(r.run) : [];
+        if (errs.length) {
+          const list = h("ul", { class: "run-errors-list" });
+          errs.slice(0, 5).forEach((e) => list.appendChild(h("li", { text: e })));
+          if (errs.length > 5) list.appendChild(h("li", { class: "muted", text: `…and ${errs.length - 5} more (open the test's runs)` }));
+          row.appendChild(h("div", { class: "run-new-errors", "data-home": "verify-new-errors" },
+            h("p", { text: `${errs.length === 1 ? "1 new error" : `${errs.length} new errors`} during this run. The pass didn't look at ${errs.length === 1 ? "it" : "them"}:` }),
+            list));
+        }
         tests.appendChild(row);
+      }
+      const newErrs = t.outcome === "verified" ? t.mine.reduce((n, r) => n + (r.run && r.run.result === "passed" ? runErrors(r.run).length : 0), 0) : 0;
+      if (newErrs) {
+        li.appendChild(h("p", { "data-home": "verify-verified-with-errors", text: `Verified, but ${newErrs === 1 ? "1 new error" : `${newErrs} new errors`} appeared during the run: look at ${newErrs === 1 ? "it" : "them"} before you move this ticket to QA ready.` }));
       }
       if (!t.mine.length) tests.appendChild(h("li", { class: "muted", text: "Open the ticket and use Save as test to check this fix next time." }));
       li.appendChild(tests);

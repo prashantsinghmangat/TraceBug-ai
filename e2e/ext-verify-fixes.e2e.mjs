@@ -38,9 +38,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CART = `<!DOCTYPE html><html><head><title>Cart</title></head><body>
 <input id="pw" type="password"> <button id="login" type="button">Log in</button>
 <button id="add" type="button">Add to cart</button> <button id="pay" type="button">Pay now</button>
+<button id="noisy" type="button">Refresh prices</button> <button id="place" type="button">Open latest order</button>
 <div data-testid="total">Total: $30.00</div>
 <script>document.getElementById('login').onclick=function(){
   fetch('/pw?v='+encodeURIComponent(document.getElementById('pw').value));
+};
+// Something else breaks while the fixed flow works: the pass must not hide it (review T2).
+document.getElementById('noisy').onclick=function(){
+  console.error('prices widget: rates unavailable');
+  fetch('/api/rates');
+};
+// Every run opens a new order with a new id (testbed D9).
+document.getElementById('place').onclick=function(){
+  location.href='/orders/LS-'+(10000+Math.floor(Math.random()*89999));
 };
 document.getElementById('add').onclick=function(){
   document.querySelector('[data-testid=total]').textContent='Total: $40.00';
@@ -48,6 +58,7 @@ document.getElementById('add').onclick=function(){
 const server = createServer((q, res) => {
   const u = new URL(q.url, SITE);
   if (u.pathname === "/pw") { lastPassword = u.searchParams.get("v") || ""; res.writeHead(204); res.end(); return; }
+  if (u.pathname === "/api/rates") { res.writeHead(500, { "content-type": "application/json" }); res.end('{"error":"down"}'); return; }
   res.writeHead(200, { "content-type": "text/html" }); res.end(CART);
 });
 await new Promise((r) => server.listen(PORT, r));
@@ -122,6 +133,23 @@ try {
     await pageRpc("tb:tests:save", { test: { id: "t_slow2", name: "Slow two", startUrl: SITE + "/cart", fromSessionId: "tk_stop",
       steps: [add, { kind: "wait_url", label: "Wait for /never", url: "/never" }, total("$40.00")] } }),
   ];
+  // Fix-receipt review T2 / testbed D15 / D9 (2026-12-20): checked from their own ticket pages at the end.
+  const noisy = { kind: "click", label: 'Click "Refresh prices"', target: { tag: "button", id: "noisy", text: "Refresh prices" } };
+  const apply = { kind: "click", label: 'Click "Apply coupon"', target: { tag: "button", id: "apply", text: "Apply coupon" } };
+  const place = { kind: "click", label: 'Click "Open latest order"', target: { tag: "button", id: "place", text: "Open latest order" } };
+  seeds.push(
+    await pageRpc("tb:tickets:save", { ticket: ticket("tk_noisy", "Total wrong, prices widget noisy") }),
+    await pageRpc("tb:tests:save", { test: { id: "t_noisy", name: "Total with prices refresh", startUrl: SITE + "/cart", fromSessionId: "tk_noisy",
+      steps: [add, noisy, total("$40.00")], failure: { kind: "console", needle: "cart broke", display: "cart broke: price is stale" } } }),
+    await pageRpc("tb:tickets:save", { ticket: ticket("tk_start", "Coupon not applied") }),
+    // Recorded with a coupon field on the page; this run's page has none, and nothing else goes wrong.
+    await pageRpc("tb:tests:save", { test: { id: "t_start", name: "Apply coupon", startUrl: SITE + "/cart", fromSessionId: "tk_start",
+      steps: [add, apply, total("$36.00")] } }),
+    await pageRpc("tb:tickets:save", { ticket: ticket("tk_route", "Order page blank") }),
+    // Saved by an older version: the wait names the recorded order's exact id.
+    await pageRpc("tb:tests:save", { test: { id: "t_route", name: "Open the new order", startUrl: SITE + "/cart", fromSessionId: "tk_route",
+      steps: [place, { kind: "wait_url", label: "Wait for /orders/LS-24556", url: "/orders/LS-24556" }, endsOn("/orders/*")] } }),
+  );
   check("tickets and tests seeded", seeds.every((s) => s?.ok), JSON.stringify(seeds.filter((s) => !s?.ok)));
 
   const home = await ctx.newPage();
@@ -259,6 +287,55 @@ try {
   check("…and has no run", slowRuns?.ok && (slowRuns.runs || []).length === 0, notRun);
   const status = await tbMsg({ type: "tb:replay:status", data: {} });
   check("…and no replay is left running", status?.ok && !status.running, JSON.stringify(status));
+
+  // ── Trust rules (2026-12-20): new errors on a pass, a start state that differs, record ids ──
+  const verifyTicket = async (id) => {
+    await home.goto(`chrome-extension://${extId}/home.html#capture/${id}`);
+    await home.waitForSelector('[data-action="ticket-verify-fix"]', { timeout: 10000 });
+    await home.click('[data-action="ticket-verify-fix"]');
+    await home.waitForSelector('[data-home="ticket-verify"] [data-action="verify-start"]', { timeout: 5000 });
+    await home.click('[data-home="ticket-verify"] [data-action="verify-start"]');
+    const ended = await home.waitForSelector('[data-home="ticket-verify"] [data-home="verify-summary"]', { timeout: 90000 }).then(() => true, () => false);
+    if (!ended) {
+      const running = await home.evaluate(() => document.querySelector('[data-home="verify-running"]')?.textContent || "");
+      const status = await tbMsg({ type: "tb:replay:status", data: {} });
+      throw new Error(`Verify of ${id} never finished: "${running}" ${JSON.stringify(status).slice(0, 300)}`);
+    }
+    return home.evaluate(() => {
+      const li = document.querySelector('[data-home="ticket-verify"] [data-home="verify-results"] > li');
+      const q = (sel) => li?.querySelector(sel)?.textContent || "";
+      return {
+        outcome: li?.getAttribute("data-outcome"),
+        chip: q('[data-home="verify-outcome"]'),
+        newErrors: q('[data-home="verify-new-errors"]'),
+        verifiedWithErrors: q('[data-home="verify-verified-with-errors"]'),
+        startState: q('[data-home="verify-start-state"]'),
+      };
+    });
+  };
+
+  const nz = await verifyTicket("tk_noisy");
+  check("a pass with checks and the recorded error gone is still Verified", nz.outcome === "verified", JSON.stringify(nz));
+  check("…and lists the new console error and failed request it saw",
+    /2 new errors during this run/.test(nz.newErrors) && nz.newErrors.includes("prices widget: rates unavailable") && /\/api\/rates → 500/.test(nz.newErrors), nz.newErrors);
+  check("…the ticket says Verified, but with new errors to look at", /^Verified, but 2 new errors appeared during the run/.test(nz.verifiedWithErrors), nz.verifiedWithErrors);
+  await home.goto(`chrome-extension://${extId}/home.html#test/t_noisy`);
+  const runErr = await home.waitForSelector('[data-home="run-new-errors"]', { timeout: 10000 }).then(() => home.evaluate(() => {
+    const d = document.querySelector('[data-home="run-new-errors"]');
+    return { open: d?.hasAttribute("open"), text: d?.querySelector("summary")?.textContent || "" };
+  }), () => null);
+  check("the test's Runs list shows them open, not folded away",
+    runErr?.open === true && /^2 new errors during the run: the pass didn't look at them$/.test(runErr.text), JSON.stringify(runErr));
+
+  const st = await verifyTicket("tk_start");
+  check("an action's element missing, nothing else wrong → Couldn't run, not Still failing", st.outcome === "couldnt_run", JSON.stringify(st));
+  check("…saying the page probably didn't start as recorded", /^Step 2's element wasn't on the page, and nothing else went wrong\. The page probably didn't start/.test(st.startState), st.startState);
+  check("…with no new-errors list (it didn't pass)", !st.newErrors, st.newErrors);
+
+  const rt = await verifyTicket("tk_route");
+  check("an old test that waits for an exact order id reaches the new order's page", rt.outcome === "checks_passed", JSON.stringify(rt));
+  const rtRuns = await tbMsg({ type: "tb:tests:runs", data: { id: "t_route" } });
+  check("…its run passed", rtRuns?.ok && rtRuns.runs?.[0]?.result === "passed", JSON.stringify(rtRuns?.runs?.[0] || null).slice(0, 300));
 } catch (e) {
   failures++;
   console.log("FAIL  threw — " + (e && e.stack || e));

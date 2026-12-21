@@ -23,6 +23,7 @@ import type { SavedTest, TestStep } from "../test-steps";
 import { resolveTarget } from "../locator";
 import { redactUrl, redactUrlsInText } from "../url-hygiene";
 import { sanitizeLogText } from "../sanitize/cloud-upload";
+import { pathMatches, routePattern } from "../route-pattern";
 import { probe, focusField, fieldValue, chooseOption, toggleBox, checkElement, type Probe, type AssertResult } from "./page-fns";
 
 export interface Cdp {
@@ -300,11 +301,14 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
         // redirects on to, being there already means this hop happened (or the
         // site now links straight past it). The next step still checks it.
         const next = test.steps[i + 1];
-        const onTo = next && next.kind === "wait_url" ? next.url : null;
+        const onTo = next && next.kind === "wait_url" && next.url ? routePattern(next.url) : null;
+        // A record id in the path waits for the route (/orders/*): tests saved before
+        // 2.1 recorded the exact row, which a new run never reaches again (testbed D9).
+        const want = routePattern(step.url || "/");
         while (now() - t0 < stepTimeout) {
           stopCheck();
           path = await evaluate<string>("location.pathname");
-          if (path === step.url || seenPaths.includes(step.url!) || (onTo && path === onTo)) {
+          if (pathMatches(want, path) || seenPaths.some((p) => pathMatches(want, p)) || (onTo && pathMatches(onTo, path))) {
             seenPaths = path ? [path] : [];
             return;
           }
@@ -377,7 +381,8 @@ export async function runTest(test: SavedTest, cdp: Cdp, opts: RunOptions): Prom
           while (now() - t0 < checkTimeout) {
             stopCheck();
             path = await evaluate<string>("location.pathname");
-            if (path === expected) return;
+            // `*` in a check matches one path segment (/orders/*); a literal path must match exactly.
+            if (pathMatches(expected, path)) return;
             await sleep(200);
           }
           throw new StepFailure("The page isn't at the expected address.", `page is ${expected}`, path || "unknown");

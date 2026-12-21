@@ -10,6 +10,7 @@ import type { CheckKind } from "./checks";
 import { collapseTyping } from "./repro-generator";
 import { DESTRUCTIVE_RE } from "./exporters/playwright-test";
 import { looksGeneratedId } from "./stable-id";
+import { routePattern } from "./route-pattern";
 
 export type TestStepKind = "click" | "type" | "check" | "uncheck" | "select" | "assert" | "navigate" | "wait_url";
 
@@ -165,9 +166,12 @@ export function stepsFromEvents(events: TraceBugEvent[], origin: string): TestSt
       if (!notByClick && ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
         // Two page changes from one action is a redirect (/configuration ->
         // /configuration/general): wait for where it lands, not the hop.
+        // A record id in the path (/orders/LS-24556) waits for the route
+        // (/orders/*): the next run creates other records (testbed D9).
         const prev = steps[steps.length - 1];
-        if (prev && prev.kind === "wait_url") steps[steps.length - 1] = step({ kind: "wait_url", url: path });
-        else steps.push(step({ kind: "wait_url", url: path }));
+        const route = routePattern(path);
+        if (prev && prev.kind === "wait_url") steps[steps.length - 1] = step({ kind: "wait_url", url: route });
+        else steps.push(step({ kind: "wait_url", url: route }));
       } else {
         steps.push(step({ kind: "navigate", url: origin + path }));
       }

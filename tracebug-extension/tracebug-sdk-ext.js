@@ -29242,6 +29242,28 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     }
   });
 
+  // src/route-pattern.ts
+  function looksLikeIdSegment(segment) {
+    let s2 = segment || "";
+    try {
+      s2 = decodeURIComponent(s2);
+    } catch (e2) {
+    }
+    if (!s2 || s2 === "*") return false;
+    if (/^\d+$/.test(s2)) return true;
+    if (/^[0-9a-f]{8,}$/i.test(s2.replace(/-/g, "")) && /\d/.test(s2)) return true;
+    return /^[A-Za-z0-9]+([-_.][A-Za-z0-9]+)*$/.test(s2) && /\d{3,}/.test(s2);
+  }
+  function routePattern(path) {
+    if (!path || path === "/") return path;
+    return path.split("/").map((seg, i2) => i2 > 0 && looksLikeIdSegment(seg) ? "*" : seg).join("/");
+  }
+  var init_route_pattern = __esm({
+    "src/route-pattern.ts"() {
+      "use strict";
+    }
+  });
+
   // src/exporters/playwright-test.ts
   function q(s2) {
     return "'" + String(s2).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r?\n/g, " ") + "'";
@@ -29315,24 +29337,34 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     if (el.name) return `page.locator(${q(`[name="${el.name}"], #${el.name}`)}).first()`;
     return null;
   }
+  function pathOf(url) {
+    try {
+      return new URL(url, "http://x.local").pathname;
+    } catch (e2) {
+      return url;
+    }
+  }
+  function recovered(r2, all) {
+    const path = pathOf(r2.url);
+    return (all || []).some((x) => x.timestamp > r2.timestamp && x.method === r2.method && x.status >= 200 && x.status < 400 && pathOf(x.url) === path);
+  }
   function pickPrimaryFailure(report) {
-    const failing = (report.networkErrors || []).find((r2) => !isNoiseRequest(r2.url));
-    if (failing) {
-      let needle = failing.url;
-      try {
-        needle = new URL(failing.url, "http://x.local").pathname;
-      } catch (e2) {
-      }
-      return {
-        kind: "network",
-        needle,
-        display: `${failing.method} ${failing.url} \u2192 ${failing.status === 0 ? "NETWORK_ERROR" : failing.status}`
-      };
-    }
-    const err = (report.consoleErrors || [])[0];
-    if (err == null ? void 0 : err.message) {
-      return { kind: "console", needle: clean(err.message).slice(0, 60), display: clean(err.message).slice(0, 120) };
-    }
+    var _a2;
+    const failures = (report.networkErrors || []).filter((r2) => !isNoiseRequest(r2.url) && !recovered(r2, report.networkRequests));
+    const errors = (report.consoleErrors || []).filter((e2) => e2 == null ? void 0 : e2.message);
+    const uncaughtAt = new Set((((_a2 = report.session) == null ? void 0 : _a2.events) || []).filter((e2) => e2.type === "error" || e2.type === "unhandled_rejection").map((e2) => e2.timestamp));
+    const network = (r2) => ({
+      kind: "network",
+      needle: pathOf(r2.url),
+      display: `${r2.method} ${r2.url} \u2192 ${r2.status === 0 ? "NETWORK_ERROR" : r2.status}`
+    });
+    const fromError = (message) => ({ kind: "console", needle: clean(message).slice(0, 60), display: clean(message).slice(0, 120) });
+    const serverSide = failures.find((r2) => r2.status === 0 || r2.status >= 500);
+    if (serverSide) return network(serverSide);
+    const uncaught = errors.find((e2) => uncaughtAt.has(e2.timestamp));
+    if (uncaught) return fromError(uncaught.message);
+    if (failures.length) return network(failures[0]);
+    if (errors.length) return fromError(errors[0].message);
     return { kind: "none", needle: "", display: "" };
   }
   function generatePlaywrightTest(report) {
@@ -29492,6 +29524,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     "src/exporters/playwright-test.ts"() {
       "use strict";
       init_url_hygiene();
+      init_route_pattern();
       init_repro_generator();
       DESTRUCTIVE_RE = /\b(pay|purchase|buy|place order|checkout|delete|remove|send|transfer|submit order|unsubscribe|cancel subscription)\b/i;
     }
@@ -32108,8 +32141,9 @@ ${issueSignatureSlack()}`;
         const notByClick = ev.type === "route_change" && (((_b = ev.data) == null ? void 0 : _b.via) === "popstate" || ((_c = ev.data) == null ? void 0 : _c.via) === "key");
         if (!notByClick && ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
           const prev = steps[steps.length - 1];
-          if (prev && prev.kind === "wait_url") steps[steps.length - 1] = step({ kind: "wait_url", url: path });
-          else steps.push(step({ kind: "wait_url", url: path }));
+          const route = routePattern(path);
+          if (prev && prev.kind === "wait_url") steps[steps.length - 1] = step({ kind: "wait_url", url: route });
+          else steps.push(step({ kind: "wait_url", url: route }));
         } else {
           steps.push(step({ kind: "navigate", url: origin + path }));
         }
@@ -32256,6 +32290,7 @@ ${issueSignatureSlack()}`;
       init_repro_generator();
       init_playwright_test();
       init_stable_id();
+      init_route_pattern();
       init_locator();
       REDACTED5 = "[REDACTED]";
       CAUSED_NAV_MS = 3e3;
@@ -32601,7 +32636,7 @@ ${issueSignatureSlack()}`;
       var _a3;
       return s2.kind === "assert" && ((_a3 = s2.assert) == null ? void 0 : _a3.kind) === "url";
     })) return "";
-    return now;
+    return routePattern(now);
   }
   function oneLine2(s2) {
     return (s2 || "").split("\n").map((x) => x.replace(/\s+/g, " ").trim()).find(Boolean) || "";
@@ -32712,6 +32747,7 @@ ${issueSignatureSlack()}`;
     "src/suggest-checks.ts"() {
       "use strict";
       init_url_hygiene();
+      init_route_pattern();
       init_checks();
       init_mask_regions();
       init_cloud_upload();

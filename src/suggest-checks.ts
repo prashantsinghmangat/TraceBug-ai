@@ -10,6 +10,7 @@
 // like a token, and text an existing check already covers.
 
 import { redactPathTokens } from "./url-hygiene";
+import { routePattern } from "./route-pattern";
 import type { TestStep } from "./test-steps";
 import { describeCheckTarget, isSensitiveCheckTarget, type CheckElement, type CheckKind } from "./checks";
 import { isInMaskedRegion, unmaskedText } from "./mask-regions";
@@ -54,7 +55,8 @@ function endPath(doc: Document, startUrl: string | undefined, steps: readonly Te
   if (now === start) return "";
   if (sanitizeTokenShapes(now) !== now || redactPathTokens(now) !== now || now.length > 300) return "";
   if (steps.some((s) => s.kind === "assert" && s.assert?.kind === "url")) return "";
-  return now;
+  // The record a flow just created has a new id each run: check the route (/orders/*), not the row (testbed D9).
+  return routePattern(now);
 }
 
 const MESSAGE_CLASS = /(^|[\s_-])(toast|alert|notice|notification|flash|snackbar|banner|success|error|message|msg)([\s_-]|$)/i;

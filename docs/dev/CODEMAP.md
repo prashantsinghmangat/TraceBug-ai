@@ -259,6 +259,13 @@ the same step.
   `ticketOutcome`; only checks + recorded error gone = Verified); tests `tests/verify-fixes.test.ts`. UI `src/home/verify-ui.ts`
   (`verifyFixesPanel`, from `importFixes` in `app.ts` and the ticket Tests section in `tests.ts`; drives `tb:replay:*` via
   `onReplayEvent`); e2e `e2e/ext-verify-fixes.e2e.mjs` (gate `e2e:verify-fixes`).
+  Trust rules (2026-12-20, fix-receipt review): `verify.ts` `runErrors` (a pass's new errors, noise dropped; shown in
+  `verify-ui.ts` and `replay-ui.ts` `runsSection`), `startStateMismatch`/`startStateText` (action element missing, no
+  errors → "Couldn't run", testbed D15). The error a test looks for: `exporters/playwright-test.ts` `pickPrimaryFailure`
+  (5xx/no response → uncaught → 4xx → logged; requests that later succeeded don't count; testbed D1) → `SavedTest.failure`.
+  Record ids in paths: `src/route-pattern.ts` (`routePattern` → `/orders/*`, `pathMatches`, `patternRegexSource`), used by
+  `test-steps.ts` (wait_url), `suggest-checks.ts` (`endPath`), `replay/engine.ts` (wait_url + url check), the spec
+  export; tests `tests/route-pattern.test.ts`, `tests/primary-failure.test.ts`, `tests/url-check.test.ts` (D9).
   Suggested checks (in progress): `src/suggest-checks.ts` (`suggestChecks(doc, steps)`: showing messages, then the heading;
   max 3; never masked/sensitive/TraceBug UI); tests `tests/suggest-checks.test.ts`. Shown in `src/ui/save-test.ts` (`suggest`
   option, ticked rows → checks on Save), passed from `quick-bug.ts` only on the captured page; e2e in `e2e:saved-tests`.

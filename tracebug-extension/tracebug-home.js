@@ -5273,7 +5273,30 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     return `${m}:${s}`;
   }
 
+  // src/route-pattern.ts
+  function looksLikeIdSegment(segment) {
+    let s = segment || "";
+    try {
+      s = decodeURIComponent(s);
+    } catch (e) {
+    }
+    if (!s || s === "*") return false;
+    if (/^\d+$/.test(s)) return true;
+    if (/^[0-9a-f]{8,}$/i.test(s.replace(/-/g, "")) && /\d/.test(s)) return true;
+    return /^[A-Za-z0-9]+([-_.][A-Za-z0-9]+)*$/.test(s) && /\d{3,}/.test(s);
+  }
+  function routePattern(path) {
+    if (!path || path === "/") return path;
+    return path.split("/").map((seg, i) => i > 0 && looksLikeIdSegment(seg) ? "*" : seg).join("/");
+  }
+  function patternRegexSource(pattern) {
+    return "^" + pattern.split("/").map((seg) => seg === "*" ? "[^/]+" : seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("/") + "$";
+  }
+
   // src/exporters/playwright-test.ts
+  function prefixRegexSource(prefix) {
+    return patternRegexSource(prefix).replace(/\$$/, "");
+  }
   function q(s) {
     return "'" + String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r?\n/g, " ") + "'";
   }
@@ -5347,24 +5370,34 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     if (el.name) return `page.locator(${q(`[name="${el.name}"], #${el.name}`)}).first()`;
     return null;
   }
+  function pathOf(url) {
+    try {
+      return new URL(url, "http://x.local").pathname;
+    } catch (e) {
+      return url;
+    }
+  }
+  function recovered(r, all) {
+    const path = pathOf(r.url);
+    return (all || []).some((x) => x.timestamp > r.timestamp && x.method === r.method && x.status >= 200 && x.status < 400 && pathOf(x.url) === path);
+  }
   function pickPrimaryFailure(report) {
-    const failing = (report.networkErrors || []).find((r) => !isNoiseRequest(r.url));
-    if (failing) {
-      let needle = failing.url;
-      try {
-        needle = new URL(failing.url, "http://x.local").pathname;
-      } catch (e) {
-      }
-      return {
-        kind: "network",
-        needle,
-        display: `${failing.method} ${failing.url} \u2192 ${failing.status === 0 ? "NETWORK_ERROR" : failing.status}`
-      };
-    }
-    const err = (report.consoleErrors || [])[0];
-    if (err == null ? void 0 : err.message) {
-      return { kind: "console", needle: clean(err.message).slice(0, 60), display: clean(err.message).slice(0, 120) };
-    }
+    var _a;
+    const failures = (report.networkErrors || []).filter((r) => !isNoiseRequest(r.url) && !recovered(r, report.networkRequests));
+    const errors = (report.consoleErrors || []).filter((e) => e == null ? void 0 : e.message);
+    const uncaughtAt = new Set((((_a = report.session) == null ? void 0 : _a.events) || []).filter((e) => e.type === "error" || e.type === "unhandled_rejection").map((e) => e.timestamp));
+    const network = (r) => ({
+      kind: "network",
+      needle: pathOf(r.url),
+      display: `${r.method} ${r.url} \u2192 ${r.status === 0 ? "NETWORK_ERROR" : r.status}`
+    });
+    const fromError = (message) => ({ kind: "console", needle: clean(message).slice(0, 60), display: clean(message).slice(0, 120) });
+    const serverSide = failures.find((r) => r.status === 0 || r.status >= 500);
+    if (serverSide) return network(serverSide);
+    const uncaught = errors.find((e) => uncaughtAt.has(e.timestamp));
+    if (uncaught) return fromError(uncaught.message);
+    if (failures.length) return network(failures[0]);
+    if (errors.length) return fromError(errors[0].message);
     return { kind: "none", needle: "", display: "" };
   }
   function generatePlaywrightTest(report) {
@@ -5556,8 +5589,11 @@ ${(req.response || "").replace(/```/g, "` ` `")}
       case "wait_url": {
         const path = step2.url || "/";
         const safe = redactPathTokens(path);
+        if (safe === path && path.includes("*")) return [`  await page.waitForURL((u) => new RegExp(${q(patternRegexSource(path))}).test(u.pathname));`];
         if (safe === path) return [`  await page.waitForURL((u) => u.pathname === ${q(path)});`];
-        return [`  await page.waitForURL((u) => u.pathname.startsWith(${q(safe.split("[REDACTED]")[0])}));${TOKEN_NOTE}`];
+        const head = safe.split("[REDACTED]")[0];
+        if (head.includes("*")) return [`  await page.waitForURL((u) => new RegExp(${q(prefixRegexSource(head))}).test(u.pathname));${TOKEN_NOTE}`];
+        return [`  await page.waitForURL((u) => u.pathname.startsWith(${q(head)}));${TOKEN_NOTE}`];
       }
       case "assert": {
         if (((_b = step2.assert) == null ? void 0 : _b.kind) === "url") {
@@ -5565,8 +5601,11 @@ ${(req.response || "").replace(/```/g, "` ` `")}
           const safe = redactPathTokens(path);
           const should = `the page should be ${safe}`;
           const head = `  // Expected behaviour (checked by the tester): ${should}`;
+          if (safe === path && path.includes("*")) return [head, `  await expect.poll(() => new URL(page.url()).pathname, ${q(`Check: ${should}`)}).toMatch(new RegExp(${q(patternRegexSource(path))}));`];
           if (safe === path) return [head, `  await expect.poll(() => new URL(page.url()).pathname, ${q(`Check: ${should}`)}).toBe(${q(path)});`];
-          return [head, `  await expect.poll(() => new URL(page.url()).pathname.startsWith(${q(safe.split("[REDACTED]")[0])}), ${q(`Check: ${should}`)}).toBe(true);${TOKEN_NOTE}`];
+          const before = safe.split("[REDACTED]")[0];
+          if (before.includes("*")) return [head, `  await expect.poll(() => new RegExp(${q(prefixRegexSource(before))}).test(new URL(page.url()).pathname), ${q(`Check: ${should}`)}).toBe(true);${TOKEN_NOTE}`];
+          return [head, `  await expect.poll(() => new URL(page.url()).pathname.startsWith(${q(before)}), ${q(`Check: ${should}`)}).toBe(true);${TOKEN_NOTE}`];
         }
         return checkLines({ element: t, check: step2.assert }) || [];
       }
@@ -6922,8 +6961,9 @@ ${entry.summary}${files}`;
         const notByClick = ev.type === "route_change" && (((_b = ev.data) == null ? void 0 : _b.via) === "popstate" || ((_c = ev.data) == null ? void 0 : _c.via) === "key");
         if (!notByClick && ev.timestamp - lastActionAt <= CAUSED_NAV_MS) {
           const prev = steps[steps.length - 1];
-          if (prev && prev.kind === "wait_url") steps[steps.length - 1] = step({ kind: "wait_url", url: path });
-          else steps.push(step({ kind: "wait_url", url: path }));
+          const route2 = routePattern(path);
+          if (prev && prev.kind === "wait_url") steps[steps.length - 1] = step({ kind: "wait_url", url: route2 });
+          else steps.push(step({ kind: "wait_url", url: route2 }));
         } else {
           steps.push(step({ kind: "navigate", url: origin + path }));
         }
@@ -7632,6 +7672,79 @@ ${shot}
 `;
   }
 
+  // src/home/verify.ts
+  var OUTCOME_ORDER = [
+    "still_failing",
+    "couldnt_run",
+    "steps_ran",
+    "error_gone",
+    "checks_passed",
+    "verified"
+  ];
+  var OUTCOME_TEXT = {
+    verified: "Verified: checks passed and the original error is gone",
+    checks_passed: "Checks passed (no recorded error to look for)",
+    error_gone: "The recorded error is gone, but nothing on the page was checked",
+    steps_ran: "Steps ran \u2014 no checks, so the fix isn't verified",
+    still_failing: "Still failing",
+    couldnt_run: "Couldn't run"
+  };
+  var NO_TEST_TEXT = "No test yet";
+  function isLinkedTo(test, ticketId) {
+    return test.fromSessionId === ticketId || (test.ticketIds || []).includes(ticketId);
+  }
+  function hasChecks(test) {
+    return test.steps.some((s) => s.kind === "assert");
+  }
+  function testsForTickets(tests, ticketIds) {
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const test of tests) {
+      if (!test || seen.has(test.id)) continue;
+      const covers = ticketIds.filter((id) => isLinkedTo(test, id));
+      if (!covers.length) continue;
+      seen.add(test.id);
+      out.push({ test, ticketIds: [...new Set(covers)] });
+    }
+    return out;
+  }
+  var REQUEST_LINE = /^\S+ (.+?) → /;
+  function runErrors(run) {
+    if (!run) return [];
+    const requests = (run.failedRequests || []).filter((r) => {
+      const m = REQUEST_LINE.exec(r);
+      return !(m && isNoiseRequest(m[1]));
+    });
+    return [...run.consoleErrors || [], ...requests];
+  }
+  function startStateMismatch(test, run) {
+    if (!run || run.result !== "failed" || typeof run.failedStep !== "number") return false;
+    const step2 = test.steps[run.failedStep];
+    if (!step2 || step2.kind === "assert" || step2.kind === "wait_url" || step2.kind === "navigate") return false;
+    return run.actual === "not found" && runErrors(run).length === 0;
+  }
+  function startStateText(stepNumber) {
+    return `Step ${stepNumber}'s element wasn't on the page, and nothing else went wrong. The page probably didn't start the way it did when you recorded (signed in, items in a cart, saved data), so this run doesn't say whether the fix works. Add steps that set that up first, or start the test from a page that already has it.`;
+  }
+  function testOutcome(test, run) {
+    if (!run) return "couldnt_run";
+    if (run.result === "failed") return startStateMismatch(test, run) ? "couldnt_run" : "still_failing";
+    if (run.result !== "passed") return "couldnt_run";
+    const checks = hasChecks(test);
+    const lookedForError = !!test.failure;
+    if (checks && lookedForError) return "verified";
+    if (checks) return "checks_passed";
+    if (lookedForError) return "error_gone";
+    return "steps_ran";
+  }
+  function ticketOutcome(outcomes) {
+    let worst = null;
+    for (const o of outcomes) {
+      if (worst === null || OUTCOME_ORDER.indexOf(o) < OUTCOME_ORDER.indexOf(worst)) worst = o;
+    }
+    return worst;
+  }
+
   // src/home/replay-ui.ts
   var askedValues = /* @__PURE__ */ new Map();
   var SESSION_KEY = "tb_replay_values";
@@ -7933,6 +8046,7 @@ ${shot}
     if (!runs.length) return null;
     const ul = h("ul", { class: "run-list", "data-home": "run-list" });
     runs.forEach((run, n) => {
+      var _a;
       const good = run.result === "passed";
       const head = h(
         "div",
@@ -7955,9 +8069,15 @@ ${shot}
           h("dd", { "data-home": "run-actual", text: run.actual || "\u2014" })
         ));
       }
-      const errs = [...run.consoleErrors || [], ...run.failedRequests || []];
+      if (startStateMismatch(test, run)) body.push(h("p", { class: "muted", "data-home": "run-start-state", text: startStateText(((_a = run.failedStep) != null ? _a : 0) + 1) }));
+      const errs = good ? runErrors(run) : [...run.consoleErrors || [], ...run.failedRequests || []];
       if (errs.length) {
-        const d = h("details", { class: "run-errors" }, h("summary", { text: `${errs.length} error${errs.length === 1 ? "" : "s"} during the run` }));
+        const d = h(
+          "details",
+          { class: "run-errors", "data-home": good ? "run-new-errors" : "run-errors" },
+          h("summary", { text: good ? `${errs.length} new error${errs.length === 1 ? "" : "s"} during the run: the pass didn't look at ${errs.length === 1 ? "it" : "them"}` : `${errs.length} error${errs.length === 1 ? "" : "s"} during the run` })
+        );
+        if (good) d.setAttribute("open", "");
         const list = h("ul");
         errs.forEach((e) => list.appendChild(h("li", { text: e })));
         d.appendChild(list);
@@ -7970,61 +8090,6 @@ ${shot}
       ul.appendChild(h("li", { class: `run${n === 0 ? " is-latest" : ""}`, "data-result": run.result }, head, ...body));
     });
     return section("Runs", ul);
-  }
-
-  // src/home/verify.ts
-  var OUTCOME_ORDER = [
-    "still_failing",
-    "couldnt_run",
-    "steps_ran",
-    "error_gone",
-    "checks_passed",
-    "verified"
-  ];
-  var OUTCOME_TEXT = {
-    verified: "Verified: checks passed and the original error is gone",
-    checks_passed: "Checks passed (no recorded error to look for)",
-    error_gone: "The recorded error is gone, but nothing on the page was checked",
-    steps_ran: "Steps ran \u2014 no checks, so the fix isn't verified",
-    still_failing: "Still failing",
-    couldnt_run: "Couldn't run"
-  };
-  var NO_TEST_TEXT = "No test yet";
-  function isLinkedTo(test, ticketId) {
-    return test.fromSessionId === ticketId || (test.ticketIds || []).includes(ticketId);
-  }
-  function hasChecks(test) {
-    return test.steps.some((s) => s.kind === "assert");
-  }
-  function testsForTickets(tests, ticketIds) {
-    const out = [];
-    const seen = /* @__PURE__ */ new Set();
-    for (const test of tests) {
-      if (!test || seen.has(test.id)) continue;
-      const covers = ticketIds.filter((id) => isLinkedTo(test, id));
-      if (!covers.length) continue;
-      seen.add(test.id);
-      out.push({ test, ticketIds: [...new Set(covers)] });
-    }
-    return out;
-  }
-  function testOutcome(test, run) {
-    if (!run) return "couldnt_run";
-    if (run.result === "failed") return "still_failing";
-    if (run.result !== "passed") return "couldnt_run";
-    const checks = hasChecks(test);
-    const lookedForError = !!test.failure;
-    if (checks && lookedForError) return "verified";
-    if (checks) return "checks_passed";
-    if (lookedForError) return "error_gone";
-    return "steps_ran";
-  }
-  function ticketOutcome(outcomes) {
-    let worst = null;
-    for (const o of outcomes) {
-      if (worst === null || OUTCOME_ORDER.indexOf(o) < OUTCOME_ORDER.indexOf(worst)) worst = o;
-    }
-    return worst;
   }
 
   // src/home/verify-ui.ts
@@ -8232,6 +8297,7 @@ ${shot}
       summary(results);
     };
     const summary = (results) => {
+      var _a;
       root.textContent = "";
       const byTicket = ids.map((id) => {
         const mine = results.filter((r) => r.linked.ticketIds.includes(id));
@@ -8276,7 +8342,26 @@ ${shot}
           if (r.run && r.run.result === "passed" && !hasChecks(r.linked.test)) {
             row.appendChild(h("p", { class: "muted", text: "Add a check to this test (+ Add a step) so a pass can verify the fix." }));
           }
+          if (r.run && startStateMismatch(r.linked.test, r.run)) {
+            row.appendChild(h("p", { class: "muted", "data-home": "verify-start-state", text: startStateText(((_a = r.run.failedStep) != null ? _a : 0) + 1) }));
+          }
+          const errs = r.run && r.run.result === "passed" ? runErrors(r.run) : [];
+          if (errs.length) {
+            const list2 = h("ul", { class: "run-errors-list" });
+            errs.slice(0, 5).forEach((e) => list2.appendChild(h("li", { text: e })));
+            if (errs.length > 5) list2.appendChild(h("li", { class: "muted", text: `\u2026and ${errs.length - 5} more (open the test's runs)` }));
+            row.appendChild(h(
+              "div",
+              { class: "run-new-errors", "data-home": "verify-new-errors" },
+              h("p", { text: `${errs.length === 1 ? "1 new error" : `${errs.length} new errors`} during this run. The pass didn't look at ${errs.length === 1 ? "it" : "them"}:` }),
+              list2
+            ));
+          }
           tests.appendChild(row);
+        }
+        const newErrs = t.outcome === "verified" ? t.mine.reduce((n, r) => n + (r.run && r.run.result === "passed" ? runErrors(r.run).length : 0), 0) : 0;
+        if (newErrs) {
+          li.appendChild(h("p", { "data-home": "verify-verified-with-errors", text: `Verified, but ${newErrs === 1 ? "1 new error" : `${newErrs} new errors`} appeared during the run: look at ${newErrs === 1 ? "it" : "them"} before you move this ticket to QA ready.` }));
         }
         if (!t.mine.length) tests.appendChild(h("li", { class: "muted", text: "Open the ticket and use Save as test to check this fix next time." }));
         li.appendChild(tests);
@@ -8290,7 +8375,7 @@ ${shot}
       if (movable.length) {
         const move = h("button", { type: "button", "data-action": "verify-move", text: `Move ${plural2(movable.length, "verified ticket")} to QA ready` });
         move.addEventListener("click", async () => {
-          var _a;
+          var _a2;
           move.disabled = true;
           let ok = 0;
           for (const t of movable) {
@@ -8300,7 +8385,7 @@ ${shot}
           const words = ok === movable.length ? `${plural2(ok, "ticket")} moved to QA ready.` : `${ok} of ${movable.length} moved to QA ready; the rest couldn't be saved.`;
           move.replaceWith(h("p", { class: "muted", role: "status", "data-home": "verify-moved", text: words }));
           announce(words);
-          (_a = opts.onMoved) == null ? void 0 : _a.call(opts);
+          (_a2 = opts.onMoved) == null ? void 0 : _a2.call(opts);
         });
         actions.appendChild(move);
       }
@@ -8515,7 +8600,7 @@ ${shot}
     if (r.result === "failed") return `Failed${typeof r.failedStep === "number" ? ` at step ${r.failedStep + 1}` : ""} \xB7 ${when}`;
     return `${r.result === "stopped" ? "Stopped" : "Couldn't finish"} \xB7 ${when}`;
   }
-  function pathOf(url) {
+  function pathOf2(url) {
     try {
       const u = new URL(url);
       return u.pathname + u.search;
@@ -8588,7 +8673,7 @@ ${shot}
         "div",
         { class: "audit-body" },
         h("div", { class: "audit-place" }, h("a", { class: "test-name", href: testHash(t.id), text: t.name })),
-        h("div", { class: "capture-meta", text: `${hostOf(t.origin)}${pathOf(t.startUrl)} \xB7 ${countsText(t)} \xB7 saved ${formatWhen(t.updatedAt || t.createdAt || 0, Date.now())}` }),
+        h("div", { class: "capture-meta", text: `${hostOf(t.origin)}${pathOf2(t.startUrl)} \xB7 ${countsText(t)} \xB7 saved ${formatWhen(t.updatedAt || t.createdAt || 0, Date.now())}` }),
         h("div", { class: "chips" }, badge)
       ),
       h("div", { class: "audit-actions" }, open2, del)
@@ -8616,7 +8701,7 @@ ${shot}
     }
     const saved = res.test;
     let draft = { ...saved, steps: [...saved.steps] };
-    const head = sectionHead(saved.name, `${hostOf(saved.origin)}${pathOf(saved.startUrl)} \xB7 ${lastRunText(saved)}`);
+    const head = sectionHead(saved.name, `${hostOf(saved.origin)}${pathOf2(saved.startUrl)} \xB7 ${lastRunText(saved)}`);
     content2.appendChild(head);
     const exportBtn = iconButton(icon("download"), "Export Playwright test", { class: "secondary", "data-action": "export-test-spec" });
     exportBtn.addEventListener("click", () => {

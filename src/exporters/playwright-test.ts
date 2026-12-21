@@ -8,10 +8,16 @@
 // Deterministic, no AI. Locator preference mirrors Playwright's own advice:
 // data-testid → id → aria-label → role+name → captured CSS selector → text.
 
-import { BugReport, TraceBugEvent } from "../types";
+import { BugReport, TraceBugEvent, NetworkErrorEntry } from "../types";
 import type { SavedTest, TestStep } from "../test-steps";
 import { isNoiseRequest, redactPathTokens, redactUrl } from "../url-hygiene";
+import { patternRegexSource } from "../route-pattern";
 import { collapseTyping } from "../repro-generator";
+
+/** A regex source for "the path starts with this pattern" (a `*` segment before a token). */
+function prefixRegexSource(prefix: string): string {
+  return patternRegexSource(prefix).replace(/\$$/, "");
+}
 
 /** Escape a value for a single-quoted TS string literal. */
 function q(s: string): string {
@@ -111,26 +117,46 @@ export interface PrimaryFailure {
   display: string;
 }
 
-/** Pick the failure the test should assert on — same story-vs-noise rules as
- *  the timeline: beacons/assets don't count as the bug. */
+function pathOf(url: string): string {
+  try { return new URL(url, "http://x.local").pathname; } catch { return url; }
+}
+
+/** A failed request the same endpoint later answered fine: a wrong password before the
+ *  right one, a retry that worked. The app handled it; it isn't the bug (testbed D1). */
+function recovered(r: { method: string; url: string; timestamp: number }, all: BugReport["networkRequests"]): boolean {
+  const path = pathOf(r.url);
+  return (all || []).some((x) => x.timestamp > r.timestamp && x.method === r.method && x.status >= 200 && x.status < 400 && pathOf(x.url) === path);
+}
+
+/**
+ * Pick the failure the test should assert on: Replay and the spec fail while it happens again, and
+ * Verify calls a fix "Verified" only when it is gone, so the wrong pick makes a wrong verdict.
+ * Order (testbed D1, fix-receipt review T1):
+ *   1. a server failure (5xx, no response);
+ *   2. an uncaught error or rejection (what the ticket's title names);
+ *   3. a 4xx;
+ *   4. an error the app logged itself (console.error: also framework dev warnings, so last).
+ * Beacons/assets never count, and neither does a request the same endpoint later answered fine.
+ */
 export function pickPrimaryFailure(report: BugReport): PrimaryFailure {
-  const failing = (report.networkErrors || []).find(r => !isNoiseRequest(r.url));
-  if (failing) {
-    let needle = failing.url;
-    try {
-      needle = new URL(failing.url, "http://x.local").pathname;
-    } catch {}
-    return {
-      kind: "network",
-      needle,
-      display: `${failing.method} ${failing.url} → ${failing.status === 0 ? "NETWORK_ERROR" : failing.status}`,
-    };
-  }
-  const err = (report.consoleErrors || [])[0];
-  if (err?.message) {
-    // First 60 chars is enough to identify the error without over-matching.
-    return { kind: "console", needle: clean(err.message).slice(0, 60), display: clean(err.message).slice(0, 120) };
-  }
+  const failures = (report.networkErrors || []).filter(r => !isNoiseRequest(r.url) && !recovered(r, report.networkRequests));
+  const errors = (report.consoleErrors || []).filter(e => e?.message);
+  const uncaughtAt = new Set((report.session?.events || [])
+    .filter(e => e.type === "error" || e.type === "unhandled_rejection").map(e => e.timestamp));
+  const network = (r: NetworkErrorEntry): PrimaryFailure => ({
+    kind: "network",
+    needle: pathOf(r.url),
+    display: `${r.method} ${r.url} → ${r.status === 0 ? "NETWORK_ERROR" : r.status}`,
+  });
+  // First 60 chars is enough to identify the error without over-matching.
+  const fromError = (message: string): PrimaryFailure => ({ kind: "console", needle: clean(message).slice(0, 60), display: clean(message).slice(0, 120) });
+
+  const serverSide = failures.find(r => r.status === 0 || r.status >= 500);
+  if (serverSide) return network(serverSide);
+  const uncaught = errors.find(e => uncaughtAt.has(e.timestamp));
+  if (uncaught) return fromError(uncaught.message);
+  if (failures.length) return network(failures[0]);
+  if (errors.length) return fromError(errors[0].message);
   return { kind: "none", needle: "", display: "" };
 }
 
@@ -340,8 +366,12 @@ function stepLines(step: TestStep): string[] {
       // A token in the path (/reset/<token>) stays out of the spec: wait for the part before it (A-27).
       const path = step.url || "/";
       const safe = redactPathTokens(path);
+      // `*` = any one segment: the route, not the record id (testbed D9).
+      if (safe === path && path.includes("*")) return [`  await page.waitForURL((u) => new RegExp(${q(patternRegexSource(path))}).test(u.pathname));`];
       if (safe === path) return [`  await page.waitForURL((u) => u.pathname === ${q(path)});`];
-      return [`  await page.waitForURL((u) => u.pathname.startsWith(${q(safe.split("[REDACTED]")[0])}));${TOKEN_NOTE}`];
+      const head = safe.split("[REDACTED]")[0];
+      if (head.includes("*")) return [`  await page.waitForURL((u) => new RegExp(${q(prefixRegexSource(head))}).test(u.pathname));${TOKEN_NOTE}`];
+      return [`  await page.waitForURL((u) => u.pathname.startsWith(${q(head)}));${TOKEN_NOTE}`];
     }
     case "assert": {
       if (step.assert?.kind === "url") {
@@ -350,8 +380,11 @@ function stepLines(step: TestStep): string[] {
         const safe = redactPathTokens(path);
         const should = `the page should be ${safe}`;
         const head = `  // Expected behaviour (checked by the tester): ${should}`;
+        if (safe === path && path.includes("*")) return [head, `  await expect.poll(() => new URL(page.url()).pathname, ${q(`Check: ${should}`)}).toMatch(new RegExp(${q(patternRegexSource(path))}));`];
         if (safe === path) return [head, `  await expect.poll(() => new URL(page.url()).pathname, ${q(`Check: ${should}`)}).toBe(${q(path)});`];
-        return [head, `  await expect.poll(() => new URL(page.url()).pathname.startsWith(${q(safe.split("[REDACTED]")[0])}), ${q(`Check: ${should}`)}).toBe(true);${TOKEN_NOTE}`];
+        const before = safe.split("[REDACTED]")[0];
+        if (before.includes("*")) return [head, `  await expect.poll(() => new RegExp(${q(prefixRegexSource(before))}).test(new URL(page.url()).pathname), ${q(`Check: ${should}`)}).toBe(true);${TOKEN_NOTE}`];
+        return [head, `  await expect.poll(() => new URL(page.url()).pathname.startsWith(${q(before)}), ${q(`Check: ${should}`)}).toBe(true);${TOKEN_NOTE}`];
       }
       return checkLines({ element: t, check: step.assert }) || [];
     }

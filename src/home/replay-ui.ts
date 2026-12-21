@@ -20,6 +20,7 @@ import {
 } from "../exporters/ai-prompt";
 import { copyText } from "../agent-handoff";
 import { formatWhen } from "./model";
+import { runErrors, startStateMismatch, startStateText } from "./verify";
 
 declare const chrome: {
   runtime: {
@@ -351,9 +352,15 @@ export async function runsSection(test: SavedTest): Promise<HTMLElement | null> 
         h("dt", { text: "Expected" }), h("dd", { "data-home": "run-expected", text: run.expected || "—" }),
         h("dt", { text: "Got" }), h("dd", { "data-home": "run-actual", text: run.actual || "—" })));
     }
-    const errs = [...(run.consoleErrors || []), ...(run.failedRequests || [])];
+    if (startStateMismatch(test, run)) body.push(h("p", { class: "muted", "data-home": "run-start-state", text: startStateText((run.failedStep ?? 0) + 1) }));
+    // On a pass these are all new (the recorded bug would have failed the run): shown open, never folded away (review T2).
+    const errs = good ? runErrors(run) : [...(run.consoleErrors || []), ...(run.failedRequests || [])];
     if (errs.length) {
-      const d = h("details", { class: "run-errors" }, h("summary", { text: `${errs.length} error${errs.length === 1 ? "" : "s"} during the run` }));
+      const d = h("details", { class: "run-errors", "data-home": good ? "run-new-errors" : "run-errors" },
+        h("summary", { text: good
+          ? `${errs.length} new error${errs.length === 1 ? "" : "s"} during the run: the pass didn't look at ${errs.length === 1 ? "it" : "them"}`
+          : `${errs.length} error${errs.length === 1 ? "" : "s"} during the run` }));
+      if (good) d.setAttribute("open", "");
       const list = h("ul");
       errs.forEach((e) => list.appendChild(h("li", { text: e })));
       d.appendChild(list);

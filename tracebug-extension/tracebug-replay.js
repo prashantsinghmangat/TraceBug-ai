@@ -405,6 +405,32 @@ var TraceBugReplay = (() => {
     return maskPhones(maskCardNumbers(maskEmails(sanitizeText(s))));
   }
 
+  // src/route-pattern.ts
+  function looksLikeIdSegment(segment) {
+    let s = segment || "";
+    try {
+      s = decodeURIComponent(s);
+    } catch (e) {
+    }
+    if (!s || s === "*") return false;
+    if (/^\d+$/.test(s)) return true;
+    if (/^[0-9a-f]{8,}$/i.test(s.replace(/-/g, "")) && /\d/.test(s)) return true;
+    return /^[A-Za-z0-9]+([-_.][A-Za-z0-9]+)*$/.test(s) && /\d{3,}/.test(s);
+  }
+  function routePattern(path) {
+    if (!path || path === "/") return path;
+    return path.split("/").map((seg, i) => i > 0 && looksLikeIdSegment(seg) ? "*" : seg).join("/");
+  }
+  function pathMatches(pattern, path) {
+    if (!pattern || !path) return false;
+    if (pattern === path) return true;
+    if (!pattern.includes("*")) return false;
+    const want = pattern.split("/");
+    const got = path.split("/");
+    if (want.length !== got.length) return false;
+    return want.every((seg, i) => seg === "*" ? got[i] !== "" : seg === got[i]);
+  }
+
   // src/replay/page-fns.ts
   function probe(resolve, loc, structural, at) {
     const el = resolve(loc, document, structural);
@@ -750,11 +776,12 @@ var TraceBugReplay = (() => {
           const t0 = now();
           let path = "";
           const next = test.steps[i + 1];
-          const onTo = next && next.kind === "wait_url" ? next.url : null;
+          const onTo = next && next.kind === "wait_url" && next.url ? routePattern(next.url) : null;
+          const want = routePattern(step.url || "/");
           while (now() - t0 < stepTimeout) {
             stopCheck();
             path = await evaluate("location.pathname");
-            if (path === step.url || seenPaths.includes(step.url) || onTo && path === onTo) {
+            if (pathMatches(want, path) || seenPaths.some((p) => pathMatches(want, p)) || onTo && pathMatches(onTo, path)) {
               seenPaths = path ? [path] : [];
               return;
             }
@@ -827,7 +854,7 @@ var TraceBugReplay = (() => {
             while (now() - t0 < checkTimeout) {
               stopCheck();
               path = await evaluate("location.pathname");
-              if (path === expected) return;
+              if (pathMatches(expected, path)) return;
               await sleep(200);
             }
             throw new StepFailure("The page isn't at the expected address.", `page is ${expected}`, path || "unknown");

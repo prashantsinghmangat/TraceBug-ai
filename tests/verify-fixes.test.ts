@@ -5,6 +5,7 @@ import { describe, it, expect } from "vitest";
 import {
   testsForTickets, testOutcome, ticketOutcome, isLinkedTo, hasChecks,
   OUTCOME_ORDER, OUTCOME_TEXT, type VerifyOutcome,
+  runErrors, startStateMismatch, startStateText,
 } from "../src/home/verify";
 import type { SavedTest, TestStep } from "../src/test-steps";
 
@@ -113,5 +114,52 @@ describe("wording", () => {
     for (const [o, text] of Object.entries(OUTCOME_TEXT) as [VerifyOutcome, string][]) {
       expect(/\bverified\b/i.test(text) && !/isn't verified/i.test(text)).toBe(o === "verified");
     }
+  });
+});
+
+// Fix-receipt review T2 + testbed D15 (2026-12-20): a pass never hides new errors, and a
+// run that couldn't find an action's element (with nothing else wrong) says nothing about the fix.
+describe("runErrors", () => {
+  it("lists console errors and failed requests, without beacons and assets", () => {
+    const errs = runErrors({
+      consoleErrors: ["TypeError: y"],
+      failedRequests: ["GET https://app.test/favicon.ico → 404", "POST https://app.test/api/orders → 500"],
+    });
+    expect(errs).toEqual(["TypeError: y", "POST https://app.test/api/orders → 500"]);
+    expect(runErrors(null)).toEqual([]);
+    expect(runErrors({})).toEqual([]);
+  });
+});
+
+describe("startStateMismatch", () => {
+  const type: TestStep = { kind: "type", label: 'Type in "Coupon"', value: "SAVE10" } as TestStep;
+  const t = test("s", { steps: [click, type, check] });
+
+  it("an action's element missing, nothing else wrong: couldn't run, not still failing", () => {
+    const run = { result: "failed" as const, failedStep: 1, actual: "not found", consoleErrors: [], failedRequests: [] };
+    expect(startStateMismatch(t, run)).toBe(true);
+    expect(testOutcome(t, run)).toBe("couldnt_run");
+    expect(startStateText(2)).toMatch(/^Step 2's element wasn't on the page/);
+  });
+
+  it("stays still failing when the page also threw or a request failed", () => {
+    const run = { result: "failed" as const, failedStep: 1, actual: "not found", consoleErrors: ["TypeError: boom"] };
+    expect(startStateMismatch(t, run)).toBe(false);
+    expect(testOutcome(t, run)).toBe("still_failing");
+    const net = { result: "failed" as const, failedStep: 1, actual: "not found", failedRequests: ["GET https://app.test/api/cart → 500"] };
+    expect(testOutcome(t, net)).toBe("still_failing");
+  });
+
+  it("a failed check, a missed page, or the recorded bug coming back is still failing", () => {
+    expect(testOutcome(t, { result: "failed", failedStep: 2, actual: "not found" })).toBe("still_failing");
+    const wait = test("w", { steps: [click, { kind: "wait_url", label: "Wait for /done", url: "/done" } as TestStep] });
+    expect(testOutcome(wait, { result: "failed", failedStep: 1, actual: "/cart" })).toBe("still_failing");
+    expect(testOutcome(t, { result: "failed", actual: "TypeError: x" })).toBe("still_failing");
+    expect(testOutcome(t, { result: "failed", failedStep: 1, actual: "hidden" })).toBe("still_failing");
+  });
+
+  it("never touches a pass", () => {
+    expect(startStateMismatch(t, { result: "passed" })).toBe(false);
+    expect(testOutcome(test("v", { steps: [click, check], failure }), { result: "passed", consoleErrors: ["new"] })).toBe("verified");
   });
 });
