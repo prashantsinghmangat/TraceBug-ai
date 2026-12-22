@@ -2,7 +2,7 @@
 
 All notable changes to TraceBug are documented here.
 
-## [2.1.0] - 2026-12-18
+## [2.1.0] - 2026-12-22
 
 **Check your coding agent's fixes in one go.** Verify fixes replays every saved test linked to the tickets your agent fixed and tells you which are really fixed; saving a bug as a test now suggests what to check. No permission changes.
 
