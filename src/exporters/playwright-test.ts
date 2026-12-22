@@ -8,9 +8,10 @@
 // Deterministic, no AI. Locator preference mirrors Playwright's own advice:
 // data-testid → id → aria-label → role+name → captured CSS selector → text.
 
-import { BugReport, TraceBugEvent, NetworkErrorEntry } from "../types";
+import { BugReport, TraceBugEvent } from "../types";
+import { pathOf, rankFailure } from "../primary-failure";
 import type { SavedTest, TestStep } from "../test-steps";
-import { isNoiseRequest, redactPathTokens, redactUrl } from "../url-hygiene";
+import { redactPathTokens, redactUrl } from "../url-hygiene";
 import { patternRegexSource } from "../route-pattern";
 import { collapseTyping } from "../repro-generator";
 
@@ -117,46 +118,20 @@ export interface PrimaryFailure {
   display: string;
 }
 
-function pathOf(url: string): string {
-  try { return new URL(url, "http://x.local").pathname; } catch { return url; }
-}
-
-/** A failed request the same endpoint later answered fine: a wrong password before the
- *  right one, a retry that worked. The app handled it; it isn't the bug (testbed D1). */
-function recovered(r: { method: string; url: string; timestamp: number }, all: BugReport["networkRequests"]): boolean {
-  const path = pathOf(r.url);
-  return (all || []).some((x) => x.timestamp > r.timestamp && x.method === r.method && x.status >= 200 && x.status < 400 && pathOf(x.url) === path);
-}
-
 /**
  * Pick the failure the test should assert on: Replay and the spec fail while it happens again, and
  * Verify calls a fix "Verified" only when it is gone, so the wrong pick makes a wrong verdict.
- * Order (testbed D1, fix-receipt review T1):
- *   1. a server failure (5xx, no response);
- *   2. an uncaught error or rejection (what the ticket's title names);
- *   3. a 4xx;
- *   4. an error the app logged itself (console.error: also framework dev warnings, so last).
- * Beacons/assets never count, and neither does a request the same endpoint later answered fine.
+ * The ranking is `rankFailure` (src/primary-failure.ts), the same one the report's Summary and
+ * root-cause hint use (testbed D1, fix-receipt review T1).
  */
 export function pickPrimaryFailure(report: BugReport): PrimaryFailure {
-  const failures = (report.networkErrors || []).filter(r => !isNoiseRequest(r.url) && !recovered(r, report.networkRequests));
-  const errors = (report.consoleErrors || []).filter(e => e?.message);
-  const uncaughtAt = new Set((report.session?.events || [])
-    .filter(e => e.type === "error" || e.type === "unhandled_rejection").map(e => e.timestamp));
-  const network = (r: NetworkErrorEntry): PrimaryFailure => ({
-    kind: "network",
-    needle: pathOf(r.url),
-    display: `${r.method} ${r.url} → ${r.status === 0 ? "NETWORK_ERROR" : r.status}`,
-  });
+  const pick = rankFailure(report);
+  if (pick.kind === "network") {
+    const r = pick.request;
+    return { kind: "network", needle: pathOf(r.url), display: `${r.method} ${r.url} → ${r.status === 0 ? "NETWORK_ERROR" : r.status}` };
+  }
   // First 60 chars is enough to identify the error without over-matching.
-  const fromError = (message: string): PrimaryFailure => ({ kind: "console", needle: clean(message).slice(0, 60), display: clean(message).slice(0, 120) });
-
-  const serverSide = failures.find(r => r.status === 0 || r.status >= 500);
-  if (serverSide) return network(serverSide);
-  const uncaught = errors.find(e => uncaughtAt.has(e.timestamp));
-  if (uncaught) return fromError(uncaught.message);
-  if (failures.length) return network(failures[0]);
-  if (errors.length) return fromError(errors[0].message);
+  if (pick.kind === "console") return { kind: "console", needle: clean(pick.error.message).slice(0, 60), display: clean(pick.error.message).slice(0, 120) };
   return { kind: "none", needle: "", display: "" };
 }
 
@@ -192,10 +167,12 @@ export function generatePlaywrightTest(report: BugReport): string | null {
         // before the capture started) — fill them first, or the replay clicks
         // with an empty field and never reproduces the bug.
         for (const f of (ev.data?.fields || []) as Array<{ name: string; value: string; selector?: string }>) {
-          if (filled.get(f.name) === f.value) continue;
+          // Same field already filled: by name, or by selector (a field with no name attribute is named by its label).
+          if (filled.get(f.name) === f.value || (f.selector && filled.get("sel:" + f.selector) === f.value)) continue;
           const fl = fieldLocatorFor({ name: f.name, selector: f.selector });
           if (fl) push(`  await ${fl}.fill(${q(f.value)});`);
           filled.set(f.name, f.value);
+          if (f.selector) filled.set("sel:" + f.selector, f.value);
         }
         push(`  await ${loc}.click();`);
         const clicked = clean(el.text || el.ariaLabel).slice(0, 40);
@@ -212,6 +189,7 @@ export function generatePlaywrightTest(report: BugReport): string | null {
         } else if (el.value) {
           push(`  await ${loc}.fill(${q(el.value)});`);
           if (el.name) filled.set(el.name, el.value);
+          if (el.selector) filled.set("sel:" + el.selector, el.value);
         }
         break;
       }

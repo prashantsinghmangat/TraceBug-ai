@@ -15,6 +15,9 @@ All notable changes to TraceBug are documented here.
 ### Fixed
 
 - A test now looks for the right recorded error. Failed requests that the same address later answered fine (wrong passwords before the right one) no longer count, and an uncaught error outranks a 4xx the app handled. Before, a test could look for the failed logins and call the real crash fixed.
+- The report's Summary and "Possible cause" pick the same failure, so they name the crash instead of the failed logins before it. When the only failed requests later succeeded, the hint says so with low confidence.
+- Steps name a field by its label ("Work email", "Coupon code"). Before, a field with no `name` or `id` was called "field", and a placeholder such as "e.g. SAVE10" was read as its name. A field labelled Password is masked even when it isn't a password input.
+- Saving a test no longer types a field twice when the click after it also carried its value.
 - A passing run lists any new errors or failed requests it saw, in Verify fixes and in the test's runs, instead of hiding them.
 - A step whose element isn't on the page, with nothing else wrong, says the page probably didn't start as recorded, and Verify calls it **Couldn't run** instead of **Still failing**.
 - A click that opens a record (`/orders/LS-24556`) waits for the route (`/orders/*`), so the test passes when the next run opens a different record. Tests saved earlier are matched the same way.

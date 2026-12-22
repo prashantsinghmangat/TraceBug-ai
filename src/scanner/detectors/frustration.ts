@@ -11,6 +11,7 @@
 
 import { Issue, StoredSession, TraceBugEvent } from "../../types";
 import { makeIssueId } from "../helpers";
+import { fieldName } from "../../field-name";
 
 const RAGE_WINDOW_MS = 1500;
 const RAGE_MIN_CLICKS = 3;
@@ -142,7 +143,7 @@ function detectFormAbandonment(events: TraceBugEvent[], _page: string): Issue[] 
       if (!formActivity[formId]) {
         formActivity[formId] = { firstInputAt: e.timestamp, fieldsSeen: new Set(), lastInputAt: e.timestamp, page: e.page };
       }
-      const name = e.data?.element?.name || e.data?.element?.id || "field";
+      const name = fieldName(e.data?.element);
       formActivity[formId].fieldsSeen.add(name);
       formActivity[formId].lastInputAt = e.timestamp;
     } else if (e.type === "form_submit") {

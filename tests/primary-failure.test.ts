@@ -3,6 +3,7 @@
 // handled, must not outrank the crash the ticket is about.
 import { describe, it, expect } from "vitest";
 import { pickPrimaryFailure } from "../src/exporters/playwright-test";
+import { generateRootCauseHint, generateSmartSummary } from "../src/report-builder";
 import type { BugReport } from "../src/types";
 
 const ORIGIN = "https://shop.test";
@@ -67,3 +68,38 @@ describe("pickPrimaryFailure", () => {
   });
 });
 
+
+// Testbed D1 (2026-12-20): the report's Summary and root-cause hint use the same pick.
+
+describe("report Summary and root-cause hint (D1)", () => {
+  const withClick = (r: BugReport) => ({ ...r, environment: { url: `${ORIGIN}/cart` }, clickedElement: { tag: "button", text: "Apply" } } as unknown as BugReport);
+
+  it("B1 run 1: name the crash, not the failed logins before it", () => {
+    const r = withClick(report({ failed: [login401(1000), login401(2000)], ok: [login200], errors: [typeError], uncaught: [9000] }));
+    const hint = generateRootCauseHint(r);
+    expect(hint.hint).toMatch(/^TypeError/);
+    expect(hint.hint).not.toContain("/api/auth/login");
+    expect(generateSmartSummary(r)).toMatch(/^TypeError thrown when clicking 'Apply' button on \/cart/);
+  });
+
+  it("only requests that later succeeded: low confidence, says they recovered", () => {
+    const r = withClick(report({ failed: [login401(1000)], ok: [login200] }));
+    const hint = generateRootCauseHint(r);
+    expect(hint.confidence).toBe("low");
+    expect(hint.hint).toContain("then succeeded on a later try");
+    expect(generateSmartSummary(r)).toContain("failed requests later succeeded");
+  });
+
+  it("a server failure is still the high-confidence cause", () => {
+    const patch500: Req = { method: "PATCH", url: `${ORIGIN}/api/profile`, status: 500, timestamp: 8000 };
+    const r = withClick(report({ failed: [patch500], errors: [typeError], uncaught: [9000] }));
+    expect(generateRootCauseHint(r)).toMatchObject({ confidence: "high" });
+    expect(generateRootCauseHint(r).hint).toContain("/api/profile");
+    expect(generateSmartSummary(r)).toMatch(/^API PATCH \/api\/profile failed with 500/);
+  });
+
+  it("a 4xx with no crash is still named (B5)", () => {
+    const addr422: Req = { method: "POST", url: `${ORIGIN}/api/addresses`, status: 422, timestamp: 3000 };
+    expect(generateRootCauseHint(withClick(report({ failed: [addr422] }))).hint).toContain("/api/addresses failed with 422");
+  });
+});

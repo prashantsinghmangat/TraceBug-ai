@@ -625,6 +625,11 @@ var TraceBugHome = (() => {
     ].join(", ") + " { visibility: hidden !important; }"
   ].join("\n");
 
+  // src/field-name.ts
+  function fieldName(el, fallback = "field") {
+    return (el == null ? void 0 : el.label) || (el == null ? void 0 : el.name) || (el == null ? void 0 : el.id) || fallback;
+  }
+
   // src/screenshot.ts
   var screenshots = [];
   function getScreenshots() {
@@ -1234,7 +1239,7 @@ var TraceBugHome = (() => {
         case "click": {
           const el = event.data.element;
           const label = describeElement(el);
-          const context = (event.data.fields || []).filter((f) => typed.get(f.name) !== f.value).slice(0, 3).map((f) => `${f.name} = "${f.value.length > 40 ? f.value.slice(0, 40) + "\u2026" : f.value}"`);
+          const context = (event.data.fields || []).filter((f) => typed.get(fieldName(f)) !== f.value).slice(0, 3).map((f) => `${fieldName(f)} = "${f.value.length > 40 ? f.value.slice(0, 40) + "\u2026" : f.value}"`);
           const stepText = `Click ${label}${context.length ? ` (${context.join(", ")})` : ""}`;
           if (stepText !== lastStepText) {
             steps.push(`${stepNum++}. ${stepText}`);
@@ -1244,18 +1249,18 @@ var TraceBugHome = (() => {
         }
         case "input": {
           const inp = event.data.element;
-          const fieldName = (inp == null ? void 0 : inp.name) || (inp == null ? void 0 : inp.id) || "field";
+          const fieldName2 = fieldName(inp);
           const inputType = (inp == null ? void 0 : inp.type) || "text";
           if (inputType === "checkbox" || inputType === "radio") {
-            steps.push(`${stepNum++}. ${(inp == null ? void 0 : inp.checked) ? "Check" : "Uncheck"} "${fieldName}"`);
+            steps.push(`${stepNum++}. ${(inp == null ? void 0 : inp.checked) ? "Check" : "Uncheck"} "${fieldName2}"`);
           } else {
             const val = inp == null ? void 0 : inp.value;
-            if (val) typed.set(fieldName, val);
+            if (val) typed.set(fieldName2, val);
             if (val && val !== "[REDACTED]" && val.length <= 60) {
-              steps.push(`${stepNum++}. Type "${val}" in "${fieldName}" field`);
+              steps.push(`${stepNum++}. Type "${val}" in "${fieldName2}" field`);
             } else {
               steps.push(
-                `${stepNum++}. Type in "${fieldName}" field (${(inp == null ? void 0 : inp.valueLength) || 0} characters)`
+                `${stepNum++}. Type in "${fieldName2}" field (${(inp == null ? void 0 : inp.valueLength) || 0} characters)`
               );
             }
           }
@@ -1263,9 +1268,9 @@ var TraceBugHome = (() => {
         }
         case "select_change": {
           const sel = event.data.element;
-          const fieldName = (sel == null ? void 0 : sel.name) || (sel == null ? void 0 : sel.id) || "dropdown";
+          const fieldName2 = fieldName(sel, "dropdown");
           const selectedText = (sel == null ? void 0 : sel.selectedText) || (sel == null ? void 0 : sel.value) || "unknown";
-          steps.push(`${stepNum++}. Select "${selectedText}" from "${fieldName}" dropdown`);
+          steps.push(`${stepNum++}. Select "${selectedText}" from "${fieldName2}" dropdown`);
           break;
         }
         case "form_submit": {
@@ -1374,7 +1379,7 @@ var TraceBugHome = (() => {
     }
   }
   function buildErrorSummary(errorMessage, errorStack, events) {
-    var _a, _b, _c, _d, _e, _f, _g, _h;
+    var _a, _b, _c, _d, _e;
     const parts = [];
     parts.push(`Error: ${sanitizeLogText(errorMessage || "")}`);
     if (errorStack) {
@@ -1401,14 +1406,14 @@ var TraceBugHome = (() => {
       } else if (last.type === "input") {
         const val = (_c = last.data.element) == null ? void 0 : _c.value;
         if (val && val !== "[REDACTED]") {
-          parts.push(`Last action: typed "${val}" in "${((_d = last.data.element) == null ? void 0 : _d.name) || "field"}"`);
+          parts.push(`Last action: typed "${val}" in "${fieldName(last.data.element)}"`);
         } else {
-          parts.push(`Last action: typed in "${((_e = last.data.element) == null ? void 0 : _e.name) || "field"}"`);
+          parts.push(`Last action: typed in "${fieldName(last.data.element)}"`);
         }
       } else if (last.type === "select_change") {
-        parts.push(`Last action: selected "${(_f = last.data.element) == null ? void 0 : _f.selectedText}" from "${((_g = last.data.element) == null ? void 0 : _g.name) || "dropdown"}"`);
+        parts.push(`Last action: selected "${(_d = last.data.element) == null ? void 0 : _d.selectedText}" from "${fieldName(last.data.element, "dropdown")}"`);
       } else if (last.type === "form_submit") {
-        parts.push(`Last action: submitted form "${((_h = last.data.form) == null ? void 0 : _h.id) || ""}"`);
+        parts.push(`Last action: submitted form "${((_e = last.data.form) == null ? void 0 : _e.id) || ""}"`);
       }
     }
     return parts.join("\n");
@@ -1518,7 +1523,7 @@ var TraceBugHome = (() => {
     }
   }
   function describeAction(ev) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e;
     switch (ev.type) {
       case "click": {
         const rawText = ((_b = (_a = ev.data.element) == null ? void 0 : _a.text) == null ? void 0 : _b.trim()) || ((_c = ev.data.element) == null ? void 0 : _c.ariaLabel) || ((_d = ev.data.element) == null ? void 0 : _d.id) || "element";
@@ -1526,9 +1531,9 @@ var TraceBugHome = (() => {
         return `Click "${truncate(text, 40)}"`;
       }
       case "input":
-        return `Type in "${((_e = ev.data.element) == null ? void 0 : _e.name) || "field"}"`;
+        return `Type in "${fieldName(ev.data.element)}"`;
       case "select_change":
-        return `Select "${((_f = ev.data.element) == null ? void 0 : _f.selectedText) || "option"}"`;
+        return `Select "${((_e = ev.data.element) == null ? void 0 : _e.selectedText) || "option"}"`;
       case "form_submit":
         return "Submit Form";
       case "route_change":
@@ -1707,7 +1712,7 @@ var TraceBugHome = (() => {
     return lines.join("\n");
   }
   function describeTimelineEvent(ev) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+    var _a, _b, _c, _d, _e, _f, _g;
     switch (ev.type) {
       case "click": {
         const el = ev.data.element;
@@ -1717,18 +1722,18 @@ var TraceBugHome = (() => {
         return `click "${trimmed}"`;
       }
       case "input": {
-        const name = ((_b = ev.data.element) == null ? void 0 : _b.name) || ((_c = ev.data.element) == null ? void 0 : _c.id) || "field";
-        const val = (_d = ev.data.element) == null ? void 0 : _d.value;
+        const name = fieldName(ev.data.element);
+        const val = (_b = ev.data.element) == null ? void 0 : _b.value;
         if (val && val !== "[REDACTED]") return `input "${name}" = "${val.slice(0, 30)}"`;
         return `input "${name}"`;
       }
       case "select_change": {
-        const name = ((_e = ev.data.element) == null ? void 0 : _e.name) || "dropdown";
-        return `select "${name}" \u2192 "${((_f = ev.data.element) == null ? void 0 : _f.selectedText) || ""}"`;
+        const name = fieldName(ev.data.element, "dropdown");
+        return `select "${name}" \u2192 "${((_c = ev.data.element) == null ? void 0 : _c.selectedText) || ""}"`;
       }
       case "form_submit": {
-        const id = ((_g = ev.data.form) == null ? void 0 : _g.id) || "form";
-        return `submit ${id} (${((_h = ev.data.form) == null ? void 0 : _h.fieldCount) || 0} fields)`;
+        const id = ((_d = ev.data.form) == null ? void 0 : _d.id) || "form";
+        return `submit ${id} (${((_e = ev.data.form) == null ? void 0 : _e.fieldCount) || 0} fields)`;
       }
       case "route_change":
         return `${ev.data.from || "/"} \u2192 ${ev.data.to || "/"}`;
@@ -1753,8 +1758,8 @@ var TraceBugHome = (() => {
       case "assertion":
         return `\u2713 Check: ${describeCheck(ev.data)}`;
       case "mark": {
-        const label = ((_i = ev.data) == null ? void 0 : _i.label) || "mark";
-        const payload = (_j = ev.data) == null ? void 0 : _j.payload;
+        const label = ((_f = ev.data) == null ? void 0 : _f.label) || "mark";
+        const payload = (_g = ev.data) == null ? void 0 : _g.payload;
         if (payload && Object.keys(payload).length > 0) {
           try {
             return `\u{1F4CC} ${label} ${JSON.stringify(payload).slice(0, 60)}`;
@@ -2134,13 +2139,13 @@ var TraceBugHome = (() => {
         case "input": {
           const el = ((_b = e.data) == null ? void 0 : _b.element) || {};
           const inputType = String(el.type || "text");
-          const fieldName = extractFieldTarget(el);
+          const fieldName2 = extractFieldTarget(el);
           const picked = pickAttrs(el);
           if (inputType === "checkbox" || inputType === "radio") {
             chips.push({
               verb: el.checked ? "Checked" : "Unchecked",
               kind: "input",
-              target: fieldName || void 0,
+              target: fieldName2 || void 0,
               element: { tag: "input", attrs: picked.attrs, moreCount: picked.moreCount },
               frustration: frust,
               timestamp: e.timestamp
@@ -2153,7 +2158,7 @@ var TraceBugHome = (() => {
           chips.push({
             verb: invalid ? "Typed (invalid)" : "Typed",
             kind: "input",
-            target: fieldName || void 0,
+            target: fieldName2 || void 0,
             element: { tag: "input", attrs: picked.attrs, moreCount: picked.moreCount },
             detail: detail2,
             frustration: frust,
@@ -2282,6 +2287,38 @@ var TraceBugHome = (() => {
       }
     }
     return result;
+  }
+
+  // src/primary-failure.ts
+  function pathOf(url) {
+    try {
+      return new URL(url, "http://x.local").pathname;
+    } catch (e) {
+      return url;
+    }
+  }
+  function isRecovered(r, all) {
+    const path = pathOf(r.url);
+    return (all || []).some((x) => x.timestamp > r.timestamp && x.method === r.method && x.status >= 200 && x.status < 400 && pathOf(x.url) === path);
+  }
+  function relevantFailures(report) {
+    return (report.networkErrors || []).filter((r) => !isNoiseRequest(r.url) && !isRecovered(r, report.networkRequests));
+  }
+  function recoveredFailures(report) {
+    return (report.networkErrors || []).filter((r) => !isNoiseRequest(r.url) && isRecovered(r, report.networkRequests));
+  }
+  function rankFailure(report) {
+    var _a;
+    const failures = relevantFailures(report);
+    const errors = (report.consoleErrors || []).filter((e) => e == null ? void 0 : e.message);
+    const uncaughtAt = new Set((((_a = report.session) == null ? void 0 : _a.events) || []).filter((e) => e.type === "error" || e.type === "unhandled_rejection").map((e) => e.timestamp));
+    const serverSide = failures.find((r) => r.status === 0 || r.status >= 500);
+    if (serverSide) return { kind: "network", request: serverSide };
+    const uncaught = errors.find((e) => uncaughtAt.has(e.timestamp));
+    if (uncaught) return { kind: "console", error: uncaught, uncaught: true };
+    if (failures.length) return { kind: "network", request: failures[0] };
+    if (errors.length) return { kind: "console", error: errors[0], uncaught: false };
+    return { kind: "none" };
   }
 
   // src/report-builder.ts
@@ -2552,8 +2589,9 @@ var TraceBugHome = (() => {
     var _a, _b, _c, _d;
     const page = ((_a = report.environment) == null ? void 0 : _a.url) ? safePath(report.environment.url) : ((_d = (_c = (_b = report.session) == null ? void 0 : _b.events) == null ? void 0 : _c[0]) == null ? void 0 : _d.page) || "/";
     const click = report.clickedElement;
-    const firstNet = report.networkErrors.find((n) => !isNoiseRequest(n.url));
-    const firstErr = report.consoleErrors[0];
+    const pick = rankFailure(report);
+    const firstNet = pick.kind === "network" ? pick.request : null;
+    const firstErr = pick.kind === "console" ? pick.error : null;
     const clickPhrase = click ? describeClickPhrase(click) : "";
     const pagePhrase = ` on ${page}`;
     if (firstNet && clickPhrase) {
@@ -2571,7 +2609,8 @@ var TraceBugHome = (() => {
       return `${errType}${pagePhrase}: ${truncateMsg(firstErr.message, 100)}`;
     }
     if (clickPhrase) {
-      return `User action \u2014 ${clickPhrase}${pagePhrase} (no errors captured)`;
+      const healed = recoveredFailures(report).length;
+      return `User action \u2014 ${clickPhrase}${pagePhrase} (${healed ? "no errors; failed requests later succeeded" : "no errors captured"})`;
     }
     return `Bug report captured${pagePhrase}`;
   }
@@ -2670,9 +2709,11 @@ var TraceBugHome = (() => {
   var NO_FAILURE_HINT = "No errors or failed requests were captured";
   function generateRootCauseHint(report) {
     const netErrors = report.networkErrors || [];
-    const firstNet = netErrors.find((n) => !isNoiseRequest(n.url));
-    const firstNoise = firstNet ? null : netErrors[0];
-    const firstErr = report.consoleErrors && report.consoleErrors[0];
+    const pick = rankFailure(report);
+    const firstNet = pick.kind === "network" ? pick.request : null;
+    const firstErr = pick.kind === "console" ? pick.error : null;
+    const healed = pick.kind === "none" ? recoveredFailures(report)[0] : void 0;
+    const firstNoise = pick.kind === "none" ? netErrors.find((n) => isNoiseRequest(n.url)) : void 0;
     const click = report.clickedElement;
     if (firstNet) {
       const endpoint = shortPath(firstNet.url);
@@ -2696,6 +2737,14 @@ var TraceBugHome = (() => {
       return {
         hint: `${errType} ${suggestion}`,
         confidence: "medium"
+      };
+    }
+    if (healed) {
+      const method = healed.method ? healed.method + " " : "";
+      const status = healed.status === 0 ? "Network Error" : String(healed.status);
+      return {
+        hint: `API ${method}${shortPath(healed.url)} failed with ${status}, then succeeded on a later try (a retry or a corrected entry, such as a wrong password) \u2014 likely not the bug's cause. If something looked wrong, the reporter's description says what was expected.`,
+        confidence: "low"
       };
     }
     if (firstNoise) {
@@ -5370,34 +5419,13 @@ ${(req.response || "").replace(/```/g, "` ` `")}
     if (el.name) return `page.locator(${q(`[name="${el.name}"], #${el.name}`)}).first()`;
     return null;
   }
-  function pathOf(url) {
-    try {
-      return new URL(url, "http://x.local").pathname;
-    } catch (e) {
-      return url;
-    }
-  }
-  function recovered(r, all) {
-    const path = pathOf(r.url);
-    return (all || []).some((x) => x.timestamp > r.timestamp && x.method === r.method && x.status >= 200 && x.status < 400 && pathOf(x.url) === path);
-  }
   function pickPrimaryFailure(report) {
-    var _a;
-    const failures = (report.networkErrors || []).filter((r) => !isNoiseRequest(r.url) && !recovered(r, report.networkRequests));
-    const errors = (report.consoleErrors || []).filter((e) => e == null ? void 0 : e.message);
-    const uncaughtAt = new Set((((_a = report.session) == null ? void 0 : _a.events) || []).filter((e) => e.type === "error" || e.type === "unhandled_rejection").map((e) => e.timestamp));
-    const network = (r) => ({
-      kind: "network",
-      needle: pathOf(r.url),
-      display: `${r.method} ${r.url} \u2192 ${r.status === 0 ? "NETWORK_ERROR" : r.status}`
-    });
-    const fromError = (message) => ({ kind: "console", needle: clean(message).slice(0, 60), display: clean(message).slice(0, 120) });
-    const serverSide = failures.find((r) => r.status === 0 || r.status >= 500);
-    if (serverSide) return network(serverSide);
-    const uncaught = errors.find((e) => uncaughtAt.has(e.timestamp));
-    if (uncaught) return fromError(uncaught.message);
-    if (failures.length) return network(failures[0]);
-    if (errors.length) return fromError(errors[0].message);
+    const pick = rankFailure(report);
+    if (pick.kind === "network") {
+      const r = pick.request;
+      return { kind: "network", needle: pathOf(r.url), display: `${r.method} ${r.url} \u2192 ${r.status === 0 ? "NETWORK_ERROR" : r.status}` };
+    }
+    if (pick.kind === "console") return { kind: "console", needle: clean(pick.error.message).slice(0, 60), display: clean(pick.error.message).slice(0, 120) };
     return { kind: "none", needle: "", display: "" };
   }
   function generatePlaywrightTest(report) {
@@ -5422,10 +5450,11 @@ ${(req.response || "").replace(/```/g, "` ` `")}
           const loc = locatorFor(el);
           if (!loc) break;
           for (const f of ((_c = ev.data) == null ? void 0 : _c.fields) || []) {
-            if (filled.get(f.name) === f.value) continue;
+            if (filled.get(f.name) === f.value || f.selector && filled.get("sel:" + f.selector) === f.value) continue;
             const fl = fieldLocatorFor({ name: f.name, selector: f.selector });
             if (fl) push(`  await ${fl}.fill(${q(f.value)});`);
             filled.set(f.name, f.value);
+            if (f.selector) filled.set("sel:" + f.selector, f.value);
           }
           push(`  await ${loc}.click();`);
           const clicked = clean(el.text || el.ariaLabel).slice(0, 40);
@@ -5442,6 +5471,7 @@ ${(req.response || "").replace(/```/g, "` ` `")}
           } else if (el.value) {
             push(`  await ${loc}.fill(${q(el.value)});`);
             if (el.name) filled.set(el.name, el.value);
+            if (el.selector) filled.set("sel:" + el.selector, el.value);
           }
           break;
         }
@@ -6979,8 +7009,8 @@ ${entry.summary}${files}`;
           }
           if (togglesBox(idx)) break;
           for (const f of ((_e = ev.data) == null ? void 0 : _e.fields) || []) {
-            if (!(f == null ? void 0 : f.name) || typed.get(f.name) === f.value) continue;
-            const fieldTarget = { name: f.name, ...f.selector ? { selector: f.selector } : {} };
+            if (!(f == null ? void 0 : f.name) || [f.name, f.selector && "sel:" + f.selector, f.label && "label:" + f.label].some((k) => k && typed.get(k) === f.value)) continue;
+            const fieldTarget = { name: f.name, ...f.selector ? { selector: f.selector } : {}, ...f.label ? { label: f.label.slice(0, 60) } : {} };
             steps.push(f.value === REDACTED5 ? step({ kind: "type", target: fieldTarget, askAtRun: true }) : step({ kind: "type", target: fieldTarget, value: f.value }));
             typed.set(f.name, f.value);
           }
@@ -7001,6 +7031,8 @@ ${entry.summary}${files}`;
           } else if (value) {
             steps.push(step({ kind: "type", target, value }));
             if (target.name) typed.set(target.name, value);
+            if (target.selector) typed.set("sel:" + target.selector, value);
+            if (target.label) typed.set("label:" + target.label, value);
           }
           lastActionAt = ev.timestamp;
           break;

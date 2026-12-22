@@ -10,6 +10,7 @@ import { isFailedRequest, requestStatusLabel } from "./request-status";
 // Page-logged text is scrubbed at capture; this second pass covers sessions
 // stored before that (audit PRIV-4). The timeline ships in every export.
 import { sanitizeLogText } from "./sanitize/cloud-upload";
+import { fieldName } from "./field-name";
 
 const logged = (ev: TraceBugEvent, max?: number): string => {
   const s = sanitizeLogText(ev.data.error?.message || "");
@@ -107,13 +108,13 @@ function describeTimelineEvent(ev: TraceBugEvent): string {
       return `click "${trimmed}"`;
     }
     case "input": {
-      const name = ev.data.element?.name || ev.data.element?.id || "field";
+      const name = fieldName(ev.data.element);
       const val = ev.data.element?.value;
       if (val && val !== "[REDACTED]") return `input "${name}" = "${val.slice(0, 30)}"`;
       return `input "${name}"`;
     }
     case "select_change": {
-      const name = ev.data.element?.name || "dropdown";
+      const name = fieldName(ev.data.element, "dropdown");
       return `select "${name}" → "${ev.data.element?.selectedText || ""}"`;
     }
     case "form_submit": {

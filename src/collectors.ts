@@ -438,7 +438,7 @@ export function clickContextFields(target: HTMLElement): Array<{ name: string; v
   }
   if (!scope) return [];
 
-  const out: Array<{ name: string; value: string; selector?: string }> = [];
+  const out: Array<{ name: string; value: string; selector?: string; label?: string }> = [];
   for (const f of Array.from(scope.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea"))) {
     if (out.length >= CLICK_CONTEXT_MAX_FIELDS) break;
     if (isTraceBugElement(f)) continue;
@@ -449,10 +449,13 @@ export function clickContextFields(target: HTMLElement): Array<{ name: string; v
     if (!name || isSensitiveField(name, type) || isSensitiveElement(f, type)) continue;
     const value = (f.value || "").trim();
     if (!value) continue;
-    const field: { name: string; value: string; selector?: string } = {
+    const label = fieldLabelText(f);
+    if (label && isSensitiveField(label)) continue;
+    const field: { name: string; value: string; selector?: string; label?: string } = {
       name,
       value: sanitizeTokenShapes(value.slice(0, INPUT_VALUE_MAX)),
     };
+    if (label && label !== name) field.label = label;
     try { field.selector = buildSelector(f); } catch {}
     out.push(field);
   }
@@ -503,12 +506,48 @@ function editableText(el: HTMLElement): string {
   return el.textContent || "";
 }
 
+const FIELD_LABEL_TEXT_MAX = 60;
+
+/** The words a person sees as a field's name: `aria-labelledby`, its `<label>` (wrapping or `for=`),
+ *  or `aria-label`. Never its value or placeholder, and not the text of controls inside the label
+ *  (an "Apply" button, the field itself). Empty in a masked region. Testbed D2 (2026-12-20): forms
+ *  whose inputs have no name or id were all reported as "field". */
+export function fieldLabelText(el: HTMLElement): string {
+  try {
+    if (isInMaskedRegion(el)) return "";
+    const tidy = (s: string | null | undefined) => sanitizeTokenShapes((s || "").replace(/\s+/g, " ").trim()).slice(0, FIELD_LABEL_TEXT_MAX);
+    const ids = (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean);
+    if (ids.length) {
+      const t = tidy(ids.map((id) => el.ownerDocument.getElementById(id)?.textContent || "").join(" "));
+      if (t) return t;
+    }
+    const labels = (el as HTMLInputElement).labels;
+    if (labels) {
+      for (const l of Array.from(labels)) {
+        if (isTraceBugElement(l)) continue;
+        const copy = l.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll("input, select, textarea, button, script, style, [aria-hidden='true']").forEach((n) => n.remove());
+        const t = tidy(copy.textContent);
+        if (t) return t;
+      }
+    }
+    return tidy(el.getAttribute("aria-label"));
+  } catch {
+    return "";
+  }
+}
+
 /** The best human name for a field, for the repro steps and the timeline.
- *  A rich editor rarely has name/id, but almost always has one of the rest. */
+ *  A rich editor rarely has name/id, but almost always has one of the rest.
+ *  Its label comes before its placeholder ("e.g. SAVE10" read as a name: testbed D8). */
 export function fieldLabel(el: HTMLElement): string {
   const named = el as HTMLElement & { name?: string };
   if (named.name) return named.name;
   for (const attr of FIELD_LABEL_ATTRS) {
+    if (attr === "data-placeholder") {
+      const label = fieldLabelText(el);
+      if (label) return label;
+    }
     const v = attr === "id" ? el.id : el.getAttribute(attr);
     if (v) return v;
   }
@@ -552,10 +591,12 @@ export function collectInputs(emit: Emit): () => void {
             // generated Playwright test can tell a rich editor from a field.
             const inputType = editable ? "contenteditable" : ((t as HTMLInputElement).type || "");
             const name = editable ? fieldLabel(editable) : (t.name || t.id || "");
+            const label = fieldLabelText(editable || t);
             // innerText, not textContent: it is what the user can actually
             // see, and it keeps the line breaks a block editor renders.
             const rawValue = editable ? editableText(editable) : (t.value || "");
-            const isSensitive = isSensitiveField(name, inputType) || isSensitiveElement(editable || t, editable ? "" : inputType);
+            const isSensitive = isSensitiveField(name, inputType) || (!!label && isSensitiveField(label))
+              || isSensitiveElement(editable || t, editable ? "" : inputType);
 
             const element: Record<string, unknown> = {
               tag, name, type: inputType,
@@ -563,6 +604,8 @@ export function collectInputs(emit: Emit): () => void {
               value: isSensitive ? "[REDACTED]" : sanitizeTokenShapes(rawValue.slice(0, INPUT_VALUE_MAX)),
               placeholder: (editable ? (editable.getAttribute("data-placeholder") || editable.getAttribute("placeholder") || "") : t.placeholder) || "",
             };
+            // What the page calls the field, for the steps ("Work email"). `name` stays the attribute: it finds the field again.
+            if (label && label !== name) element.label = label;
             if (editable) element.contentEditable = true;
             // Stable selector so generated repro tests can target the field.
             try { element.selector = buildSelector(editable || t); } catch {}
@@ -608,11 +651,12 @@ export function collectSelectChanges(emit: Emit): () => void {
       let selector = "";
       try { selector = buildSelector(t); } catch {}
       // A card-expiry or security-question select is as private as a typed field.
-      const hidden = isSensitiveElement(t);
+      const label = fieldLabelText(t);
+      const hidden = isSensitiveElement(t) || (!!label && isSensitiveField(label));
       // The index and the option list together name the choice: neither is kept when it is hidden.
       emit("select_change", {
         element: {
-          tag: "select", name: t.name || t.id || "", value: hidden ? "[REDACTED]" : t.value,
+          tag: "select", name: t.name || t.id || "", ...(label && label !== (t.name || t.id) ? { label } : {}), value: hidden ? "[REDACTED]" : t.value,
           selectedText: hidden ? "[REDACTED]" : selectedOption ? selectedOption.text : "",
           ...(hidden ? {} : { selectedIndex: t.selectedIndex }),
           optionCount: t.options.length,

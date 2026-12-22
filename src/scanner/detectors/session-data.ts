@@ -10,6 +10,7 @@ import { Issue, StoredSession, TraceBugEvent } from "../../types";
 import { getNetworkFailures } from "../../collectors";
 import { makeIssueId } from "../helpers";
 import { computeFingerprint } from "../../fingerprint";
+import { fieldName } from "../../field-name";
 
 const SLOW_API_MS = 2000;
 const MAX_CONTEXT_SAMPLES = 10;
@@ -91,7 +92,7 @@ function describePrecedingAction(events: TraceBugEvent[], i: number): string | u
       return `clicked "${String(t).slice(0, 40)}"`;
     }
     if (e.type === "input") {
-      const n = e.data?.element?.name || e.data?.element?.id || "field";
+      const n = fieldName(e.data?.element);
       return `typed in ${n}`;
     }
     if (e.type === "select_change") return "selected an option";

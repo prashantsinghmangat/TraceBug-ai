@@ -263,6 +263,11 @@ the same step.
   `verify-ui.ts` and `replay-ui.ts` `runsSection`), `startStateMismatch`/`startStateText` (action element missing, no
   errors → "Couldn't run", testbed D15). The error a test looks for: `exporters/playwright-test.ts` `pickPrimaryFailure`
   (5xx/no response → uncaught → 4xx → logged; requests that later succeeded don't count; testbed D1) → `SavedTest.failure`.
+  The ranking itself is `src/primary-failure.ts` (`rankFailure`, `recoveredFailures`), shared with the report's
+  `generateSmartSummary` + `generateRootCauseHint` (`report-builder.ts`). Field names: `collectors.ts` `fieldLabelText`
+  (label / aria-labelledby / aria-label → `element.label` on input/select events and click `fields`), shown through
+  `src/field-name.ts` `fieldName()` in repro, title, timeline, dashboard, screenshot and scanner text (testbed D2); tests
+  `tests/field-labels.test.ts`.
   Record ids in paths: `src/route-pattern.ts` (`routePattern` → `/orders/*`, `pathMatches`, `patternRegexSource`), used by
   `test-steps.ts` (wait_url), `suggest-checks.ts` (`endPath`), `replay/engine.ts` (wait_url + url check), the spec
   export; tests `tests/route-pattern.test.ts`, `tests/primary-failure.test.ts`, `tests/url-check.test.ts` (D9).

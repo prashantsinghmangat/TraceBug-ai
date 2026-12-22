@@ -186,9 +186,11 @@ export function stepsFromEvents(events: TraceBugEvent[], origin: string): TestSt
         if (!target) { lastActionAt = -Infinity; break; }
         if (togglesBox(idx)) break;
         // Fields the clicked button acts on, filled before the capture began.
-        for (const f of (ev.data?.fields || []) as Array<{ name: string; value: string; selector?: string }>) {
-          if (!f?.name || typed.get(f.name) === f.value) continue;
-          const fieldTarget: TestLocator = { name: f.name, ...(f.selector ? { selector: f.selector } : {}) };
+        for (const f of (ev.data?.fields || []) as Array<{ name: string; value: string; selector?: string; label?: string }>) {
+          // Already typed in a step: same name, same field (selector) or same label. A field with no
+          // name attribute is named by its label here, so the name alone missed it (testbed D2/D12).
+          if (!f?.name || [f.name, f.selector && "sel:" + f.selector, f.label && "label:" + f.label].some((k) => k && typed.get(k) === f.value)) continue;
+          const fieldTarget: TestLocator = { name: f.name, ...(f.selector ? { selector: f.selector } : {}), ...(f.label ? { label: f.label.slice(0, 60) } : {}) };
           steps.push(f.value === REDACTED
             ? step({ kind: "type", target: fieldTarget, askAtRun: true })
             : step({ kind: "type", target: fieldTarget, value: f.value }));
@@ -212,6 +214,8 @@ export function stepsFromEvents(events: TraceBugEvent[], origin: string): TestSt
         } else if (value) {
           steps.push(step({ kind: "type", target, value }));
           if (target.name) typed.set(target.name, value);
+          if (target.selector) typed.set("sel:" + target.selector, value);
+          if (target.label) typed.set("label:" + target.label, value);
         }
         lastActionAt = ev.timestamp;
         break;

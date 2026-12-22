@@ -6,6 +6,7 @@ import { TraceBugEvent, StoredSession, ScreenshotData } from "./types";
 import { isNoiseRequest, shortDisplayPath, isIdSegment } from "./url-hygiene";
 import { collapseTyping } from "./repro-generator";
 import { isFailedRequest } from "./request-status";
+import { fieldName } from "./field-name";
 
 const USER_ACTION_TYPES = ["click", "input", "select_change", "form_submit", "route_change"];
 
@@ -163,7 +164,7 @@ function describeAction(ev: TraceBugEvent): string {
       return `Click "${truncate(text, 40)}"`;
     }
     case "input":
-      return `Type in "${ev.data.element?.name || "field"}"`;
+      return `Type in "${fieldName(ev.data.element)}"`;
     case "select_change":
       return `Select "${ev.data.element?.selectedText || "option"}"`;
     case "form_submit":

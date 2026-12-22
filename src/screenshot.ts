@@ -8,6 +8,7 @@
 import type html2canvasStatic from "html2canvas";
 import { ScreenshotData, TraceBugEvent } from "./types";
 import { maskForCapture, type CaptureMask } from "./mask-regions";
+import { fieldName } from "./field-name";
 
 /** Resolve once pending DOM changes are on screen (double rAF, then a beat for
  *  the compositor), so captureVisibleTab photographs the masked frame. */
@@ -368,11 +369,11 @@ export function buildEventLabel(event: TraceBugEvent): string {
       return `click_${target}`;
     }
     case "input": {
-      const name = event.data.element?.name || event.data.element?.id || "field";
+      const name = fieldName(event.data.element);
       return `enter_${name}`;
     }
     case "select_change": {
-      const name = event.data.element?.name || "dropdown";
+      const name = fieldName(event.data.element, "dropdown");
       const val = event.data.element?.selectedText || "";
       return `select_${name}_${val}`;
     }

@@ -84,6 +84,7 @@ import {
   captureEndedMessage,
   type CaptureStatus,
 } from "./capture-ownership";
+import { fieldName } from "./field-name";
 import { dedupeNetworkRows } from "./network-dedupe";
 import { isFailedRequest } from "./request-status";
 import { captureEnvironment } from "./environment";
@@ -1891,7 +1892,7 @@ class TraceBugSDK {
       .slice(-5)
       .map(e => {
         if (e.type === "click") return `clicking ${e.data.element?.text?.slice(0, 30) || e.data.element?.tag || "element"}`;
-        if (e.type === "input") return `typing in ${e.data.element?.name || "field"}`;
+        if (e.type === "input") return `typing in ${fieldName(e.data.element)}`;
         if (e.type === "select_change") return `selecting "${e.data.element?.selectedText?.slice(0, 20) || "option"}"`;
         if (e.type === "form_submit") return `submitting form`;
         return e.type;
@@ -2232,7 +2233,7 @@ class TraceBugSDK {
                 return `clicked "${String(t).slice(0, 40)}"`;
               }
               if (e.type === "input") {
-                const n = e.data?.element?.name || e.data?.element?.id || "field";
+                const n = fieldName(e.data?.element);
                 return `typed in ${n}`;
               }
               if (e.type === "select_change") return `selected an option`;

@@ -1810,10 +1810,13 @@ var TraceBugModule = (() => {
       if (!name || isSensitiveField(name, type) || isSensitiveElement(f2, type)) continue;
       const value = (f2.value || "").trim();
       if (!value) continue;
+      const label = fieldLabelText(f2);
+      if (label && isSensitiveField(label)) continue;
       const field = {
         name,
         value: sanitizeTokenShapes(value.slice(0, INPUT_VALUE_MAX))
       };
+      if (label && label !== name) field.label = label;
       try {
         field.selector = buildSelector(f2);
       } catch (e2) {
@@ -1835,10 +1838,41 @@ var TraceBugModule = (() => {
     if (typeof it === "string") return it;
     return el.textContent || "";
   }
+  function fieldLabelText(el) {
+    try {
+      if (isInMaskedRegion(el)) return "";
+      const tidy = (s2) => sanitizeTokenShapes((s2 || "").replace(/\s+/g, " ").trim()).slice(0, FIELD_LABEL_TEXT_MAX);
+      const ids = (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean);
+      if (ids.length) {
+        const t2 = tidy(ids.map((id) => {
+          var _a2;
+          return ((_a2 = el.ownerDocument.getElementById(id)) == null ? void 0 : _a2.textContent) || "";
+        }).join(" "));
+        if (t2) return t2;
+      }
+      const labels = el.labels;
+      if (labels) {
+        for (const l2 of Array.from(labels)) {
+          if (isTraceBugElement(l2)) continue;
+          const copy = l2.cloneNode(true);
+          copy.querySelectorAll("input, select, textarea, button, script, style, [aria-hidden='true']").forEach((n2) => n2.remove());
+          const t2 = tidy(copy.textContent);
+          if (t2) return t2;
+        }
+      }
+      return tidy(el.getAttribute("aria-label"));
+    } catch (e2) {
+      return "";
+    }
+  }
   function fieldLabel(el) {
     const named = el;
     if (named.name) return named.name;
     for (const attr of FIELD_LABEL_ATTRS) {
+      if (attr === "data-placeholder") {
+        const label = fieldLabelText(el);
+        if (label) return label;
+      }
       const v2 = attr === "id" ? el.id : el.getAttribute(attr);
       if (v2) return v2;
     }
@@ -1871,8 +1905,9 @@ var TraceBugModule = (() => {
             const tag = t2.tagName.toLowerCase();
             const inputType = editable ? "contenteditable" : t2.type || "";
             const name = editable ? fieldLabel(editable) : t2.name || t2.id || "";
+            const label = fieldLabelText(editable || t2);
             const rawValue = editable ? editableText(editable) : t2.value || "";
-            const isSensitive = isSensitiveField(name, inputType) || isSensitiveElement(editable || t2, editable ? "" : inputType);
+            const isSensitive = isSensitiveField(name, inputType) || !!label && isSensitiveField(label) || isSensitiveElement(editable || t2, editable ? "" : inputType);
             const element = {
               tag,
               name,
@@ -1881,6 +1916,7 @@ var TraceBugModule = (() => {
               value: isSensitive ? "[REDACTED]" : sanitizeTokenShapes(rawValue.slice(0, INPUT_VALUE_MAX)),
               placeholder: (editable ? editable.getAttribute("data-placeholder") || editable.getAttribute("placeholder") || "" : t2.placeholder) || ""
             };
+            if (label && label !== name) element.label = label;
             if (editable) element.contentEditable = true;
             try {
               element.selector = buildSelector(editable || t2);
@@ -1927,11 +1963,13 @@ var TraceBugModule = (() => {
           selector = buildSelector(t2);
         } catch (e3) {
         }
-        const hidden = isSensitiveElement(t2);
+        const label = fieldLabelText(t2);
+        const hidden = isSensitiveElement(t2) || !!label && isSensitiveField(label);
         emit("select_change", {
           element: {
             tag: "select",
             name: t2.name || t2.id || "",
+            ...label && label !== (t2.name || t2.id) ? { label } : {},
             value: hidden ? "[REDACTED]" : t2.value,
             selectedText: hidden ? "[REDACTED]" : selectedOption ? selectedOption.text : "",
             ...hidden ? {} : { selectedIndex: t2.selectedIndex },
@@ -2511,7 +2549,7 @@ var TraceBugModule = (() => {
   function collectConsoleLogs(emit) {
     return wrapConsoleLevel("log", "console_log", emit);
   }
-  var ROOT_ID, PANEL_ID, BTN_ID, NETWORK_FAILURE_LIMIT, RESPONSE_SNIPPET_CHARS, SCRUB_WINDOW_CHARS, _networkFailures, _failureListener, MAX_BODY_BYTES, BINARY_CONTENT_TYPE_RE, INTERNAL_URL_PATTERNS, _rootCache, INPUT_VALUE_MAX, SENSITIVE_FIELD_WORDS, SENSITIVE_FIELD_RE, SENSITIVE_AUTOCOMPLETE_RE, FIELD_LABEL_ATTRS, SENSITIVE_LABEL_TEXT_RE, NOT_TEXT_ENTRY, CLICK_CONTEXT_MAX_FIELDS, CLICK_CONTEXT_SKIP_TYPES, CLICK_CONTEXT_SKIP_AUTOCOMPLETE, EDITABLE_SELECTOR, _perfSeen, PERF_SEEN_MAX, GET_ONLY_INITIATORS, PAGE_LOAD_SLOW_MS, WRAPPED_INITIATORS, CONSOLE_MSG_MAX, STRINGIFY_STOP, CONSOLE_ERROR_CAP, CONSOLE_LEVEL_CAP, _consoleCapped;
+  var ROOT_ID, PANEL_ID, BTN_ID, NETWORK_FAILURE_LIMIT, RESPONSE_SNIPPET_CHARS, SCRUB_WINDOW_CHARS, _networkFailures, _failureListener, MAX_BODY_BYTES, BINARY_CONTENT_TYPE_RE, INTERNAL_URL_PATTERNS, _rootCache, INPUT_VALUE_MAX, SENSITIVE_FIELD_WORDS, SENSITIVE_FIELD_RE, SENSITIVE_AUTOCOMPLETE_RE, FIELD_LABEL_ATTRS, SENSITIVE_LABEL_TEXT_RE, NOT_TEXT_ENTRY, CLICK_CONTEXT_MAX_FIELDS, CLICK_CONTEXT_SKIP_TYPES, CLICK_CONTEXT_SKIP_AUTOCOMPLETE, EDITABLE_SELECTOR, FIELD_LABEL_TEXT_MAX, _perfSeen, PERF_SEEN_MAX, GET_ONLY_INITIATORS, PAGE_LOAD_SLOW_MS, WRAPPED_INITIATORS, CONSOLE_MSG_MAX, STRINGIFY_STOP, CONSOLE_ERROR_CAP, CONSOLE_LEVEL_CAP, _consoleCapped;
   var init_collectors = __esm({
     "src/collectors.ts"() {
       "use strict";
@@ -2595,6 +2633,7 @@ var TraceBugModule = (() => {
       ]);
       CLICK_CONTEXT_SKIP_AUTOCOMPLETE = /cc-|password|one-time-code/i;
       EDITABLE_SELECTOR = '[contenteditable=""],[contenteditable="true"],[contenteditable="plaintext-only"]';
+      FIELD_LABEL_TEXT_MAX = 60;
       _perfSeen = /* @__PURE__ */ new Set();
       PERF_SEEN_MAX = 2e3;
       GET_ONLY_INITIATORS = /* @__PURE__ */ new Set([
@@ -2775,6 +2814,16 @@ var TraceBugModule = (() => {
     }
   });
 
+  // src/field-name.ts
+  function fieldName(el, fallback = "field") {
+    return (el == null ? void 0 : el.label) || (el == null ? void 0 : el.name) || (el == null ? void 0 : el.id) || fallback;
+  }
+  var init_field_name = __esm({
+    "src/field-name.ts"() {
+      "use strict";
+    }
+  });
+
   // src/repro-generator.ts
   function collapseTyping(events) {
     const fieldOf = (e2) => {
@@ -2816,7 +2865,7 @@ var TraceBugModule = (() => {
         case "click": {
           const el = event.data.element;
           const label = describeElement(el);
-          const context2 = (event.data.fields || []).filter((f2) => typed.get(f2.name) !== f2.value).slice(0, 3).map((f2) => `${f2.name} = "${f2.value.length > 40 ? f2.value.slice(0, 40) + "\u2026" : f2.value}"`);
+          const context2 = (event.data.fields || []).filter((f2) => typed.get(fieldName(f2)) !== f2.value).slice(0, 3).map((f2) => `${fieldName(f2)} = "${f2.value.length > 40 ? f2.value.slice(0, 40) + "\u2026" : f2.value}"`);
           const stepText = `Click ${label}${context2.length ? ` (${context2.join(", ")})` : ""}`;
           if (stepText !== lastStepText) {
             steps.push(`${stepNum++}. ${stepText}`);
@@ -2826,18 +2875,18 @@ var TraceBugModule = (() => {
         }
         case "input": {
           const inp = event.data.element;
-          const fieldName = (inp == null ? void 0 : inp.name) || (inp == null ? void 0 : inp.id) || "field";
+          const fieldName2 = fieldName(inp);
           const inputType = (inp == null ? void 0 : inp.type) || "text";
           if (inputType === "checkbox" || inputType === "radio") {
-            steps.push(`${stepNum++}. ${(inp == null ? void 0 : inp.checked) ? "Check" : "Uncheck"} "${fieldName}"`);
+            steps.push(`${stepNum++}. ${(inp == null ? void 0 : inp.checked) ? "Check" : "Uncheck"} "${fieldName2}"`);
           } else {
             const val = inp == null ? void 0 : inp.value;
-            if (val) typed.set(fieldName, val);
+            if (val) typed.set(fieldName2, val);
             if (val && val !== "[REDACTED]" && val.length <= 60) {
-              steps.push(`${stepNum++}. Type "${val}" in "${fieldName}" field`);
+              steps.push(`${stepNum++}. Type "${val}" in "${fieldName2}" field`);
             } else {
               steps.push(
-                `${stepNum++}. Type in "${fieldName}" field (${(inp == null ? void 0 : inp.valueLength) || 0} characters)`
+                `${stepNum++}. Type in "${fieldName2}" field (${(inp == null ? void 0 : inp.valueLength) || 0} characters)`
               );
             }
           }
@@ -2845,9 +2894,9 @@ var TraceBugModule = (() => {
         }
         case "select_change": {
           const sel = event.data.element;
-          const fieldName = (sel == null ? void 0 : sel.name) || (sel == null ? void 0 : sel.id) || "dropdown";
+          const fieldName2 = fieldName(sel, "dropdown");
           const selectedText = (sel == null ? void 0 : sel.selectedText) || (sel == null ? void 0 : sel.value) || "unknown";
-          steps.push(`${stepNum++}. Select "${selectedText}" from "${fieldName}" dropdown`);
+          steps.push(`${stepNum++}. Select "${selectedText}" from "${fieldName2}" dropdown`);
           break;
         }
         case "form_submit": {
@@ -2956,7 +3005,7 @@ var TraceBugModule = (() => {
     }
   }
   function buildErrorSummary(errorMessage, errorStack, events) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h;
+    var _a2, _b, _c, _d, _e;
     const parts = [];
     parts.push(`Error: ${sanitizeLogText(errorMessage || "")}`);
     if (errorStack) {
@@ -2983,14 +3032,14 @@ var TraceBugModule = (() => {
       } else if (last.type === "input") {
         const val = (_c = last.data.element) == null ? void 0 : _c.value;
         if (val && val !== "[REDACTED]") {
-          parts.push(`Last action: typed "${val}" in "${((_d = last.data.element) == null ? void 0 : _d.name) || "field"}"`);
+          parts.push(`Last action: typed "${val}" in "${fieldName(last.data.element)}"`);
         } else {
-          parts.push(`Last action: typed in "${((_e = last.data.element) == null ? void 0 : _e.name) || "field"}"`);
+          parts.push(`Last action: typed in "${fieldName(last.data.element)}"`);
         }
       } else if (last.type === "select_change") {
-        parts.push(`Last action: selected "${(_f = last.data.element) == null ? void 0 : _f.selectedText}" from "${((_g = last.data.element) == null ? void 0 : _g.name) || "dropdown"}"`);
+        parts.push(`Last action: selected "${(_d = last.data.element) == null ? void 0 : _d.selectedText}" from "${fieldName(last.data.element, "dropdown")}"`);
       } else if (last.type === "form_submit") {
-        parts.push(`Last action: submitted form "${((_h = last.data.form) == null ? void 0 : _h.id) || ""}"`);
+        parts.push(`Last action: submitted form "${((_e = last.data.form) == null ? void 0 : _e.id) || ""}"`);
       }
     }
     return parts.join("\n");
@@ -3003,6 +3052,7 @@ var TraceBugModule = (() => {
       init_url_hygiene();
       init_request_status();
       init_cloud_upload();
+      init_field_name();
       USER_ACTION_TYPES = /* @__PURE__ */ new Set(["click", "input", "select_change", "form_submit", "route_change", "assertion"]);
       TYPING_BOUNDARY = /* @__PURE__ */ new Set([
         "click",
@@ -4418,7 +4468,7 @@ var TraceBugModule = (() => {
     return null;
   }
   function buildEventLabel(event) {
-    var _a2, _b, _c, _d, _e, _f, _g;
+    var _a2, _b, _c, _d;
     switch (event.type) {
       case "click": {
         const el = event.data.element;
@@ -4427,20 +4477,20 @@ var TraceBugModule = (() => {
         return `click_${target}`;
       }
       case "input": {
-        const name = ((_a2 = event.data.element) == null ? void 0 : _a2.name) || ((_b = event.data.element) == null ? void 0 : _b.id) || "field";
+        const name = fieldName(event.data.element);
         return `enter_${name}`;
       }
       case "select_change": {
-        const name = ((_c = event.data.element) == null ? void 0 : _c.name) || "dropdown";
-        const val = ((_d = event.data.element) == null ? void 0 : _d.selectedText) || "";
+        const name = fieldName(event.data.element, "dropdown");
+        const val = ((_a2 = event.data.element) == null ? void 0 : _a2.selectedText) || "";
         return `select_${name}_${val}`;
       }
       case "form_submit":
-        return `submit_${((_e = event.data.form) == null ? void 0 : _e.id) || "form"}`;
+        return `submit_${((_b = event.data.form) == null ? void 0 : _b.id) || "form"}`;
       case "route_change":
         return `navigate_${event.data.to || "page"}`;
       case "api_request":
-        return `api_${(_f = event.data.request) == null ? void 0 : _f.method}_${(_g = event.data.request) == null ? void 0 : _g.statusCode}`;
+        return `api_${(_c = event.data.request) == null ? void 0 : _c.method}_${(_d = event.data.request) == null ? void 0 : _d.statusCode}`;
       case "error":
       case "unhandled_rejection":
         return "error_occurred";
@@ -4603,6 +4653,7 @@ var TraceBugModule = (() => {
     "src/screenshot.ts"() {
       "use strict";
       init_mask_regions();
+      init_field_name();
       _html2canvasPromise = null;
       MAX_SCREENSHOTS = 50;
       screenshotCounter = 0;
@@ -22653,7 +22704,7 @@ var TraceBugModule = (() => {
     }
   }
   function describeAction(ev) {
-    var _a2, _b, _c, _d, _e, _f;
+    var _a2, _b, _c, _d, _e;
     switch (ev.type) {
       case "click": {
         const rawText = ((_b = (_a2 = ev.data.element) == null ? void 0 : _a2.text) == null ? void 0 : _b.trim()) || ((_c = ev.data.element) == null ? void 0 : _c.ariaLabel) || ((_d = ev.data.element) == null ? void 0 : _d.id) || "element";
@@ -22661,9 +22712,9 @@ var TraceBugModule = (() => {
         return `Click "${truncate(text, 40)}"`;
       }
       case "input":
-        return `Type in "${((_e = ev.data.element) == null ? void 0 : _e.name) || "field"}"`;
+        return `Type in "${fieldName(ev.data.element)}"`;
       case "select_change":
-        return `Select "${((_f = ev.data.element) == null ? void 0 : _f.selectedText) || "option"}"`;
+        return `Select "${((_e = ev.data.element) == null ? void 0 : _e.selectedText) || "option"}"`;
       case "form_submit":
         return "Submit Form";
       case "route_change":
@@ -22716,6 +22767,7 @@ var TraceBugModule = (() => {
       init_url_hygiene();
       init_repro_generator();
       init_request_status();
+      init_field_name();
       USER_ACTION_TYPES2 = ["click", "input", "select_change", "form_submit", "route_change"];
       PLACEHOLDER_TITLES = ["Empty Session \u2014 No User Interactions", "Screenshot Capture \u2014 No User Interactions"];
     }
@@ -22854,7 +22906,7 @@ var TraceBugModule = (() => {
     return lines.join("\n");
   }
   function describeTimelineEvent(ev) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+    var _a2, _b, _c, _d, _e, _f, _g;
     switch (ev.type) {
       case "click": {
         const el = ev.data.element;
@@ -22864,18 +22916,18 @@ var TraceBugModule = (() => {
         return `click "${trimmed}"`;
       }
       case "input": {
-        const name = ((_b = ev.data.element) == null ? void 0 : _b.name) || ((_c = ev.data.element) == null ? void 0 : _c.id) || "field";
-        const val = (_d = ev.data.element) == null ? void 0 : _d.value;
+        const name = fieldName(ev.data.element);
+        const val = (_b = ev.data.element) == null ? void 0 : _b.value;
         if (val && val !== "[REDACTED]") return `input "${name}" = "${val.slice(0, 30)}"`;
         return `input "${name}"`;
       }
       case "select_change": {
-        const name = ((_e = ev.data.element) == null ? void 0 : _e.name) || "dropdown";
-        return `select "${name}" \u2192 "${((_f = ev.data.element) == null ? void 0 : _f.selectedText) || ""}"`;
+        const name = fieldName(ev.data.element, "dropdown");
+        return `select "${name}" \u2192 "${((_c = ev.data.element) == null ? void 0 : _c.selectedText) || ""}"`;
       }
       case "form_submit": {
-        const id = ((_g = ev.data.form) == null ? void 0 : _g.id) || "form";
-        return `submit ${id} (${((_h = ev.data.form) == null ? void 0 : _h.fieldCount) || 0} fields)`;
+        const id = ((_d = ev.data.form) == null ? void 0 : _d.id) || "form";
+        return `submit ${id} (${((_e = ev.data.form) == null ? void 0 : _e.fieldCount) || 0} fields)`;
       }
       case "route_change":
         return `${ev.data.from || "/"} \u2192 ${ev.data.to || "/"}`;
@@ -22900,8 +22952,8 @@ var TraceBugModule = (() => {
       case "assertion":
         return `\u2713 Check: ${describeCheck(ev.data)}`;
       case "mark": {
-        const label = ((_i = ev.data) == null ? void 0 : _i.label) || "mark";
-        const payload = (_j = ev.data) == null ? void 0 : _j.payload;
+        const label = ((_f = ev.data) == null ? void 0 : _f.label) || "mark";
+        const payload = (_g = ev.data) == null ? void 0 : _g.payload;
         if (payload && Object.keys(payload).length > 0) {
           try {
             return `\u{1F4CC} ${label} ${JSON.stringify(payload).slice(0, 60)}`;
@@ -22938,6 +22990,7 @@ var TraceBugModule = (() => {
       init_network_dedupe();
       init_request_status();
       init_cloud_upload();
+      init_field_name();
       logged = (ev, max) => {
         var _a2;
         const s2 = sanitizeLogText(((_a2 = ev.data.error) == null ? void 0 : _a2.message) || "");
@@ -23291,13 +23344,13 @@ var TraceBugModule = (() => {
         case "input": {
           const el = ((_b = e2.data) == null ? void 0 : _b.element) || {};
           const inputType = String(el.type || "text");
-          const fieldName = extractFieldTarget(el);
+          const fieldName2 = extractFieldTarget(el);
           const picked = pickAttrs(el);
           if (inputType === "checkbox" || inputType === "radio") {
             chips.push({
               verb: el.checked ? "Checked" : "Unchecked",
               kind: "input",
-              target: fieldName || void 0,
+              target: fieldName2 || void 0,
               element: { tag: "input", attrs: picked.attrs, moreCount: picked.moreCount },
               frustration: frust,
               timestamp: e2.timestamp
@@ -23310,7 +23363,7 @@ var TraceBugModule = (() => {
           chips.push({
             verb: invalid ? "Typed (invalid)" : "Typed",
             kind: "input",
-            target: fieldName || void 0,
+            target: fieldName2 || void 0,
             element: { tag: "input", attrs: picked.attrs, moreCount: picked.moreCount },
             detail,
             frustration: frust,
@@ -23618,6 +23671,44 @@ var TraceBugModule = (() => {
     }
   });
 
+  // src/primary-failure.ts
+  function pathOf(url) {
+    try {
+      return new URL(url, "http://x.local").pathname;
+    } catch (e2) {
+      return url;
+    }
+  }
+  function isRecovered(r2, all) {
+    const path = pathOf(r2.url);
+    return (all || []).some((x) => x.timestamp > r2.timestamp && x.method === r2.method && x.status >= 200 && x.status < 400 && pathOf(x.url) === path);
+  }
+  function relevantFailures(report) {
+    return (report.networkErrors || []).filter((r2) => !isNoiseRequest(r2.url) && !isRecovered(r2, report.networkRequests));
+  }
+  function recoveredFailures(report) {
+    return (report.networkErrors || []).filter((r2) => !isNoiseRequest(r2.url) && isRecovered(r2, report.networkRequests));
+  }
+  function rankFailure(report) {
+    var _a2;
+    const failures = relevantFailures(report);
+    const errors = (report.consoleErrors || []).filter((e2) => e2 == null ? void 0 : e2.message);
+    const uncaughtAt = new Set((((_a2 = report.session) == null ? void 0 : _a2.events) || []).filter((e2) => e2.type === "error" || e2.type === "unhandled_rejection").map((e2) => e2.timestamp));
+    const serverSide = failures.find((r2) => r2.status === 0 || r2.status >= 500);
+    if (serverSide) return { kind: "network", request: serverSide };
+    const uncaught = errors.find((e2) => uncaughtAt.has(e2.timestamp));
+    if (uncaught) return { kind: "console", error: uncaught, uncaught: true };
+    if (failures.length) return { kind: "network", request: failures[0] };
+    if (errors.length) return { kind: "console", error: errors[0], uncaught: false };
+    return { kind: "none" };
+  }
+  var init_primary_failure = __esm({
+    "src/primary-failure.ts"() {
+      "use strict";
+      init_url_hygiene();
+    }
+  });
+
   // src/report-builder.ts
   function safeElementAnnotations() {
     try {
@@ -23893,8 +23984,9 @@ var TraceBugModule = (() => {
     var _a2, _b, _c, _d;
     const page = ((_a2 = report.environment) == null ? void 0 : _a2.url) ? safePath(report.environment.url) : ((_d = (_c = (_b = report.session) == null ? void 0 : _b.events) == null ? void 0 : _c[0]) == null ? void 0 : _d.page) || "/";
     const click = report.clickedElement;
-    const firstNet = report.networkErrors.find((n2) => !isNoiseRequest(n2.url));
-    const firstErr = report.consoleErrors[0];
+    const pick = rankFailure(report);
+    const firstNet = pick.kind === "network" ? pick.request : null;
+    const firstErr = pick.kind === "console" ? pick.error : null;
     const clickPhrase = click ? describeClickPhrase(click) : "";
     const pagePhrase = ` on ${page}`;
     if (firstNet && clickPhrase) {
@@ -23912,7 +24004,8 @@ var TraceBugModule = (() => {
       return `${errType}${pagePhrase}: ${truncateMsg(firstErr.message, 100)}`;
     }
     if (clickPhrase) {
-      return `User action \u2014 ${clickPhrase}${pagePhrase} (no errors captured)`;
+      const healed = recoveredFailures(report).length;
+      return `User action \u2014 ${clickPhrase}${pagePhrase} (${healed ? "no errors; failed requests later succeeded" : "no errors captured"})`;
     }
     return `Bug report captured${pagePhrase}`;
   }
@@ -24008,9 +24101,11 @@ var TraceBugModule = (() => {
   }
   function generateRootCauseHint(report) {
     const netErrors = report.networkErrors || [];
-    const firstNet = netErrors.find((n2) => !isNoiseRequest(n2.url));
-    const firstNoise = firstNet ? null : netErrors[0];
-    const firstErr = report.consoleErrors && report.consoleErrors[0];
+    const pick = rankFailure(report);
+    const firstNet = pick.kind === "network" ? pick.request : null;
+    const firstErr = pick.kind === "console" ? pick.error : null;
+    const healed = pick.kind === "none" ? recoveredFailures(report)[0] : void 0;
+    const firstNoise = pick.kind === "none" ? netErrors.find((n2) => isNoiseRequest(n2.url)) : void 0;
     const click = report.clickedElement;
     if (firstNet) {
       const endpoint = shortPath(firstNet.url);
@@ -24034,6 +24129,14 @@ var TraceBugModule = (() => {
       return {
         hint: `${errType} ${suggestion}`,
         confidence: "medium"
+      };
+    }
+    if (healed) {
+      const method = healed.method ? healed.method + " " : "";
+      const status = healed.status === 0 ? "Network Error" : String(healed.status);
+      return {
+        hint: `API ${method}${shortPath(healed.url)} failed with ${status}, then succeeded on a later try (a retry or a corrected entry, such as a wrong password) \u2014 likely not the bug's cause. If something looked wrong, the reporter's description says what was expected.`,
+        confidence: "low"
       };
     }
     if (firstNoise) {
@@ -24156,6 +24259,7 @@ var TraceBugModule = (() => {
       init_annotation_store();
       init_rrweb_recorder();
       init_plugin_system();
+      init_primary_failure();
       VIDEO_SESSION_GRACE_MS = 1e4;
       SESSION_STEPS_LIMIT = 10;
       RC_LABEL_MAX = 40;
@@ -29350,34 +29454,13 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
     if (el.name) return `page.locator(${q(`[name="${el.name}"], #${el.name}`)}).first()`;
     return null;
   }
-  function pathOf(url) {
-    try {
-      return new URL(url, "http://x.local").pathname;
-    } catch (e2) {
-      return url;
-    }
-  }
-  function recovered(r2, all) {
-    const path = pathOf(r2.url);
-    return (all || []).some((x) => x.timestamp > r2.timestamp && x.method === r2.method && x.status >= 200 && x.status < 400 && pathOf(x.url) === path);
-  }
   function pickPrimaryFailure(report) {
-    var _a2;
-    const failures = (report.networkErrors || []).filter((r2) => !isNoiseRequest(r2.url) && !recovered(r2, report.networkRequests));
-    const errors = (report.consoleErrors || []).filter((e2) => e2 == null ? void 0 : e2.message);
-    const uncaughtAt = new Set((((_a2 = report.session) == null ? void 0 : _a2.events) || []).filter((e2) => e2.type === "error" || e2.type === "unhandled_rejection").map((e2) => e2.timestamp));
-    const network = (r2) => ({
-      kind: "network",
-      needle: pathOf(r2.url),
-      display: `${r2.method} ${r2.url} \u2192 ${r2.status === 0 ? "NETWORK_ERROR" : r2.status}`
-    });
-    const fromError = (message) => ({ kind: "console", needle: clean(message).slice(0, 60), display: clean(message).slice(0, 120) });
-    const serverSide = failures.find((r2) => r2.status === 0 || r2.status >= 500);
-    if (serverSide) return network(serverSide);
-    const uncaught = errors.find((e2) => uncaughtAt.has(e2.timestamp));
-    if (uncaught) return fromError(uncaught.message);
-    if (failures.length) return network(failures[0]);
-    if (errors.length) return fromError(errors[0].message);
+    const pick = rankFailure(report);
+    if (pick.kind === "network") {
+      const r2 = pick.request;
+      return { kind: "network", needle: pathOf(r2.url), display: `${r2.method} ${r2.url} \u2192 ${r2.status === 0 ? "NETWORK_ERROR" : r2.status}` };
+    }
+    if (pick.kind === "console") return { kind: "console", needle: clean(pick.error.message).slice(0, 60), display: clean(pick.error.message).slice(0, 120) };
     return { kind: "none", needle: "", display: "" };
   }
   function generatePlaywrightTest(report) {
@@ -29402,10 +29485,11 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
           const loc = locatorFor(el);
           if (!loc) break;
           for (const f2 of ((_c = ev.data) == null ? void 0 : _c.fields) || []) {
-            if (filled.get(f2.name) === f2.value) continue;
+            if (filled.get(f2.name) === f2.value || f2.selector && filled.get("sel:" + f2.selector) === f2.value) continue;
             const fl = fieldLocatorFor({ name: f2.name, selector: f2.selector });
             if (fl) push(`  await ${fl}.fill(${q(f2.value)});`);
             filled.set(f2.name, f2.value);
+            if (f2.selector) filled.set("sel:" + f2.selector, f2.value);
           }
           push(`  await ${loc}.click();`);
           const clicked = clean(el.text || el.ariaLabel).slice(0, 40);
@@ -29422,6 +29506,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
           } else if (el.value) {
             push(`  await ${loc}.fill(${q(el.value)});`);
             if (el.name) filled.set(el.name, el.value);
+            if (el.selector) filled.set("sel:" + el.selector, el.value);
           }
           break;
         }
@@ -29536,6 +29621,7 @@ details.tb-vnet-row:hover { background: var(--tb-bg-2); }
   var init_playwright_test = __esm({
     "src/exporters/playwright-test.ts"() {
       "use strict";
+      init_primary_failure();
       init_url_hygiene();
       init_route_pattern();
       init_repro_generator();
@@ -32172,8 +32258,8 @@ ${issueSignatureSlack()}`;
           }
           if (togglesBox(idx)) break;
           for (const f2 of ((_e = ev.data) == null ? void 0 : _e.fields) || []) {
-            if (!(f2 == null ? void 0 : f2.name) || typed.get(f2.name) === f2.value) continue;
-            const fieldTarget = { name: f2.name, ...f2.selector ? { selector: f2.selector } : {} };
+            if (!(f2 == null ? void 0 : f2.name) || [f2.name, f2.selector && "sel:" + f2.selector, f2.label && "label:" + f2.label].some((k) => k && typed.get(k) === f2.value)) continue;
+            const fieldTarget = { name: f2.name, ...f2.selector ? { selector: f2.selector } : {}, ...f2.label ? { label: f2.label.slice(0, 60) } : {} };
             steps.push(f2.value === REDACTED5 ? step({ kind: "type", target: fieldTarget, askAtRun: true }) : step({ kind: "type", target: fieldTarget, value: f2.value }));
             typed.set(f2.name, f2.value);
           }
@@ -32194,6 +32280,8 @@ ${issueSignatureSlack()}`;
           } else if (value) {
             steps.push(step({ kind: "type", target, value }));
             if (target.name) typed.set(target.name, value);
+            if (target.selector) typed.set("sel:" + target.selector, value);
+            if (target.label) typed.set("label:" + target.label, value);
           }
           lastActionAt = ev.timestamp;
           break;
@@ -40151,7 +40239,7 @@ First frame: ${firstFrame}` : message,
     return out;
   }
   function describePrecedingAction(events, i2) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k;
+    var _a2, _b, _c, _d, _e, _f, _g, _h;
     for (let j = i2 - 1; j >= 0; j--) {
       const e2 = events[j];
       if (e2.type === "click") {
@@ -40159,12 +40247,12 @@ First frame: ${firstFrame}` : message,
         return `clicked "${String(t2).slice(0, 40)}"`;
       }
       if (e2.type === "input") {
-        const n2 = ((_h = (_g = e2.data) == null ? void 0 : _g.element) == null ? void 0 : _h.name) || ((_j = (_i = e2.data) == null ? void 0 : _i.element) == null ? void 0 : _j.id) || "field";
+        const n2 = fieldName((_g = e2.data) == null ? void 0 : _g.element);
         return `typed in ${n2}`;
       }
       if (e2.type === "select_change") return "selected an option";
       if (e2.type === "form_submit") return "submitted a form";
-      if (e2.type === "route_change") return `navigated to ${((_k = e2.data) == null ? void 0 : _k.to) || "page"}`;
+      if (e2.type === "route_change") return `navigated to ${((_h = e2.data) == null ? void 0 : _h.to) || "page"}`;
     }
     return void 0;
   }
@@ -40243,6 +40331,7 @@ Response: ${match.response.slice(0, 160)}` : "";
       init_collectors();
       init_helpers2();
       init_fingerprint();
+      init_field_name();
       SLOW_API_MS = 2e3;
       MAX_CONTEXT_SAMPLES = 10;
     }
@@ -75388,7 +75477,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     return out;
   }
   function detectFormAbandonment(events, _page) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+    var _a2, _b, _c, _d, _e, _f, _g;
     const out = [];
     const formActivity = {};
     for (const e2 of events) {
@@ -75397,11 +75486,11 @@ Response: ${match.response.slice(0, 160)}` : "";
         if (!formActivity[formId]) {
           formActivity[formId] = { firstInputAt: e2.timestamp, fieldsSeen: /* @__PURE__ */ new Set(), lastInputAt: e2.timestamp, page: e2.page };
         }
-        const name = ((_f = (_e = e2.data) == null ? void 0 : _e.element) == null ? void 0 : _f.name) || ((_h = (_g = e2.data) == null ? void 0 : _g.element) == null ? void 0 : _h.id) || "field";
+        const name = fieldName((_e = e2.data) == null ? void 0 : _e.element);
         formActivity[formId].fieldsSeen.add(name);
         formActivity[formId].lastInputAt = e2.timestamp;
       } else if (e2.type === "form_submit") {
-        const formId = ((_j = (_i = e2.data) == null ? void 0 : _i.form) == null ? void 0 : _j.id) || "_default";
+        const formId = ((_g = (_f = e2.data) == null ? void 0 : _f.form) == null ? void 0 : _g.id) || "_default";
         delete formActivity[formId];
       } else if (e2.type === "route_change") {
         for (const formId of Object.keys(formActivity)) {
@@ -75479,6 +75568,7 @@ Response: ${match.response.slice(0, 160)}` : "";
     "src/scanner/detectors/frustration.ts"() {
       "use strict";
       init_helpers2();
+      init_field_name();
       RAGE_WINDOW_MS2 = 1500;
       RAGE_MIN_CLICKS2 = 3;
       DEAD_RESPONSE_WINDOW_MS2 = 1500;
@@ -79178,17 +79268,17 @@ Response: ${match.response.slice(0, 160)}` : "";
         }
       } else if (ev.type === "input") {
         const inp = ev.data.element;
-        const fieldName = (inp == null ? void 0 : inp.name) || (inp == null ? void 0 : inp.id) || "field";
+        const fieldName2 = fieldName(inp);
         const inputType = (inp == null ? void 0 : inp.type) || "text";
         if (inputType === "checkbox" || inputType === "radio") {
-          html += `<div style="color:var(--tb-text-secondary, #aaa);font-size:11px;line-height:1.4">${(inp == null ? void 0 : inp.checked) ? "Checked" : "Unchecked"} "<span style="color:#c084fc">${escapeHtml4(fieldName)}</span>" <span style="font-size:9px;color:var(--tb-text-muted, #555)">(${inputType})</span></div>`;
+          html += `<div style="color:var(--tb-text-secondary, #aaa);font-size:11px;line-height:1.4">${(inp == null ? void 0 : inp.checked) ? "Checked" : "Unchecked"} "<span style="color:#c084fc">${escapeHtml4(fieldName2)}</span>" <span style="font-size:9px;color:var(--tb-text-muted, #555)">(${inputType})</span></div>`;
         } else {
           const val = inp == null ? void 0 : inp.value;
           if (val && val !== "[REDACTED]") {
-            html += `<div style="color:var(--tb-text-secondary, #aaa);font-size:11px;line-height:1.4">Typed in "<span style="color:#c084fc">${escapeHtml4(fieldName)}</span>" <span style="font-size:9px;color:var(--tb-text-muted, #555)">(${inputType})</span></div>`;
+            html += `<div style="color:var(--tb-text-secondary, #aaa);font-size:11px;line-height:1.4">Typed in "<span style="color:#c084fc">${escapeHtml4(fieldName2)}</span>" <span style="font-size:9px;color:var(--tb-text-muted, #555)">(${inputType})</span></div>`;
             html += `<div style="font-size:10px;color:#a78bfa;margin-top:3px;background:#1e153344;padding:3px 8px;border-radius:var(--tb-radius-sm, 4px);border:1px solid #1e1533;word-break:break-word">"${escapeHtml4(val.slice(0, 150))}"</div>`;
           } else {
-            html += `<div style="color:var(--tb-text-secondary, #aaa);font-size:11px;line-height:1.4">Typed in "<span style="color:#c084fc">${escapeHtml4(fieldName)}</span>" <span style="font-size:9px;color:var(--tb-text-muted, #555)">(${inputType})</span></div>
+            html += `<div style="color:var(--tb-text-secondary, #aaa);font-size:11px;line-height:1.4">Typed in "<span style="color:#c084fc">${escapeHtml4(fieldName2)}</span>" <span style="font-size:9px;color:var(--tb-text-muted, #555)">(${inputType})</span></div>
             <div style="font-size:9px;color:var(--tb-text-muted, #444);margin-top:2px">${(inp == null ? void 0 : inp.valueLength) || 0} characters ${val === "[REDACTED]" ? '<span style="color:#f87171">\u{1F512} redacted</span>' : ""}</div>`;
           }
         }
@@ -79197,8 +79287,8 @@ Response: ${match.response.slice(0, 160)}` : "";
         }
       } else if (ev.type === "select_change") {
         const sel = ev.data.element;
-        const fieldName = (sel == null ? void 0 : sel.name) || (sel == null ? void 0 : sel.id) || "dropdown";
-        html += `<div style="color:var(--tb-text-secondary, #aaa);font-size:11px;line-height:1.4">Changed "<span style="color:#818CF8">${escapeHtml4(fieldName)}</span>" dropdown</div>`;
+        const fieldName2 = fieldName(sel, "dropdown");
+        html += `<div style="color:var(--tb-text-secondary, #aaa);font-size:11px;line-height:1.4">Changed "<span style="color:#818CF8">${escapeHtml4(fieldName2)}</span>" dropdown</div>`;
         html += `<div style="font-size:11px;color:#818CF8;margin-top:3px;background:#05201544;padding:4px 8px;border-radius:var(--tb-radius-sm, 4px);border:1px solid #14532d">Selected: "<strong>${escapeHtml4((sel == null ? void 0 : sel.selectedText) || (sel == null ? void 0 : sel.value) || "")}</strong>"</div>`;
         if ((sel == null ? void 0 : sel.allOptions) && sel.allOptions.length > 0) {
           html += `<div style="font-size:9px;color:var(--tb-text-muted, #444);margin-top:3px">Options: ${sel.allOptions.map((o2) => escapeHtml4(o2)).join(", ")}</div>`;
@@ -79778,14 +79868,14 @@ ${"-".repeat(40)}
       case "input": {
         const inp = ev.data.element;
         const val = inp == null ? void 0 : inp.value;
-        let s2 = `Typed in "<span style="color:#c084fc">${escapeHtml4((inp == null ? void 0 : inp.name) || "field")}</span>"`;
+        let s2 = `Typed in "<span style="color:#c084fc">${escapeHtml4(fieldName(inp))}</span>"`;
         if (val && val !== "[REDACTED]") s2 += `<div class="value-box">"${escapeHtml4(val.slice(0, 150))}"</div>`;
         else if (val === "[REDACTED]") s2 += ` <span style="color:#f87171;font-size:10px">\u{1F512} redacted</span>`;
         return s2;
       }
       case "select_change": {
         const sel = ev.data.element;
-        let s2 = `Changed "<span style="color:#818CF8">${escapeHtml4((sel == null ? void 0 : sel.name) || "dropdown")}</span>"`;
+        let s2 = `Changed "<span style="color:#818CF8">${escapeHtml4(fieldName(sel, "dropdown"))}</span>"`;
         s2 += `<div class="select-box">Selected: "<strong>${escapeHtml4((sel == null ? void 0 : sel.selectedText) || (sel == null ? void 0 : sel.value) || "")}</strong>"</div>`;
         return s2;
       }
@@ -79829,12 +79919,12 @@ ${"-".repeat(40)}
       case "input": {
         const inp = ev.data.element;
         const val = inp == null ? void 0 : inp.value;
-        if (val && val !== "[REDACTED]") return `Typed "${val}" in "${(inp == null ? void 0 : inp.name) || "field"}" (${(inp == null ? void 0 : inp.type) || "text"})`;
-        return `Typed in "${(inp == null ? void 0 : inp.name) || "field"}" (${(inp == null ? void 0 : inp.valueLength) || 0} chars, ${(inp == null ? void 0 : inp.type) || "text"})`;
+        if (val && val !== "[REDACTED]") return `Typed "${val}" in "${fieldName(inp)}" (${(inp == null ? void 0 : inp.type) || "text"})`;
+        return `Typed in "${fieldName(inp)}" (${(inp == null ? void 0 : inp.valueLength) || 0} chars, ${(inp == null ? void 0 : inp.type) || "text"})`;
       }
       case "select_change": {
         const sel = ev.data.element;
-        return `Selected "${(sel == null ? void 0 : sel.selectedText) || (sel == null ? void 0 : sel.value)}" from "${(sel == null ? void 0 : sel.name) || "dropdown"}" dropdown`;
+        return `Selected "${(sel == null ? void 0 : sel.selectedText) || (sel == null ? void 0 : sel.value)}" from "${fieldName(sel, "dropdown")}" dropdown`;
       }
       case "form_submit": {
         const f2 = ev.data.form;
@@ -79927,29 +80017,29 @@ ${"-".repeat(40)}
     return `${Math.floor(ms / 6e4)}m ${Math.floor(ms % 6e4 / 1e3)}s`;
   }
   function describeEvent(event) {
-    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s2;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
     const d = event.data;
     switch (event.type) {
       case "click":
         return `Clicked "${((_a2 = d.element) == null ? void 0 : _a2.text) || ((_b = d.element) == null ? void 0 : _b.id) || ((_c = d.element) == null ? void 0 : _c.tag) || "element"}"`;
       case "input": {
         const val = (_d = d.element) == null ? void 0 : _d.value;
-        if (val && val !== "[REDACTED]") return `Typed "${val.slice(0, 40)}" in "${((_e = d.element) == null ? void 0 : _e.name) || "field"}"`;
-        return `Typed in "${((_f = d.element) == null ? void 0 : _f.name) || "field"}" (${((_g = d.element) == null ? void 0 : _g.valueLength) || 0} chars)`;
+        if (val && val !== "[REDACTED]") return `Typed "${val.slice(0, 40)}" in "${fieldName(d.element)}"`;
+        return `Typed in "${fieldName(d.element)}" (${((_e = d.element) == null ? void 0 : _e.valueLength) || 0} chars)`;
       }
       case "select_change":
-        return `Selected "${((_h = d.element) == null ? void 0 : _h.selectedText) || ((_i = d.element) == null ? void 0 : _i.value)}" from "${((_j = d.element) == null ? void 0 : _j.name) || "dropdown"}"`;
+        return `Selected "${((_f = d.element) == null ? void 0 : _f.selectedText) || ((_g = d.element) == null ? void 0 : _g.value)}" from "${fieldName(d.element, "dropdown")}"`;
       case "form_submit":
-        return `Submitted form "${((_k = d.form) == null ? void 0 : _k.id) || ""}" (${((_l = d.form) == null ? void 0 : _l.fieldCount) || 0} fields)`;
+        return `Submitted form "${((_h = d.form) == null ? void 0 : _h.id) || ""}" (${((_i = d.form) == null ? void 0 : _i.fieldCount) || 0} fields)`;
       case "route_change":
         return `${d.from} \u2192 ${d.to}`;
       case "api_request":
-        return `${(_m = d.request) == null ? void 0 : _m.method} ${(_o = (_n = d.request) == null ? void 0 : _n.url) == null ? void 0 : _o.slice(0, 60)} \u2192 ${(_p = d.request) == null ? void 0 : _p.statusCode} (${(_q = d.request) == null ? void 0 : _q.durationMs}ms)`;
+        return `${(_j = d.request) == null ? void 0 : _j.method} ${(_l = (_k = d.request) == null ? void 0 : _k.url) == null ? void 0 : _l.slice(0, 60)} \u2192 ${(_m = d.request) == null ? void 0 : _m.statusCode} (${(_n = d.request) == null ? void 0 : _n.durationMs}ms)`;
       case "error":
       case "unhandled_rejection":
-        return ((_r = d.error) == null ? void 0 : _r.message) || "Unknown error";
+        return ((_o = d.error) == null ? void 0 : _o.message) || "Unknown error";
       case "console_error":
-        return (((_s2 = d.error) == null ? void 0 : _s2.message) || "").slice(0, 120);
+        return (((_p = d.error) == null ? void 0 : _p.message) || "").slice(0, 120);
       default:
         return JSON.stringify(d).slice(0, 100);
     }
@@ -80246,6 +80336,7 @@ ${"-".repeat(40)}
       init_theme();
       init_plugin_system();
       init_cloud_upload();
+      init_field_name();
       EXTENSION_OWNER_KEY = "tracebug_ext_owns_ui";
       PANEL_ID3 = "tracebug-dashboard-panel";
       _isRecording = true;
@@ -81345,6 +81436,7 @@ First element: \`${exampleSnippet}\``,
   init_custom_redaction();
   init_ext_transport();
   init_capture_ownership();
+  init_field_name();
   init_network_dedupe();
   init_request_status();
   init_environment();
@@ -83562,10 +83654,10 @@ First element: \`${exampleSnippet}\``,
       const browser = env ? `${env.browser} ${env.browserVersion}` : "Unknown browser";
       const os = env ? env.os : "Unknown OS";
       const actions = session.events.filter((e2) => ["click", "input", "select_change", "form_submit"].includes(e2.type)).slice(-5).map((e2) => {
-        var _a3, _b, _c, _d, _e, _f;
+        var _a3, _b, _c, _d, _e;
         if (e2.type === "click") return `clicking ${((_b = (_a3 = e2.data.element) == null ? void 0 : _a3.text) == null ? void 0 : _b.slice(0, 30)) || ((_c = e2.data.element) == null ? void 0 : _c.tag) || "element"}`;
-        if (e2.type === "input") return `typing in ${((_d = e2.data.element) == null ? void 0 : _d.name) || "field"}`;
-        if (e2.type === "select_change") return `selecting "${((_f = (_e = e2.data.element) == null ? void 0 : _e.selectedText) == null ? void 0 : _f.slice(0, 20)) || "option"}"`;
+        if (e2.type === "input") return `typing in ${fieldName(e2.data.element)}`;
+        if (e2.type === "select_change") return `selecting "${((_e = (_d = e2.data.element) == null ? void 0 : _d.selectedText) == null ? void 0 : _e.slice(0, 20)) || "option"}"`;
         if (e2.type === "form_submit") return `submitting form`;
         return e2.type;
       });
@@ -83830,7 +83922,7 @@ First element: \`${exampleSnippet}\``,
           const root = document.getElementById("tracebug-root");
           if (!root) return;
           const lastAction = (() => {
-            var _a3, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
+            var _a3, _b, _c, _d, _e, _f, _g, _h, _i;
             try {
               const sessions = getAllSessions().sort((a2, b) => b.updatedAt - a2.updatedAt);
               const events = ((_a3 = sessions[0]) == null ? void 0 : _a3.events) || [];
@@ -83841,12 +83933,12 @@ First element: \`${exampleSnippet}\``,
                   return `clicked "${String(t2).slice(0, 40)}"`;
                 }
                 if (e2.type === "input") {
-                  const n2 = ((_i = (_h = e2.data) == null ? void 0 : _h.element) == null ? void 0 : _i.name) || ((_k = (_j = e2.data) == null ? void 0 : _j.element) == null ? void 0 : _k.id) || "field";
+                  const n2 = fieldName((_h = e2.data) == null ? void 0 : _h.element);
                   return `typed in ${n2}`;
                 }
                 if (e2.type === "select_change") return `selected an option`;
                 if (e2.type === "form_submit") return `submitted a form`;
-                if (e2.type === "route_change") return `navigated to ${((_l = e2.data) == null ? void 0 : _l.to) || "page"}`;
+                if (e2.type === "route_change") return `navigated to ${((_i = e2.data) == null ? void 0 : _i.to) || "page"}`;
               }
             } catch (e2) {
             }

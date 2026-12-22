@@ -35,6 +35,7 @@ import { isNoiseRequest, isBrowserFavicon, shortDisplayPath, redactPathTokens, r
 import { getElementAnnotations } from "./annotation-store";
 import { getStashedDomReplay } from "./rrweb-recorder";
 import { runReportPlugins } from "./plugin-system";
+import { rankFailure, recoveredFailures } from "./primary-failure";
 
 /** Element annotations from the in-memory store — [] outside the browser. */
 function safeElementAnnotations() {
@@ -483,10 +484,11 @@ export function generateSmartSummary(report: BugReport): string {
     ? safePath(report.environment.url)
     : (report.session?.events?.[0]?.page || "/");
   const click = report.clickedElement;
-  // Same noise filter as generateRootCauseHint below — the two are always shown
-  // together, and must never disagree about which request actually failed.
-  const firstNet = report.networkErrors.find((n) => !isNoiseRequest(n.url));
-  const firstErr = report.consoleErrors[0];
+  // Same pick as generateRootCauseHint below and the saved test's recorded error (rankFailure):
+  // shown together, they must never disagree about what failed (testbed D1).
+  const pick = rankFailure(report);
+  const firstNet = pick.kind === "network" ? pick.request : null;
+  const firstErr = pick.kind === "console" ? pick.error : null;
 
   const clickPhrase = click ? describeClickPhrase(click) : "";
   const pagePhrase = ` on ${page}`;
@@ -515,7 +517,8 @@ export function generateSmartSummary(report: BugReport): string {
 
   // 5. Click alone
   if (clickPhrase) {
-    return `User action — ${clickPhrase}${pagePhrase} (no errors captured)`;
+    const healed = recoveredFailures(report).length;
+    return `User action — ${clickPhrase}${pagePhrase} (${healed ? "no errors; failed requests later succeeded" : "no errors captured"})`;
   }
 
   // 6. Pure page/session fallback
@@ -659,11 +662,14 @@ export const NO_FAILURE_HINT = "No errors or failed requests were captured";
  */
 export function generateRootCauseHint(report: BugReport): RootCauseHint {
   const netErrors = report.networkErrors || [];
-  // A failed badge/image/font/analytics request is page noise — it must never
-  // outrank a real API failure, and never claim high confidence on its own.
-  const firstNet = netErrors.find(n => !isNoiseRequest(n.url));
-  const firstNoise = firstNet ? null : netErrors[0];
-  const firstErr = report.consoleErrors && report.consoleErrors[0];
+  // rankFailure: a server failure, then an uncaught error, then a 4xx, then a logged error. A
+  // failed badge/image/font/analytics request is page noise and never counts; neither does a
+  // request the same endpoint later answered fine (wrong passwords before the right one, testbed D1).
+  const pick = rankFailure(report);
+  const firstNet = pick.kind === "network" ? pick.request : null;
+  const firstErr = pick.kind === "console" ? pick.error : null;
+  const healed = pick.kind === "none" ? recoveredFailures(report)[0] : undefined;
+  const firstNoise = pick.kind === "none" ? netErrors.find(n => isNoiseRequest(n.url)) : undefined;
   const click = report.clickedElement;
 
   // ── HIGH confidence ── Application network failure tells us what broke ──
@@ -696,6 +702,16 @@ export function generateRootCauseHint(report: BugReport): RootCauseHint {
     return {
       hint: `${errType} ${suggestion}`,
       confidence: "medium",
+    };
+  }
+
+  // ── LOW confidence ── Only requests that later succeeded ────────────────
+  if (healed) {
+    const method = healed.method ? healed.method + " " : "";
+    const status = healed.status === 0 ? "Network Error" : String(healed.status);
+    return {
+      hint: `API ${method}${shortPath(healed.url)} failed with ${status}, then succeeded on a later try (a retry or a corrected entry, such as a wrong password) — likely not the bug's cause. If something looked wrong, the reporter's description says what was expected.`,
+      confidence: "low",
     };
   }
 

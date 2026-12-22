@@ -9,6 +9,7 @@ import { isFailedRequest } from "./request-status";
 // Second pass over page-logged text for sessions stored before the capture
 // scrub (audit PRIV-4): repro steps go into every ticket and AI prompt.
 import { sanitizeLogText } from "./sanitize/cloud-upload";
+import { fieldName as fieldDisplayName } from "./field-name";
 
 export interface ReproResult {
   reproSteps: string;
@@ -95,10 +96,11 @@ export function generateReproSteps(
         const label = describeElement(el);
         // Values the click acted on that no "Type" step shows (typed before the
         // capture started, or autofilled) — e.g. (coupon = "SAVE20").
-        const context = ((event.data.fields || []) as Array<{ name: string; value: string }>)
-          .filter((f) => typed.get(f.name) !== f.value)
+        // Named as the "Type" steps name them (label first), so a value already typed isn't repeated.
+        const context = ((event.data.fields || []) as Array<{ name: string; value: string; label?: string }>)
+          .filter((f) => typed.get(fieldDisplayName(f)) !== f.value)
           .slice(0, 3)
-          .map((f) => `${f.name} = "${f.value.length > 40 ? f.value.slice(0, 40) + "…" : f.value}"`);
+          .map((f) => `${fieldDisplayName(f)} = "${f.value.length > 40 ? f.value.slice(0, 40) + "…" : f.value}"`);
         const stepText = `Click ${label}${context.length ? ` (${context.join(", ")})` : ""}`;
         if (stepText !== lastStepText) {
           steps.push(`${stepNum++}. ${stepText}`);
@@ -109,7 +111,7 @@ export function generateReproSteps(
 
       case "input": {
         const inp = event.data.element;
-        const fieldName = inp?.name || inp?.id || "field";
+        const fieldName = fieldDisplayName(inp);
         const inputType = inp?.type || "text";
 
         if (inputType === "checkbox" || inputType === "radio") {
@@ -130,7 +132,7 @@ export function generateReproSteps(
 
       case "select_change": {
         const sel = event.data.element;
-        const fieldName = sel?.name || sel?.id || "dropdown";
+        const fieldName = fieldDisplayName(sel, "dropdown");
         const selectedText = sel?.selectedText || sel?.value || "unknown";
         steps.push(`${stepNum++}. Select "${selectedText}" from "${fieldName}" dropdown`);
         break;
@@ -346,12 +348,12 @@ function buildErrorSummary(
     } else if (last.type === "input") {
       const val = last.data.element?.value;
       if (val && val !== "[REDACTED]") {
-        parts.push(`Last action: typed "${val}" in "${last.data.element?.name || "field"}"`);
+        parts.push(`Last action: typed "${val}" in "${fieldDisplayName(last.data.element)}"`);
       } else {
-        parts.push(`Last action: typed in "${last.data.element?.name || "field"}"`);
+        parts.push(`Last action: typed in "${fieldDisplayName(last.data.element)}"`);
       }
     } else if (last.type === "select_change") {
-      parts.push(`Last action: selected "${last.data.element?.selectedText}" from "${last.data.element?.name || "dropdown"}"`);
+      parts.push(`Last action: selected "${last.data.element?.selectedText}" from "${fieldDisplayName(last.data.element, "dropdown")}"`);
     } else if (last.type === "form_submit") {
       parts.push(`Last action: submitted form "${last.data.form?.id || ""}"`);
     }

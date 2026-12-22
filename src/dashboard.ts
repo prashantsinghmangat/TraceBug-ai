@@ -29,6 +29,7 @@ import { isExtensionContext } from "./video-recorder";
 import { applyThemeToRoot } from "./theme";
 import { runExportPlugins } from "./plugin-system";
 import { sanitizeTokenShapes } from "./sanitize/cloud-upload";
+import { fieldName as fieldDisplayName } from "./field-name";
 
 // sessionStorage key the extension build's content-script.js (TB_PING) and
 // background.js (injectSDK's host-UI check) read to tell "our own surviving
@@ -859,7 +860,7 @@ function renderSessionDetail(panel: HTMLElement, session: StoredSession): void {
       }
     } else if (ev.type === "input") {
       const inp = ev.data.element;
-      const fieldName = inp?.name || inp?.id || "field";
+      const fieldName = fieldDisplayName(inp);
       const inputType = inp?.type || "text";
       if (inputType === "checkbox" || inputType === "radio") {
         html += `<div style="color:var(--tb-text-secondary, #aaa);font-size:11px;line-height:1.4">${inp?.checked ? "Checked" : "Unchecked"} "<span style="color:#c084fc">${escapeHtml(fieldName)}</span>" <span style="font-size:9px;color:var(--tb-text-muted, #555)">(${inputType})</span></div>`;
@@ -878,7 +879,7 @@ function renderSessionDetail(panel: HTMLElement, session: StoredSession): void {
       }
     } else if (ev.type === "select_change") {
       const sel = ev.data.element;
-      const fieldName = sel?.name || sel?.id || "dropdown";
+      const fieldName = fieldDisplayName(sel, "dropdown");
       html += `<div style="color:var(--tb-text-secondary, #aaa);font-size:11px;line-height:1.4">Changed "<span style="color:#818CF8">${escapeHtml(fieldName)}</span>" dropdown</div>`;
       html += `<div style="font-size:11px;color:#818CF8;margin-top:3px;background:#05201544;padding:4px 8px;border-radius:var(--tb-radius-sm, 4px);border:1px solid #14532d">Selected: "<strong>${escapeHtml(sel?.selectedText || sel?.value || "")}</strong>"</div>`;
       if (sel?.allOptions && sel.allOptions.length > 0) {
@@ -1509,14 +1510,14 @@ function describeEventHtml(ev: TraceBugEvent): string {
     case "input": {
       const inp = ev.data.element;
       const val = inp?.value;
-      let s = `Typed in "<span style="color:#c084fc">${escapeHtml(inp?.name || "field")}</span>"`;
+      let s = `Typed in "<span style="color:#c084fc">${escapeHtml(fieldDisplayName(inp))}</span>"`;
       if (val && val !== "[REDACTED]") s += `<div class="value-box">"${escapeHtml(val.slice(0,150))}"</div>`;
       else if (val === "[REDACTED]") s += ` <span style="color:#f87171;font-size:10px">🔒 redacted</span>`;
       return s;
     }
     case "select_change": {
       const sel = ev.data.element;
-      let s = `Changed "<span style="color:#818CF8">${escapeHtml(sel?.name || "dropdown")}</span>"`;
+      let s = `Changed "<span style="color:#818CF8">${escapeHtml(fieldDisplayName(sel, "dropdown"))}</span>"`;
       s += `<div class="select-box">Selected: "<strong>${escapeHtml(sel?.selectedText || sel?.value || "")}</strong>"</div>`;
       return s;
     }
@@ -1560,12 +1561,12 @@ function describeEventForReport(ev: TraceBugEvent): string {
     case "input": {
       const inp = ev.data.element;
       const val = inp?.value;
-      if (val && val !== "[REDACTED]") return `Typed "${val}" in "${inp?.name || "field"}" (${inp?.type || "text"})`;
-      return `Typed in "${inp?.name || "field"}" (${inp?.valueLength || 0} chars, ${inp?.type || "text"})`;
+      if (val && val !== "[REDACTED]") return `Typed "${val}" in "${fieldDisplayName(inp)}" (${inp?.type || "text"})`;
+      return `Typed in "${fieldDisplayName(inp)}" (${inp?.valueLength || 0} chars, ${inp?.type || "text"})`;
     }
     case "select_change": {
       const sel = ev.data.element;
-      return `Selected "${sel?.selectedText || sel?.value}" from "${sel?.name || "dropdown"}" dropdown`;
+      return `Selected "${sel?.selectedText || sel?.value}" from "${fieldDisplayName(sel, "dropdown")}" dropdown`;
     }
     case "form_submit": {
       const f = ev.data.form;
@@ -1669,11 +1670,11 @@ function describeEvent(event: TraceBugEvent): string {
       return `Clicked "${d.element?.text || d.element?.id || d.element?.tag || "element"}"`;
     case "input": {
       const val = d.element?.value;
-      if (val && val !== "[REDACTED]") return `Typed "${val.slice(0,40)}" in "${d.element?.name || "field"}"`;
-      return `Typed in "${d.element?.name || "field"}" (${d.element?.valueLength || 0} chars)`;
+      if (val && val !== "[REDACTED]") return `Typed "${val.slice(0,40)}" in "${fieldDisplayName(d.element)}"`;
+      return `Typed in "${fieldDisplayName(d.element)}" (${d.element?.valueLength || 0} chars)`;
     }
     case "select_change":
-      return `Selected "${d.element?.selectedText || d.element?.value}" from "${d.element?.name || "dropdown"}"`;
+      return `Selected "${d.element?.selectedText || d.element?.value}" from "${fieldDisplayName(d.element, "dropdown")}"`;
     case "form_submit":
       return `Submitted form "${d.form?.id || ""}" (${d.form?.fieldCount || 0} fields)`;
     case "route_change":

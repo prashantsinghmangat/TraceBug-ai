@@ -105,8 +105,8 @@ try {
   check("Save as test opens the review", opened);
   const labels = () => page.$$eval(`${DIALOG} .tb-qb-test-step > span`, (els) => els.map((e) => e.textContent));
   const before = await labels();
-  check("the review lists the typed username", before.includes('Type "tester@example.com" in "username"'), JSON.stringify(before));
-  check("the password is asked at run, not shown", before.includes('Type in "pw" (asked at run)') && !before.join(" ").includes(PASSWORD), JSON.stringify(before));
+  check("the review lists the typed username", before.includes('Type "tester@example.com" in "Username"'), JSON.stringify(before));
+  check("the password is asked at run, not shown", before.includes('Type in "Password" (asked at run)') && !before.join(" ").includes(PASSWORD), JSON.stringify(before));
   check("the review lists the click", before.includes('Click "Continue"'), JSON.stringify(before));
   check("the name is the ticket title", (await page.inputValue(`${DIALOG} [data-st="name"]`)) === "Sign in welcomes the user");
   check("no checks: the review says so", ((await page.textContent(`${DIALOG} [data-st="note"]`)) || "").includes("No checks yet"));
@@ -121,11 +121,11 @@ try {
   await shot(page, "save-test-suggested");
   check("ticking one counts it and drops the No checks note",
     /1 suggested check ticked/.test((await page.textContent(`${DIALOG} [data-st="sum"]`)) || "") && !((await page.textContent(`${DIALOG} [data-st="note"]`)) || "").includes("No checks yet"));
-  const newsIdx = before.findIndex((l) => /news/.test(l || ""));
-  check("the checkbox is one Check step (its click is not a second toggle)", newsIdx >= 0 && before.filter((l) => /news/.test(l || "")).length === 1 && before[newsIdx] === 'Check "news"', JSON.stringify(before));
+  const newsIdx = before.findIndex((l) => /newsletter/i.test(l || ""));
+  check("the checkbox is one Check step (its click is not a second toggle)", newsIdx >= 0 && before.filter((l) => /newsletter/i.test(l || "")).length === 1 && before[newsIdx] === 'Check "Newsletter"', JSON.stringify(before));
   if (newsIdx >= 0) await page.click(`${DIALOG} .tb-qb-test-rm[data-i="${newsIdx}"]`);
   const after = await labels();
-  check("removing a step takes it out", after.length === before.length - 1 && !after.some((l) => /news/.test(l || "")), JSON.stringify(after));
+  check("removing a step takes it out", after.length === before.length - 1 && !after.some((l) => /newsletter/i.test(l || "")), JSON.stringify(after));
   // Review edits: start page, a typed value, asked at run, + Add a check.
   check("the ticket's More menu also offers Save as test", !!(await page.$(`${MODAL} .tb-qb-more-menu [data-action="save-test"]`)));
   const start0 = await page.inputValue(`${DIALOG} [data-st="start"]`);
@@ -134,10 +134,10 @@ try {
   check("a start page on another site turns Save off", await page.isDisabled(`${DIALOG} [data-st="save"]`));
   await page.fill(`${DIALOG} [data-st="start"]`, start0 + (start0.includes("?") ? "&" : "?") + "e2e=1");
   check("a start page on the site turns Save back on", await page.isEnabled(`${DIALOG} [data-st="save"]`));
-  const emailIdx = (await labels()).findIndex((l) => /username/.test(l || ""));
+  const emailIdx = (await labels()).findIndex((l) => /username/i.test(l || ""));
   await page.fill(`${DIALOG} [data-st="value"][data-i="${emailIdx}"]`, "edited@example.com");
-  check("editing a value updates its step", (await labels())[emailIdx] === 'Type "edited@example.com" in "username"', JSON.stringify(await labels()));
-  const pwIdx = (await labels()).findIndex((l) => /pw/.test(l || ""));
+  check("editing a value updates its step", (await labels())[emailIdx] === 'Type "edited@example.com" in "Username"', JSON.stringify(await labels()));
+  const pwIdx = (await labels()).findIndex((l) => /password/i.test(l || ""));
   check("the hidden password stays asked at run, its value disabled",
     (await page.isChecked(`${DIALOG} [data-st="ask"][data-i="${pwIdx}"]`)) && (await page.isDisabled(`${DIALOG} [data-st="value"][data-i="${pwIdx}"]`)));
   await page.click(`${DIALOG} [data-st="add-check"]`);
@@ -146,7 +146,7 @@ try {
   await page.keyboard.press("Escape");
   await sleep(400);
   check("Esc in the picker brings the review back, edits kept",
-    (await page.isVisible(DIALOG)) && (await labels())[emailIdx] === 'Type "edited@example.com" in "username"');
+    (await page.isVisible(DIALOG)) && (await labels())[emailIdx] === 'Type "edited@example.com" in "Username"');
   await page.fill(`${DIALOG} [data-st="name"]`, "Sign in flow");
   await shot(page, "save-test-review");
 
@@ -230,7 +230,7 @@ try {
   await values[0].fill("other@example.com");
   check("an edit turns Save changes on", await home.isEnabled(saveBtn));
   const labelNow = await home.$$eval(".test-step-label", (els) => els.map((e) => e.textContent));
-  check("the step's label follows the value", labelNow[0] === 'Type "other@example.com" in "username"', JSON.stringify(labelNow));
+  check("the step's label follows the value", labelNow[0] === 'Type "other@example.com" in "Username"', JSON.stringify(labelNow));
   await home.click(saveBtn);
   await sleep(1000);
   await home.reload();
